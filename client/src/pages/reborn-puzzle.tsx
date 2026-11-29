@@ -241,7 +241,7 @@ function RankRowView({ row, home }: { row: RankRow; home: any }) {
   return (
     <div className={`flex items-center gap-3 rounded-2xl border p-2.5 ${row.isMe ? "border-amber-300/60 bg-amber-300/10" : "border-white/10 bg-white/5"}`}>
       <span className="w-8 shrink-0 text-center text-sm font-black text-white/70">{medal || row.rank}</span>
-      <div className="relative h-[72px] w-[60px] shrink-0 rounded-xl" style={{ background: "radial-gradient(circle at 50% 40%, #fff3d6, #f3c98b)" }}>
+      <div className="relative h-[72px] w-[60px] shrink-0 overflow-hidden rounded-xl [&_img]:!max-w-none" style={{ background: "radial-gradient(circle at 50% 40%, #fff3d6, #f3c98b)" }}>
         {home ? <DressedPet home={home} worn={row.worn} alt={row.petName} gender={row.gender} /> : null}
       </div>
       <div className="min-w-0 flex-1">
