@@ -19,6 +19,7 @@ import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
 import { ImageUpload } from "@/components/ImageUpload";
 import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
+import { EggTestCard } from "@/components/EggTestCard";
 import ReceiptScan from "@/components/ReceiptScan";
 import { useTranslation, translate, localeTag } from "@/lib/i18n";
 import { PhotoLightbox, ZoomableImage } from "@/components/ZoomableImage";
@@ -336,6 +337,7 @@ export default function RebornPos() {
       <OfflineBanner />
       <ReceiptPaperSetting />
       <UploadReceiptCard />
+      {(role === "admin" || companyRole === "manager") && <EggTestCard />}
       {(role === "admin" || companyRole === "manager") && <a href="/pos-app" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.appDownload")}</a>}
       {(role === "admin" || companyRole === "manager") && <a href="/venue-pc" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.offlineDownload")}</a>}
       {role === "admin" && <CommissionTypesSetting />}

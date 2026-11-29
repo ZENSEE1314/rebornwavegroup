@@ -1,6 +1,6 @@
 // Spending eggs: a paid bill earns pet EXP and (from the minimum spend) one egg, claimed by scanning the QR printed
 // on the receipt. The egg hatches into one of the 4 pieces of a puzzle prize. Rules and maths: shared/puzzleEggs.ts.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "./db";
@@ -25,6 +25,10 @@ const RECENT_EGGS = 12;
 const RECENT_WINS = 50;
 const ADMIN_PET_LIST = 100;
 const DAY_MS = 86_400_000;
+// A test egg (POS button) hides behind a negative ticket number, hatches fast and gives no prize.
+const TEST_ORDER_NO = "TEST-EGG";
+const TEST_HATCH_MS = 2 * 60_000;
+const MAX_TICKET_ID = 2_000_000_000;
 
 type Deps = {
   requireAdmin: (handler: (req: Request, res: Response) => Promise<any>) => (req: Request, res: Response) => Promise<any>;
@@ -56,7 +60,7 @@ async function tokenFor(ticketId: number): Promise<string> { return `${ticketId}
 async function ticketOfToken(token: unknown): Promise<number | null> {
   const [idText, sig] = String(token || "").split(".");
   const ticketId = Number(idText);
-  if (!Number.isInteger(ticketId) || ticketId <= 0 || !sig) return null;
+  if (!Number.isInteger(ticketId) || ticketId === 0 || !sig) return null;
   const want = Buffer.from(await signTicket(ticketId));
   const got = Buffer.from(sig);
   return want.length === got.length && timingSafeEqual(want, got) ? ticketId : null;
@@ -185,6 +189,15 @@ async function openEgg(userId: string, eggId: number): Promise<OpenResult> {
     if (egg.openedAt) return { error: "opened" as const };
     if (egg.hatchAt.getTime() > Date.now()) return { error: "notReady" as const };
 
+    const [source] = egg.claimId ? await tx.select({ orderNo: eggClaims.orderNo }).from(eggClaims).where(eq(eggClaims.id, egg.claimId)) : [];
+    if (source?.orderNo === TEST_ORDER_NO) {
+      const sample = (await tx.select().from(puzzlePrizes).where(and(eq(puzzlePrizes.tier, egg.tier), eq(puzzlePrizes.active, true))))[0];
+      const slot = slotFromRoll(Math.random());
+      await tx.update(petEggs).set({ openedAt: new Date() }).where(eq(petEggs.id, egg.id));
+      const shown = sample ? prizeView(sample) : { id: 0, tier: egg.tier, name: "Test egg", imageUrl: null, emoji: "🎁" };
+      return { prize: shown, slot, isNew: true, pieces: addPiece([0, 0, 0, 0], slot).pieces, wins: 0, wonNames: [], autoGiven: [] };
+    }
+
     const excluded = new Set<number>();
     for (let attempt = 0; attempt < MAX_PICK_TRIES; attempt++) {
       const rows = (await tx.select().from(puzzlePrizes).where(and(eq(puzzlePrizes.tier, egg.tier), eq(puzzlePrizes.active, true)))).filter((p) => !excluded.has(p.id));
@@ -247,6 +260,18 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
     } catch (error) { failed(req, res, "egg-qr", error); }
   }));
 
+  // ── Staff: a test egg of any kind to print and try (hatches in 2 minutes, gives no prize) ──
+  app.post("/api/reborn/pos/egg-test", requireStaff(async (req, res) => {
+    try {
+      const tier = String(req.body?.tier || "");
+      if (!(EGG_TIERS as readonly string[]).includes(tier)) return res.status(400).json({ message: tr(req, { en: "Pick an egg kind.", zh: "请选择蛋的种类。", id: "Pilih jenis telur." }) });
+      const ticketId = -randomInt(1, MAX_TICKET_ID);
+      const expiresAt = new Date(Date.now() + DAY_MS);
+      await db.insert(eggClaims).values({ ticketId, orderNo: TEST_ORDER_NO, memberId: null, tier, amount: 0, exp: 0, status: "open", expiresAt });
+      res.json({ tier, qr: qrLink(req, deps, await tokenFor(ticketId)), expiresAt });
+    } catch (error) { failed(req, res, "egg-test", error); }
+  }));
+
   // ── Member: scan the receipt QR ──
   app.post("/api/reborn/egg/claim", requireAuth, async (req, res) => {
     try {
@@ -255,8 +280,9 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
       const ticketId = await ticketOfToken(req.body?.token);
       if (!ticketId) return res.status(400).json({ code: "invalid", message: tr(req, { en: "This QR code is not valid.", zh: "此二维码无效。", id: "Kode QR ini tidak valid." }) });
       const [claim] = await db.select().from(eggClaims).where(eq(eggClaims.ticketId, ticketId));
-      const [ticket] = claim ? await db.select({ status: posTickets.status }).from(posTickets).where(eq(posTickets.id, ticketId)) : [];
-      if (!claim || claim.status === "void" || ticket?.status !== "paid") return res.status(400).json({ code: "invalid", message: tr(req, { en: "This receipt has no egg.", zh: "这张收据没有蛋。", id: "Struk ini tidak punya telur." }) });
+      const isTest = ticketId < 0;
+      const [ticket] = claim && !isTest ? await db.select({ status: posTickets.status }).from(posTickets).where(eq(posTickets.id, ticketId)) : [];
+      if (!claim || claim.status === "void" || (!isTest && ticket?.status !== "paid")) return res.status(400).json({ code: "invalid", message: tr(req, { en: "This receipt has no egg.", zh: "这张收据没有蛋。", id: "Struk ini tidak punya telur." }) });
       if (claim.status === "claimed") return res.status(400).json({ code: "used", message: tr(req, { en: "This QR code was already used.", zh: "此二维码已被使用。", id: "Kode QR ini sudah dipakai." }) });
       if (claim.expiresAt && claim.expiresAt.getTime() < Date.now()) return res.status(400).json({ code: "expired", message: tr(req, { en: "This QR code has expired.", zh: "此二维码已过期。", id: "Kode QR ini sudah kedaluwarsa." }) });
       if (claim.memberId && claim.memberId !== userId) return res.status(403).json({ code: "other", message: tr(req, { en: "This receipt belongs to another member.", zh: "这张收据属于其他会员。", id: "Struk ini milik member lain." }) });
@@ -267,7 +293,7 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
           .where(and(eq(eggClaims.id, claim.id), eq(eggClaims.status, "open"))).returning();
         if (!taken) return "used" as const;
         if (!claim.tier) return null;
-        const [row] = await tx.insert(petEggs).values({ userId, claimId: claim.id, tier: claim.tier, startedAt: now, hatchAt: hatchAtFor(claim.tier as EggTier, now, cfg) }).returning();
+        const [row] = await tx.insert(petEggs).values({ userId, claimId: claim.id, tier: claim.tier, startedAt: now, hatchAt: isTest ? new Date(now.getTime() + TEST_HATCH_MS) : hatchAtFor(claim.tier as EggTier, now, cfg) }).returning();
         return row;
       });
       if (egg === "used") return res.status(400).json({ code: "used", message: tr(req, { en: "This QR code was already used.", zh: "此二维码已被使用。", id: "Kode QR ini sudah dipakai." }) });

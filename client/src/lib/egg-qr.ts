@@ -20,3 +20,15 @@ export async function printEggQr(orderId: number, orderNo: string, opts: { auto?
     return "failed";
   }
 }
+
+// A test egg of one kind: prints its QR. Scanning it gives an egg that hatches in 2 minutes and gives no prize.
+export async function printTestEgg(tier: string): Promise<boolean> {
+  try {
+    const res = await apiRequest("POST", "/api/reborn/pos/egg-test", { tier });
+    const data = await res.json();
+    printQrSlip(tr("pza.test.slip"), tr(`pz.tier.${tier}`), [{ svg: qrSvgNow(data.qr), label: tr("pza.test.label") }]);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -2598,5 +2598,9 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'pza.print.label': { en: "Open the app and scan · one use only", zh: "打开应用扫描 · 仅限一次", id: "Buka aplikasi lalu pindai · sekali pakai" },
   'pza.print.used': { en: "This egg was already claimed.", zh: "这颗蛋已被领取。", id: "Telur ini sudah diklaim." },
   'pza.print.none': { en: "This bill gets no egg.", zh: "这张账单没有蛋。", id: "Tagihan ini tidak dapat telur." },
+  'pza.test.title': { en: "Print a test egg (no prize)", zh: "打印测试蛋（无奖品）", id: "Cetak telur uji (tanpa hadiah)" },
+  'pza.test.hint': { en: "Pick an egg kind and print its QR. Scan it in the app: you get a real egg that hatches in 2 minutes and gives no prize.", zh: "选择蛋的种类并打印二维码。在应用里扫描：会得到一颗2分钟后孵化的真蛋，不会给奖品。", id: "Pilih jenis telur lalu cetak QR-nya. Pindai di aplikasi: kamu dapat telur asli yang menetas dalam 2 menit dan tanpa hadiah." },
+  'pza.test.slip': { en: "TEST EGG", zh: "测试蛋", id: "TELUR UJI" },
+  'pza.test.label': { en: "Scan in the app · test only, no prize", zh: "在应用里扫描 · 仅测试，无奖品", id: "Pindai di aplikasi · hanya uji, tanpa hadiah" },
   'pza.print.failed': { en: "Could not make the egg QR", zh: "无法生成领蛋二维码", id: "Tidak bisa membuat QR telur" },
 };
