@@ -135,6 +135,8 @@ const InvestorAdmin        = lazy(() => import("@/pages/investor-admin"));
 const RebornDashboard      = lazy(() => import("@/pages/reborn-dashboard"));
 const RebornPet            = lazy(() => import("@/pages/reborn-pet"));
 const RebornSpin           = lazy(() => import("@/pages/reborn-spin"));
+const RebornPuzzle         = lazy(() => import("@/pages/reborn-puzzle"));
+const RebornEggClaim       = lazy(() => import("@/pages/reborn-puzzle").then((m) => ({ default: m.RebornEggClaim })));
 const RebornGames          = withText("games", () => import("@/pages/reborn-games"));
 const RebornAttend         = lazy(() => import("@/pages/reborn-attend"));
 const OrderTable           = lazy(() => import("@/pages/order-table"));
@@ -196,6 +198,8 @@ function gated(path: string, C: ComponentType<any>) {
 }
 const GatedRebornPet = gated("/pet", RebornPet);
 const GatedRebornSpin = gated("/spin", RebornSpin);
+const GatedRebornPuzzle = gated("/puzzle", RebornPuzzle);
+const GatedRebornEggClaim = gated("/egg", RebornEggClaim);
 const GatedRebornGames = gated("/games", RebornGames);
 const GatedRebornSupport = gated("/support", RebornSupport);
 const GatedRebornKos = gated("/kos", RebornKos);
@@ -417,7 +421,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/kos", "/songs", "/events", "/order", "/pet", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment"].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment"].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
@@ -427,6 +431,8 @@ function Router() {
             <Route path="/" component={RebornDashboard} />
             <Route path="/pet" component={GatedRebornPet} />
             <Route path="/spin" component={GatedRebornSpin} />
+            <Route path="/puzzle" component={GatedRebornPuzzle} />
+            <Route path="/egg" component={GatedRebornEggClaim} />
             <Route path="/games" component={GatedRebornGames} />
             <Route path="/support" component={GatedRebornSupport} />
             <Route path="/kos" component={GatedRebornKos} />

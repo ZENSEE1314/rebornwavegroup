@@ -18,6 +18,7 @@ import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
 import { ImageUpload } from "@/components/ImageUpload";
+import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
 import ReceiptScan from "@/components/ReceiptScan";
 import { useTranslation, translate, localeTag } from "@/lib/i18n";
 import { PhotoLightbox, ZoomableImage } from "@/components/ZoomableImage";
@@ -805,6 +806,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
     onSuccess: async (d) => {
       if (pay === "cash") { const ok = await openCashDrawer(); if (!ok && drawerConfigured()) toast({ title: t("pos.drawerNotOpened"), description: t("pos.checkDrawerSetup") }); }
       if (d.receipt?.autoPrint && d.order) printReceipt(d.order, d.receipt || {});
+      if (d.order?.id && !d.queued) void printEggQr(d.order.id, d.order.orderNo, { auto: true });
       publishScreen({ type: "thanks", total: payable });
       writeSavedCommission(order.id, null); toast({ title: t("pos.paid"), description: d.message }); setReceiptResult(d);
     },
@@ -1145,6 +1147,7 @@ function QuickSaleTab() {
       publishScreen({ type: "thanks", total: payable });
       if (pay === "cash") await openCashDrawer();
       if (d.receipt?.autoPrint && d.order) printReceipt(d.order, d.receipt || {});
+      if (d.order?.id && !d.queued) void printEggQr(d.order.id, d.order.orderNo, { auto: true });
       toast({ title: t("pos.saleComplete"), description: d.message }); setReceiptResult(d); setMember(null); setCode(""); setDiscount(0); setUseCredit(false); setFeeRates(null); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/packages"] }); setPaymentReference(""); setCashReceived(""); setKeepBottle(emptyBottle()); setCommission(emptyCommission()); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] });
     },
     onError: (e: any) => toast({ title: t("pos.failed"), description: e.message, variant: "destructive" }),
@@ -1277,6 +1280,7 @@ function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
               <div className="text-right flex-shrink-0">
                 <p className={`font-extrabold ${isRef ? "text-white/40 line-through" : ""}`}>{rp(Number(o.total))}</p>
                 <button onClick={() => printReceipt(o, savedReceiptMeta(), { duplicate: true })} className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 border border-white/15">🧾 {t("pos.sales.printDuplicate")}</button>
+                {!isRef && <button onClick={async () => showEggOutcome(toast, t, await printEggQr(o.id, o.orderNo))} className="mt-1 ml-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-violet-500/20 text-violet-100 border border-violet-400/40">🥚 {t("pza.print.btn")}</button>}
                 {isAdmin && !isRef && <button onClick={() => doRefund(o)} disabled={refund.isPending} className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/15 text-red-200 border border-red-400/40 disabled:opacity-50"><RotateCcw className="w-3 h-3" /> {t("pos.refund")}</button>}
               </div>
             </div>
@@ -1477,6 +1481,11 @@ function BottlesTab() {
   );
 }
 
+const EGG_OUTCOME_TEXT: Partial<Record<EggQrOutcome, string>> = { none: "pza.print.none", used: "pza.print.used", failed: "pza.print.failed" };
+function showEggOutcome(toast: (o: any) => void, t: (k: string) => string, outcome: EggQrOutcome) {
+  const key = EGG_OUTCOME_TEXT[outcome];
+  if (key) toast({ title: t(key), variant: outcome === "failed" ? "destructive" : undefined });
+}
 function ReceiptPreview({ order, meta, bottle, onDone }: { order: any; meta: any; bottle?: any; onDone: () => void }) {
   const { toast } = useToast();
   const { t, language } = useTranslation();
@@ -1484,6 +1493,7 @@ function ReceiptPreview({ order, meta, bottle, onDone }: { order: any; meta: any
   const print = () => {
     if (!printReceipt(order, meta || {})) toast({ title: t("pos.receiptReady"), description: t("pos.receiptReadyDesc") });
   };
+  const eggQr = async () => showEggOutcome(toast, t, await printEggQr(order.id, order.orderNo));
   return <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
     <div className="relative mx-auto my-4 w-full max-w-sm rounded-3xl border border-white/15 bg-[#f7f2e8] p-5 text-black shadow-2xl">
       <button onClick={onDone} aria-label={t("pos.closeReceipt")} className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/10"><X className="h-5 w-5"/></button>
@@ -1519,6 +1529,7 @@ function ReceiptPreview({ order, meta, bottle, onDone }: { order: any; meta: any
       <p className="mt-4 border-t border-dashed border-black/50 pt-4 text-center text-xs">{meta?.footer || t("pos.rc.thanks")}</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button onClick={print} className="flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-3 font-bold text-white"><Printer className="h-4 w-4"/> {t("pos.print")}</button>
+        {order.id && <button onClick={eggQr} className="flex items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 py-3 font-bold text-white">🥚 {t("pza.print.btn")}</button>}
         {bottle?.slipNo && <button onClick={() => { if (!printBottleSlip(bottle, meta || {})) toast({ title: t("pos.bk.noPrinter") }); }} className="flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-bold text-black">🍾 {t("pos.bk.print")}</button>}
         <button onClick={onDone} className="rounded-xl bg-emerald-600 px-4 py-3 font-bold text-white">{t("pos.done")}</button>
       </div>

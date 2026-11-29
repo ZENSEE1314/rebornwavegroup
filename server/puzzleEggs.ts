@@ -238,6 +238,7 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
   app.post("/api/reborn/pos/orders/:id/egg-qr", requireStaff(async (req, res) => {
     try {
       const ticketId = Number(req.params.id);
+      if (req.query.auto === "1" && !(await loadEggConfig()).autoPrint) return res.json({ eligible: false, skipped: true });
       await recordSpend(ticketId);
       const [claim] = await db.select().from(eggClaims).where(eq(eggClaims.ticketId, ticketId));
       if (!claim || claim.status === "void") return res.json({ eligible: false });

@@ -42,6 +42,7 @@ const MAIN_NAV: NavItem[] = [
 // All features live on the home page grid; this list is still exported for reference.
 export const MENU_ITEMS: NavItem[] = [
   { label: "Pet Care", tkey: "nav.petCare", icon: <PawPrint className="w-5 h-5" />, path: "/pet" },
+  { label: "Puzzles & Eggs", tkey: "pz.tile", icon: <Gift className="w-5 h-5" />, path: "/puzzle" },
   { label: "Spin & Win", tkey: "nav.spin", icon: <Disc3 className="w-5 h-5" />, path: "/spin" },
   { label: "My Prizes", tkey: "nav.myPrizes", icon: <Gift className="w-5 h-5" />, path: "/spin?tab=prizes" },
   { label: "Order to Table", tkey: "nav.order", icon: <Utensils className="w-5 h-5" />, path: "/order" },

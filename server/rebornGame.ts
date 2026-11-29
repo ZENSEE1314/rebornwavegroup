@@ -999,7 +999,7 @@ async function seedSongsIfEmpty() {
 
 // ── App features the admin can switch off for members ─────────────────────
 // Stored as a JSON array of feature keys in app_settings.disabledFeatures.
-export const APP_FEATURE_KEYS = ["pet", "order", "bottles", "spin", "games", "bookings", "loyalty", "kos", "songs", "referral", "support", "chat", "history", "service"] as const;
+export const APP_FEATURE_KEYS = ["pet", "order", "bottles", "spin", "games", "bookings", "loyalty", "kos", "songs", "referral", "support", "chat", "history", "service", "puzzle"] as const;
 // Per data space: each company switches its own features on and off.
 const _disabledCaches = new Map<string, { at: number; list: string[] }>();
 export async function disabledFeatures(): Promise<string[]> {

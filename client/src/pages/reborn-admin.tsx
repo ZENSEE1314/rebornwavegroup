@@ -12,6 +12,7 @@ import { RebornLayout } from "@/components/RebornLayout";
 import { useToast } from "@/hooks/use-toast";
 import { Paperclip, Link2, Camera, RotateCcw, ToggleRight, Smartphone, Plus, Trash2, Copy, Check, X, Ticket, Receipt, Gift, Pill, Music2, Coins, Users as UsersIcon, Megaphone, ScrollText, Package, Calculator, Pencil, LayoutGrid, Disc3, HelpCircle, Settings as SettingsIcon, Send, ShoppingBag, Sparkles, Boxes, Contact, Download, Printer, MessageCircle, AlertTriangle, CalendarDays, Wine, Clock, LogIn, LogOut, CalendarClock, Plane, Star, QrCode, Gamepad2, RefreshCw, Languages, PawPrint, CalendarCheck, Lightbulb, ShieldCheck } from "lucide-react";
 import { ImageUpload } from "@/components/ImageUpload";
+import { PuzzleAdmin } from "@/components/PuzzleAdmin";
 import InventoryImport from "@/components/InventoryImport";
 import SupplierReorderPanel from "@/components/SupplierReorderPanel";
 import ReceiptScan from "@/components/ReceiptScan";
@@ -110,7 +111,7 @@ export default function RebornAdmin() {
       {tab === "Overview" && <Overview onGo={go} />}
       {tab === "Bookings" && <AdminBookings />}
       {tab === "Bottles" && <AdminBottles />}
-      {tab === "Pet" && <div className="space-y-6"><PetLook /><Codes /><Pills /></div>}
+      {tab === "Pet" && <div className="space-y-6"><PuzzleAdmin /><PetLook /><Codes /><Pills /></div>}
       {tab === "Sales" && (role === "admin" || role === "manager") && <DailySales />}
       {tab === "Sales" && <TeamSales />}
       {tab === "Prizes" && <Prizes />}

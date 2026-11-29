@@ -21,6 +21,7 @@ import { money, moneySymbol } from "@/lib/money";
 
 const TILES = [
   { label: "hm.tile.petCare", desc: "hm.tile.petCareDesc", icon: <PawPrint className="w-6 h-6" />, path: "/pet", color: "#fb7185" },
+  { label: "pz.tile", desc: "pz.tileDesc", icon: <Gift className="w-6 h-6" />, path: "/puzzle", color: "#f472b6" },
   { label: "hm.tile.order", desc: "hm.tile.orderDesc", icon: <Utensils className="w-6 h-6" />, path: "/order", color: "#4ecdc4" },
   { label: "hm.tile.bottles", desc: "hm.tile.bottlesDesc", icon: <Wine className="w-6 h-6" />, path: "/bottles", color: "#c9a84c" },
   { label: "hm.tile.spin", desc: "hm.tile.spinDesc", icon: <Disc3 className="w-6 h-6" />, path: "/spin", color: "#c9a84c" },

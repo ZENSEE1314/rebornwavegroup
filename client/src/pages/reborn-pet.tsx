@@ -1,3 +1,4 @@
+import { PuzzleStrip } from "@/components/PuzzleStrip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -186,6 +187,8 @@ export default function RebornPet() {
             home={home} onLight={setLight} />
         ))}
       </div>
+
+      {pets.some((p) => !p.isEgg) && <PuzzleStrip />}
 
       {home && pets.some((p) => !p.isEgg) && (
         <PetShop home={home} pets={pets.filter((p) => !p.isEgg)} busy={homeCall.isPending}
@@ -656,7 +659,7 @@ const OVERLAY_FADE = "linear-gradient(to bottom, #000 70%, transparent 100%)";
 // Shoes: the body layers end in cut-off feet, so with shoes on the body is trimmed just
 // above the feet and the shoes sit a little smaller and lower, on the ground below.
 const SHOE_PAD = 40, BODY_CUT = 338, SHOE_SCALE = 0.86, SHOE_DROP = 30;
-function DressedPet({ home, worn, alt, gender, className = "" }: any) {
+export function DressedPet({ home, worn, alt, gender, className = "" }: any) {
   // The clothing pictures are drawn for Doluruu's body; a company's own pet is shown as it is.
   const ownPicture = usePetBrand().imageUrl;
   if (ownPicture) return <img src={ownPicture} alt={alt} draggable={false} className={`absolute inset-0 h-full w-full object-contain object-bottom ${className}`} />;
