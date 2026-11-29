@@ -662,9 +662,84 @@ export const pets = pgTable("pets", {
   isEgg: boolean("is_egg").default(false),
   hatchAt: timestamp("hatch_at"), // for eggs: when it becomes a pet
   pillsUsed: integer("pills_used").default(0),
+  exp: integer("exp").default(0).notNull(), // pet level EXP from spending (1 per 1000 RP); the level is worked out from it (shared/puzzleEggs.ts)
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+// ── Spending eggs + puzzle prizes (server/puzzleEggs.ts, rules in shared/puzzleEggs.ts) ──
+// One row per paid bill that can be claimed with its receipt QR. `status`: open | claimed | void.
+export const eggClaims = pgTable("egg_claims", {
+  id: serial("id").primaryKey(),
+  ticketId: integer("ticket_id").notNull().unique(), // one egg per bill
+  orderNo: varchar("order_no"),
+  memberId: varchar("member_id"), // the member tagged on the bill; empty = whoever scans first
+  tier: varchar("tier"), // bronze | silver | gold | rainbow, empty when the bill earns EXP only
+  amount: integer("amount").default(0).notNull(), // what the bill counted for
+  exp: integer("exp").default(0).notNull(), // the EXP this bill is worth
+  expPetId: integer("exp_pet_id"), // the pet the EXP was given to (so a refund takes it back from the same one)
+  status: varchar("status").default("open").notNull(),
+  claimedBy: varchar("claimed_by"),
+  claimedAt: timestamp("claimed_at"),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// An egg a member earned: it hatches at `hatchAt`; opening it gives one puzzle piece.
+export const petEggs = pgTable("pet_eggs", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  claimId: integer("claim_id"),
+  tier: varchar("tier").notNull(),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  hatchAt: timestamp("hatch_at").notNull(),
+  openedAt: timestamp("opened_at"),
+  prizeId: integer("prize_id"),
+  slot: integer("slot"), // which of the 4 pieces came out
+  won: boolean("won").default(false), // that piece finished a prize
+}, (table) => [index("idx_pet_eggs_user").on(table.userId)]);
+
+// What an egg can hatch into (the admin sets prizes, picture and chances).
+export const puzzlePrizes = pgTable("puzzle_prizes", {
+  id: serial("id").primaryKey(),
+  tier: varchar("tier").notNull(), // the egg kind that can drop it
+  name: varchar("name").notNull(),
+  imageUrl: text("image_url"),
+  emoji: varchar("emoji"),
+  weight: integer("weight").default(10).notNull(), // relative chance within its egg kind
+  stockLimit: integer("stock_limit"), // empty = no limit; the most that can ever be won
+  wonCount: integer("won_count").default(0).notNull(),
+  homeItemId: varchar("home_item_id"), // a pet-home furniture / costume id given straight to the winner (no staff needed)
+  productId: integer("product_id"), // an inventory item taken out of stock when staff hand it over
+  active: boolean("active").default(true).notNull(),
+  sortOrder: integer("sort_order").default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// How many of each of the 4 pieces of a prize a member holds (a repeat piece waits for the next copy).
+export const puzzlePieces = pgTable("puzzle_pieces", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  prizeId: integer("prize_id").notNull(),
+  p1: integer("p1").default(0).notNull(),
+  p2: integer("p2").default(0).notNull(),
+  p3: integer("p3").default(0).notNull(),
+  p4: integer("p4").default(0).notNull(),
+  setsWon: integer("sets_won").default(0).notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [uniqueIndex("puzzle_pieces_user_prize").on(table.userId, table.prizeId)]);
+
+// A finished puzzle. `status`: pending (waits for staff) | redeemed.
+export const puzzleWins = pgTable("puzzle_wins", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  prizeId: integer("prize_id").notNull(),
+  prizeName: varchar("prize_name"),
+  status: varchar("status").default("pending").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  redeemedAt: timestamp("redeemed_at"),
+  adminId: varchar("admin_id"),
+}, (table) => [index("idx_puzzle_wins_user").on(table.userId)]);
 
 // Email templates for admin-created campaigns
 export const emailTemplates = pgTable("email_templates", {

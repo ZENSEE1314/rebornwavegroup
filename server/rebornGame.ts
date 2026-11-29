@@ -12,6 +12,7 @@ import { FREE_START_TX_TYPE, SIGNUP_KGOLD_KEY, freeStartDescription } from "./si
 import { getCheckinConfig, saveCheckinConfig, checkinState, doCheckin, checkinStats, CYCLE_DAYS, WEEK_DAYS } from "./dailyCheckin";
 import { packageFields, parseItemIds, memberWallet, quoteBill, spendPackageCredit, restorePackageCredit, issuePackages, refundPackagesOfTicket, takePackageUses, listActivePackages } from "./memberPackages";
 import { payReferralCommission, reverseReferralCommission } from "./referralCommission";
+import { registerPuzzleRoutes, recordSpend, voidSpend, restoreSpend } from "./puzzleEggs";
 import { planSplit, readSplit, type SplitPlan } from "@shared/payments";
 import { spendByStaff } from "@shared/expenseByStaff";
 import { cleanSetup, dayCommission, nextTierAfter, readSetup, tierRanges, type TiersProblem } from "@shared/dailyCommission";
@@ -4496,6 +4497,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(stockMovements).values({ productId: target.id, delta: units, reason, note: bundled ? `${note} · bundle "${product.name}"` : note, userId });
     return { before: target.stock ?? 0, name: target.name, units };
   }
+  registerPuzzleRoutes(app, { requireAdmin, requireStaff, logAdmin, moveStock, publicBase });
   // What the lists show as a bundle's stock: how many whole bundles its item can still make.
   async function withBundleStock<T extends { bundleItemId: number | null; bundleQty: number | null; stock: number | null }>(rows: T[]): Promise<T[]> {
     const ids = Array.from(new Set(rows.map((p) => p.bundleItemId).filter((x): x is number => !!x)));
@@ -5114,6 +5116,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     if (due > 0) await db.insert(ledgerEntries).values({ kind: "income", category: "product_sale", amount: String(due), note: `Sale ${row.orderNo} (${paymentMethod})`, refType: "pos_order", refId: String(row.id), ...(offlineAt ? { createdAt: offlineAt } : {}), userId: u?.id || null });
     if (commission) await bookCommission(row.id, row.orderNo, commission, staffId);
     if (!costRequest.atCost) await payReferral(row.id, { subtotal, discount, total, due }, settings);
+    await recordSpend(row.id, !!costRequest.atCost);
     await bookItemCommissions(row.id, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: row.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: row.id });
     if (u?.id) await notifyUserI18n(u.id, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: row.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: row.id });
@@ -5560,6 +5563,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const commission = commissionOf(req.body, subtotal - discount);
     if (commission) { await db.update(posTickets).set(commissionColumns(commission)).where(eq(posTickets.id, id)); await bookCommission(id, o.orderNo, commission, staffId); }
     if (!costRequest.atCost) await payReferral(id, { subtotal, discount, total, due }, settings);
+    await recordSpend(id, !!costRequest.atCost); // the bill's pet EXP and egg QR
     await bookItemCommissions(id, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: o.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: id });
     if (o.memberId) await notifyUserI18n(o.memberId, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: o.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: id });
@@ -6309,6 +6313,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     if (paidAmount > 0) await db.insert(ledgerEntries).values({ kind: "expense", category: "refund", amount: String(paidAmount), note: `Refund ${order.orderNo}: ${reason}`, refType: "pos_refund", refId: String(id), userId: order.memberId || null });
     await reverseReferralCommission(id); // the referrer's RP credits for this bill go back
+    await voidSpend(id); // its unclaimed egg is withdrawn and the pet EXP it gave is taken back
     await voidItemCommissions(id);
     if (Number(order.commissionAmount) > 0) await db.insert(ledgerEntries).values({ kind: "income", category: "commission_reversal", amount: String(order.commissionAmount), note: `Commission returned (refund ${order.orderNo})`, refType: "pos_commission_reversal", refId: String(id), userId: actorId });
     return { status: 200 as const, body: { message: tr(req, { en: "{no} refunded and stock restored", zh: "{no} 已退款，库存已恢复", id: "{no} di-refund dan stok dikembalikan" }, { no: order.orderNo }), order: { ...updated, items } }, order };
@@ -6375,6 +6380,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     const [updated] = await db.update(posTickets).set({ status: "paid", refundReason: null, refundedBy: null, refundedAt: null }).where(eq(posTickets.id, id)).returning();
     await logAdmin(req, { targetType: "pos_order", targetId: String(id), action: "undo_refund", entityType: "accounting", description: `Undid the refund of ${order.orderNo} RP ${Number(order.total)}` });
+    await restoreSpend(id);
     emitLiveUpdate("/api/reborn/pos/orders", { action: "REFUND_UNDONE", resource: String(id) });
     res.json({ message: tr(req, { en: "{no} is paid again", zh: "{no} 已恢复为已付款", id: "{no} kembali berstatus dibayar" }, { no: order.orderNo }), order: updated });
   }));

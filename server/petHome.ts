@@ -338,3 +338,23 @@ export function registerPetHomeRoutes(app: Express) {
     } catch (e) { console.error("[petHome] light", e); res.status(500).json({ message: tr(req, { en: "Failed", zh: "操作失败", id: "Gagal" }) }); }
   });
 }
+
+// Puts a furniture / costume into a member's pet home (a puzzle prize). False when the item is unknown or already owned.
+export async function grantHomeItem(userId: string, itemId: string): Promise<boolean> {
+  if (!PET_CATALOG.some((i) => i.id === itemId)) return false;
+  await getHome(userId);
+  const r: any = await db.execute(sql`UPDATE pet_homes SET owned = owned || ${JSON.stringify([itemId])}::jsonb, updated_at = now() WHERE user_id = ${userId} AND NOT (owned ? ${itemId}) RETURNING user_id`);
+  return (r.rows || r).length > 0;
+}
+
+// What each of these pets wears, for the pet ranking: petId -> { slot: itemId }.
+export async function wornByPet(owners: { userId: string; petId: number }[]): Promise<Map<number, Record<string, string>>> {
+  const out = new Map<number, Record<string, string>>();
+  if (!owners.length) return out;
+  await ensureTable();
+  const ids = Array.from(new Set(owners.map((o) => o.userId)));
+  const r: any = await db.execute(sql`SELECT user_id, costumes FROM pet_homes WHERE user_id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
+  const byUser = new Map<string, Record<string, Record<string, string>>>(((r.rows || r) as any[]).map((row) => [row.user_id, row.costumes || {}]));
+  for (const o of owners) out.set(o.petId, byUser.get(o.userId)?.[String(o.petId)] || {});
+  return out;
+}
