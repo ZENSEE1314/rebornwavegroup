@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
-
-const TIER_EMOJI_RING: Record<string, string> = { bronze: "#cd7f32", silver: "#cbd5e1", gold: "#f5c542", rainbow: "#c084fc" };
+import { eggImage } from "@/lib/egg-images";
 
 type StripData = {
   on: boolean;
@@ -33,7 +32,7 @@ export function PuzzleStrip() {
         {data.eggs.length === 0 && <p className="text-xs text-white/55">{t("pz.strip.none")}</p>}
         {data.eggs.slice(0, 6).map((egg) => {
           const ready = egg.ready || new Date(egg.hatchAt).getTime() <= now;
-          return <span key={egg.id} className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-lg ${ready ? "animate-pulse" : "opacity-70"}`} style={{ background: TIER_EMOJI_RING[egg.tier], boxShadow: ready ? "0 0 12px #fde68a" : undefined }}>🥚</span>;
+          return <img key={egg.id} src={eggImage(egg.tier)} alt="" width={36} height={36} className={`h-9 w-9 rounded-full object-cover ${ready ? "animate-pulse" : "opacity-70"}`} style={{ boxShadow: ready ? "0 0 12px #fde68a" : undefined }} />;
         })}
         {readyCount > 0 ? <p className="text-xs font-bold text-emerald-300">{t("pz.strip.ready", { n: readyCount })}</p> : data.eggs.length > 0 && <p className="text-xs text-white/55">{t("pz.strip.waiting", { n: data.eggs.length })}</p>}
       </div>

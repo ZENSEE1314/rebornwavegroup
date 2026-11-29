@@ -4,6 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
 import { useAdminRole } from "@/hooks/useAdminRole";
+import { eggImage } from "@/lib/egg-images";
 import { ImageUpload } from "@/components/ImageUpload";
 
 const EGG_TIERS = ["bronze", "silver", "gold", "rainbow"] as const;
@@ -197,7 +198,7 @@ function Prizes() {
         return (
           <div key={tier} className={panelClass}>
             <div className="flex items-center justify-between gap-2">
-              <p className="font-black">🥚 {t(`pz.tier.${tier}`)}</p>
+              <p className="flex items-center gap-2 font-black"><img src={eggImage(tier)} alt="" width={28} height={28} className="h-7 w-7 rounded-full object-cover" />{t(`pz.tier.${tier}`)}</p>
               <button onClick={() => setEditing(blankPrize(tier))} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold">+ {t("pza.pr.add")}</button>
             </div>
             {list.length === 0 && <p className="text-xs text-amber-200">{t("pza.pr.none")}</p>}

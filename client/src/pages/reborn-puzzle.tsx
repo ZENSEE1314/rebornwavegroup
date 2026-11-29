@@ -6,6 +6,7 @@ import { DressedPet } from "@/pages/reborn-pet";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
+import { eggImage } from "@/lib/egg-images";
 import { money } from "@/lib/money";
 
 export const PUZZLE_ME_KEY = ["/api/reborn/puzzle/me"];
@@ -15,7 +16,6 @@ const MINUTES_PER_HOUR = 60;
 const PIECE_COUNT = 4;
 const PIECE_GRID = 2;
 const EGG_TIERS = ["bronze", "silver", "gold", "rainbow"] as const;
-const TIER_COLOR: Record<string, string> = { bronze: "#cd7f32", silver: "#cbd5e1", gold: "#f5c542", rainbow: "linear-gradient(135deg,#f87171,#fbbf24,#4ade80,#60a5fa,#c084fc)" };
 
 type Level = { level: number; exp: number; levelStart: number; nextAt: number | null; progress: number };
 type Prize = { id: number; tier: string; name: string; imageUrl: string | null; emoji: string | null; pieces: number[]; setsWon: number; soldOut: boolean };
@@ -42,12 +42,7 @@ function useNow() {
 }
 
 export function EggBadge({ tier, size = 56 }: { tier: string; size?: number }) {
-  const color = TIER_COLOR[tier] || TIER_COLOR.bronze;
-  return (
-    <span className="inline-flex shrink-0 items-center justify-center rounded-full" style={{ width: size, height: size, background: color, fontSize: size * 0.58, boxShadow: "0 0 14px rgba(255,255,255,.18)" }}>
-      <span style={{ filter: "drop-shadow(0 1px 2px rgba(0,0,0,.4))" }}>🥚</span>
-    </span>
-  );
+  return <img src={eggImage(tier)} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size, boxShadow: "0 0 14px rgba(255,255,255,.18)" }} />;
 }
 
 function useLeft(hatchAt: string) {
@@ -310,7 +305,7 @@ export function RebornEggClaim() {
   return (
     <RebornLayout active="/puzzle" title={t("pz.claim.title")}>
       <div className="mx-auto max-w-sm rounded-3xl border border-white/10 bg-white/5 p-6 text-center">
-        <div className="mb-3 text-6xl">🥚</div>
+        <div className="mb-3 flex justify-center gap-2">{["bronze", "silver", "gold", "rainbow"].map((tier) => <EggBadge key={tier} tier={tier} size={52} />)}</div>
         {!token && <p className="text-sm text-white/65">{t("pz.claim.none")}</p>}
         {token && !done && <>
           <p className="mb-4 text-sm text-white/65">{t("pz.claim.intro")}</p>
