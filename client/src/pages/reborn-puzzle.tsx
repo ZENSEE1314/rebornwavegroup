@@ -42,7 +42,7 @@ function useNow() {
 }
 
 export function EggBadge({ tier, size = 56 }: { tier: string; size?: number }) {
-  return <img src={eggImage(tier)} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size, boxShadow: "0 0 14px rgba(255,255,255,.18)" }} />;
+  return <img src={eggImage(tier)} alt="" width={size} height={size} className="shrink-0 object-contain" style={{ width: size, height: size }} />;
 }
 
 function useLeft(hatchAt: string) {

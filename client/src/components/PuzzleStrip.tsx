@@ -32,7 +32,7 @@ export function PuzzleStrip() {
         {data.eggs.length === 0 && <p className="text-xs text-white/55">{t("pz.strip.none")}</p>}
         {data.eggs.slice(0, 6).map((egg) => {
           const ready = egg.ready || new Date(egg.hatchAt).getTime() <= now;
-          return <img key={egg.id} src={eggImage(egg.tier)} alt="" width={36} height={36} className={`h-9 w-9 rounded-full object-cover ${ready ? "animate-pulse" : "opacity-70"}`} style={{ boxShadow: ready ? "0 0 12px #fde68a" : undefined }} />;
+          return <img key={egg.id} src={eggImage(egg.tier)} alt="" width={40} height={40} className={`h-10 w-10 object-contain ${ready ? "animate-pulse" : "opacity-70"}`} style={{ filter: ready ? "drop-shadow(0 0 8px #fde68a)" : undefined }} />;
         })}
         {readyCount > 0 ? <p className="text-xs font-bold text-emerald-300">{t("pz.strip.ready", { n: readyCount })}</p> : data.eggs.length > 0 && <p className="text-xs text-white/55">{t("pz.strip.waiting", { n: data.eggs.length })}</p>}
       </div>

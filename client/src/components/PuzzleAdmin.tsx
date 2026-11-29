@@ -198,7 +198,7 @@ function Prizes() {
         return (
           <div key={tier} className={panelClass}>
             <div className="flex items-center justify-between gap-2">
-              <p className="flex items-center gap-2 font-black"><img src={eggImage(tier)} alt="" width={28} height={28} className="h-7 w-7 rounded-full object-cover" />{t(`pz.tier.${tier}`)}</p>
+              <p className="flex items-center gap-2 font-black"><img src={eggImage(tier)} alt="" width={36} height={36} className="h-9 w-9 object-contain" />{t(`pz.tier.${tier}`)}</p>
               <button onClick={() => setEditing(blankPrize(tier))} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold">+ {t("pza.pr.add")}</button>
             </div>
             {list.length === 0 && <p className="text-xs text-amber-200">{t("pza.pr.none")}</p>}
