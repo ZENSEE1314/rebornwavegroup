@@ -94,7 +94,7 @@ function Rules() {
   return (
     <div className={panelClass}>
       {tick("on", t("pza.set.on"))}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <Field label={t("pza.set.minSpend")}><NumberBox value={cfg.minSpend} onChange={(n) => set("minSpend", n)} /></Field>
         <Field label={t("pza.set.bronzeMax")}><NumberBox value={cfg.bronzeMax} onChange={(n) => set("bronzeMax", n)} /></Field>
         <Field label={t("pza.set.silverMax")}><NumberBox value={cfg.silverMax} onChange={(n) => set("silverMax", n)} /></Field>
@@ -106,7 +106,7 @@ function Rules() {
       </div>
       {tick("staffBills", t("pza.set.staff"))}
       {tick("autoPrint", t("pza.set.autoPrint"))}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <Field label={t("pza.set.claimDays")}><NumberBox min={1} value={cfg.claimDays} onChange={(n) => set("claimDays", n)} /></Field>
         <Field label={t("pza.set.rpPerExp")}><NumberBox min={1} value={cfg.rpPerExp} onChange={(n) => set("rpPerExp", n)} /></Field>
         <Field label={t("pza.set.levelBase")}><NumberBox min={1} value={cfg.levelBase} onChange={(n) => set("levelBase", n)} /></Field>
@@ -146,7 +146,7 @@ function PrizeForm({ initial, homeItems, products, onDone }: { initial: Partial<
   return (
     <div className="space-y-3 rounded-xl bg-black/30 p-3">
       <Field label={t("pza.pr.name")}><input className={inputClass} value={p.name || ""} onChange={(e) => setP({ ...p, name: e.target.value })} /></Field>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="flex flex-col gap-3">
         <Field label={t("pza.pr.egg")}>
           <select className={inputClass} value={p.tier} onChange={(e) => setP({ ...p, tier: e.target.value })}>{EGG_TIERS.map((tier) => <option key={tier} value={tier}>{t(`pz.tier.${tier}`)}</option>)}</select>
         </Field>

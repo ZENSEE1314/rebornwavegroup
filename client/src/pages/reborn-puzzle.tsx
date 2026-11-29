@@ -191,7 +191,7 @@ function MineTab({ data }: { data: Mine }) {
         {prizesByTier.map(({ tier, list }) => (
           <div key={tier} className="mb-3">
             <p className="mb-1.5 flex items-center gap-2 text-xs font-bold text-white/70"><EggBadge tier={tier} size={22} />{t(`pz.tier.${tier}`)}</p>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="flex flex-col gap-2">
               {list.map((prize) => (
                 <div key={prize.id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-2.5">
                   <PieceBoard prize={prize} pieces={prize.pieces} size={76} />
