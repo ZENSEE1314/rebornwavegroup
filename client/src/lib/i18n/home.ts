@@ -607,6 +607,8 @@ export const homeT: Record<string, { en: string; zh: string; id: string }> = {
   'pz.tier.rainbow': { en: "Rainbow egg", zh: "彩虹蛋", id: "Telur pelangi" },
   'pz.hatchIn': { en: "Hatches in {t}", zh: "{t} 后孵化", id: "Menetas dalam {t}" },
   'pz.ready': { en: "Ready to open!", zh: "可以打开了！", id: "Siap dibuka!" },
+  'pz.pieceN': { en: "Piece {n}", zh: "第 {n} 块", id: "Kepingan {n}" },
+  'pz.spare': { en: "{n} spare (duplicate)", zh: "{n} 个重复", id: "{n} kembar (duplikat)" },
   'pz.tapOpen': { en: "TAP TO OPEN", zh: "点击打开", id: "KETUK UNTUK BUKA" },
   'pz.hook.ready': { en: "{n} egg(s) ready to open!", zh: "{n} 颗蛋可以打开了！", id: "{n} telur siap dibuka!" },
   'pz.hook.next': { en: "Next egg hatches in {t}. Come back soon!", zh: "下一颗蛋 {t} 后孵化，快回来看看！", id: "Telur berikutnya menetas dalam {t}. Kembali lagi ya!" },
