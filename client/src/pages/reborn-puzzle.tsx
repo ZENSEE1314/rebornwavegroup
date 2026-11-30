@@ -16,6 +16,31 @@ const MINUTES_PER_HOUR = 60;
 const PIECE_COUNT = 4;
 const PIECE_GRID = 2;
 const EGG_TIERS = ["bronze", "silver", "gold", "rainbow"] as const;
+const MS_PER_HOUR = 3_600_000;
+const TIER_ACCENT: Record<string, string> = { bronze: "#e0955a", silver: "#cbd5e1", gold: "#fbbf24", rainbow: "#c084fc" };
+const GOLD_BUTTON = "linear-gradient(90deg,#c9a84c,#f0d787)";
+
+// Game-style motion for this page. Only transform / opacity move; reduced motion switches it all off.
+const GAME_CSS = `
+@keyframes pzg-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes pzg-wobble{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(-9deg)}20%{transform:rotate(8deg)}30%{transform:rotate(-6deg)}40%{transform:rotate(4deg)}50%{transform:rotate(-2deg)}}
+@keyframes pzg-shine{from{transform:translateX(-130%) skewX(-20deg)}to{transform:translateX(330%) skewX(-20deg)}}
+@keyframes pzg-glow{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes pzg-pop{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.1);opacity:1}100%{transform:scale(1)}}
+@keyframes pzg-spin{to{transform:rotate(360deg)}}
+@keyframes pzg-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes pzg-beat{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+.pzg-float{animation:pzg-float 3s ease-in-out infinite}
+.pzg-wobble{animation:pzg-wobble 2.4s ease-in-out infinite;transform-origin:50% 85%}
+.pzg-beat{animation:pzg-beat 1.4s ease-in-out infinite}
+.pzg-in{animation:pzg-in .5s ease-out both}
+.pzg-pop{animation:pzg-pop .55s cubic-bezier(.2,1.3,.4,1) both}
+.pzg-glowlayer{animation:pzg-glow 1.8s ease-in-out infinite}
+.pzg-shine{position:relative;overflow:hidden}
+.pzg-shine::after{content:"";position:absolute;top:0;bottom:0;left:0;width:35%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:pzg-shine 2.6s ease-in-out infinite}
+.pzg-rays{background:conic-gradient(from 0deg,rgba(253,230,138,0),rgba(253,230,138,.35),rgba(253,230,138,0) 12%,rgba(244,114,182,.3) 25%,rgba(253,230,138,0) 37%,rgba(253,230,138,.35) 50%,rgba(253,230,138,0) 62%,rgba(244,114,182,.3) 75%,rgba(253,230,138,0) 87%);animation:pzg-spin 9s linear infinite}
+@media (prefers-reduced-motion:reduce){.pzg-float,.pzg-wobble,.pzg-beat,.pzg-in,.pzg-pop,.pzg-glowlayer,.pzg-rays,.pzg-shine::after{animation:none!important}}
+`;
 
 type Level = { level: number; exp: number; levelStart: number; nextAt: number | null; progress: number };
 type Prize = { id: number; tier: string; name: string; imageUrl: string | null; emoji: string | null; pieces: number[]; setsWon: number; soldOut: boolean };
@@ -62,7 +87,7 @@ export function LevelBar({ pet }: { pet: Level & { name: string } }) {
         <p className="shrink-0 rounded-full bg-amber-300/20 px-2.5 py-0.5 text-xs font-black text-amber-200">{t("pz.level", { n: pet.level })}</p>
       </div>
       <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-white/10">
-        <div className="h-full rounded-full" style={{ width: `${Math.round(pet.progress * 100)}%`, background: "linear-gradient(90deg,#fbbf24,#f472b6)" }} />
+        <div className="pzg-shine h-full rounded-full" style={{ width: `${Math.max(4, Math.round(pet.progress * 100))}%`, background: "linear-gradient(90deg,#fbbf24,#f472b6)", boxShadow: "0 0 12px rgba(251,191,36,.6)" }} />
       </div>
       <p className="mt-1 text-[11px] text-white/55">{pet.nextAt === null ? t("pz.expMax") : t("pz.exp", { a: pet.exp.toLocaleString(), b: pet.nextAt.toLocaleString() })}</p>
     </div>
@@ -90,20 +115,52 @@ function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageU
   );
 }
 
-function EggCard({ egg, onOpen, opening }: { egg: Egg; onOpen: () => void; opening: boolean }) {
+function EggCard({ egg, hours, onOpen, opening }: { egg: Egg; hours: number; onOpen: () => void; opening: boolean }) {
   const { t } = useTranslation();
+  const now = useNow();
   const left = useLeft(egg.hatchAt);
   const ready = egg.ready || left === null;
+  const accent = TIER_ACCENT[egg.tier] || TIER_ACCENT.bronze;
+  const total = Math.max(1, hours) * MS_PER_HOUR;
+  const done = ready ? 1 : Math.min(1, Math.max(0, 1 - (new Date(egg.hatchAt).getTime() - now) / total));
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
-      <EggBadge tier={egg.tier} />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-bold">{t(`pz.tier.${egg.tier}`)}</p>
-        <p className={`text-xs ${ready ? "font-bold text-emerald-300" : "text-white/55"}`}>{ready ? t("pz.ready") : t("pz.hatchIn", { t: left })}</p>
+    <div className="pzg-in relative overflow-hidden rounded-2xl border p-3" style={{ borderColor: ready ? accent : "rgba(255,255,255,.1)", background: ready ? `linear-gradient(135deg, ${accent}26, rgba(255,255,255,.04))` : "rgba(255,255,255,.05)" }}>
+      {ready && <div className="pzg-glowlayer pointer-events-none absolute inset-0 rounded-2xl" style={{ boxShadow: `inset 0 0 22px ${accent}66, 0 0 22px ${accent}55` }} />}
+      <div className="relative flex items-center gap-3">
+        <div className="relative shrink-0">
+          {ready && <div className="pzg-rays absolute -inset-3 rounded-full opacity-80" style={{ maskImage: "radial-gradient(circle, #000 35%, transparent 70%)", WebkitMaskImage: "radial-gradient(circle, #000 35%, transparent 70%)" }} />}
+          <div className={ready ? "pzg-wobble relative" : "pzg-float relative opacity-80"}><EggBadge tier={egg.tier} size={64} /></div>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-black" style={{ color: accent }}>{t(`pz.tier.${egg.tier}`)}</p>
+          <p className={`text-xs ${ready ? "font-black text-emerald-300" : "text-white/60"}`}>{ready ? t("pz.ready") : t("pz.hatchIn", { t: left })}</p>
+          {!ready && (
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full" style={{ width: `${Math.round(done * 100)}%`, background: `linear-gradient(90deg, ${accent}, #ffffff55)` }} />
+            </div>
+          )}
+        </div>
+        <button onClick={onOpen} disabled={!ready || opening} className={`shrink-0 rounded-xl px-4 py-2 text-sm font-black text-black disabled:opacity-30 ${ready && !opening ? "pzg-beat" : ""}`} style={{ background: GOLD_BUTTON, boxShadow: ready ? "0 0 16px rgba(240,215,135,.7)" : undefined }}>
+          {opening ? t("pz.opening") : ready ? t("pz.tapOpen") : t("pz.open")}
+        </button>
       </div>
-      <button onClick={onOpen} disabled={!ready || opening} className="shrink-0 rounded-xl px-4 py-2 text-sm font-black text-black disabled:opacity-35" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>
-        {opening ? t("pz.opening") : t("pz.open")}
-      </button>
+    </div>
+  );
+}
+
+// The "come back" line: what is ready now, or when the next egg hatches.
+function ComeBack({ eggs, minSpend }: { eggs: Egg[]; minSpend: number }) {
+  const { t } = useTranslation();
+  const now = useNow();
+  const ready = eggs.filter((egg) => egg.ready || new Date(egg.hatchAt).getTime() <= now).length;
+  const waiting = eggs.filter((egg) => !egg.ready && new Date(egg.hatchAt).getTime() > now).map((egg) => new Date(egg.hatchAt).getTime()).sort((a, b) => a - b);
+  const minutes = waiting.length ? Math.max(1, Math.ceil((waiting[0] - now) / MS_PER_MINUTE)) : 0;
+  const when = minutes >= MINUTES_PER_HOUR ? t("pz.hm", { h: Math.floor(minutes / MINUTES_PER_HOUR), m: minutes % MINUTES_PER_HOUR }) : t("pz.m", { m: minutes });
+  const text = ready > 0 ? t("pz.hook.ready", { n: ready }) : waiting.length ? t("pz.hook.next", { t: when }) : t("pz.hook.none", { min: money(minSpend) });
+  return (
+    <div className={`pzg-in flex items-center gap-3 rounded-2xl border px-3.5 py-3 ${ready > 0 ? "border-emerald-300/50 bg-emerald-400/10" : "border-white/10 bg-white/5"}`}>
+      <span className={`text-2xl ${ready > 0 ? "pzg-beat" : "pzg-float"}`}>{ready > 0 ? "🎉" : waiting.length ? "⏳" : "🥚"}</span>
+      <p className={`text-sm font-black ${ready > 0 ? "text-emerald-200" : "text-white/80"}`}>{text}</p>
     </div>
   );
 }
@@ -115,12 +172,15 @@ function ResultModal({ result, onClose }: { result: OpenResult; onClose: () => v
   const pieces = Array.from({ length: PIECE_COUNT }, (_, i) => (i === result.slot ? 1 : 0));
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 text-white">
-      <div className="w-full max-w-xs rounded-3xl border border-white/15 bg-[#14101f] p-5 text-center">
+      <div className="pzg-pop relative w-full max-w-xs overflow-hidden rounded-3xl border border-amber-300/40 bg-[#14101f] p-5 text-center" style={{ boxShadow: "0 0 40px rgba(251,191,36,.35)" }}>
+        <div className="pzg-rays pointer-events-none absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 opacity-70" />
+        <div className="relative">
         <p className="mb-3 text-lg font-black">{won ? t("pz.won", { name: result.prize.name }) : t("pz.got", { n: result.slot + 1, name: result.prize.name })}</p>
-        <div className="mb-3 flex justify-center"><PieceBoard prize={result.prize} pieces={won ? [1, 1, 1, 1] : pieces} fresh={won ? undefined : result.slot} size={140} /></div>
+        <div className="pzg-pop mb-3 flex justify-center"><PieceBoard prize={result.prize} pieces={won ? [1, 1, 1, 1] : pieces} fresh={won ? undefined : result.slot} size={140} /></div>
         {!won && <p className="text-sm text-white/65">{result.isNew ? t("pz.gotNew") : t("pz.gotRepeat")}</p>}
         {won && <p className="text-sm text-amber-200">{given ? t("pz.wonAuto") : t("pz.wonShow")}</p>}
-        <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{t("pz.close")}</button>
+        <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: GOLD_BUTTON }}>{t("pz.close")}</button>
+        </div>
       </div>
     </div>
   );
@@ -173,43 +233,49 @@ function MineTab({ data }: { data: Mine }) {
   const prizesByTier = EGG_TIERS.map((tier) => ({ tier, list: data.prizes.filter((p) => p.tier === tier) })).filter((g) => g.list.length);
   return (
     <div className="space-y-4">
-      <button onClick={() => setScanning(true)} className="w-full rounded-2xl px-4 py-3.5 text-left font-black text-black" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>
+      <ComeBack eggs={data.eggs} minSpend={data.rules.minSpend} />
+
+      <button onClick={() => setScanning(true)} className="pzg-shine w-full rounded-2xl px-4 py-3.5 text-left font-black text-black active:scale-[.98]" style={{ background: GOLD_BUTTON, boxShadow: "0 0 22px rgba(240,215,135,.35)" }}>
         📷 {t("pz.scan")}<span className="block text-xs font-medium text-black/65">{t("pz.scanHint")}</span>
       </button>
       {scanning && <VenueScanner onDetect={onScan} onClose={() => setScanning(false)} />}
 
       <section>
-        <h2 className="mb-2 text-sm font-black uppercase tracking-wider text-white/60">{t("pz.eggs")}</h2>
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white/70 before:h-4 before:w-1 before:rounded-full before:bg-amber-300 before:content-['']">{t("pz.eggs")}</h2>
         {data.eggs.length === 0
           ? <p className="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/55">{t("pz.noEggs", { min: money(data.rules.minSpend) })}</p>
-          : <div className="space-y-2">{data.eggs.map((egg) => <EggCard key={egg.id} egg={egg} opening={openingId === egg.id} onOpen={() => open.mutate(egg.id)} />)}</div>}
+          : <div className="space-y-2">{data.eggs.map((egg) => <EggCard key={egg.id} egg={egg} hours={data.rules.hatchHours[egg.tier] || 1} opening={openingId === egg.id} onOpen={() => open.mutate(egg.id)} />)}</div>}
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-black uppercase tracking-wider text-white/60">{t("pz.prizes")}</h2>
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white/70 before:h-4 before:w-1 before:rounded-full before:bg-amber-300 before:content-['']">{t("pz.prizes")}</h2>
         {prizesByTier.length === 0 && <p className="text-sm text-white/55">{t("pz.noPrizes")}</p>}
         {prizesByTier.map(({ tier, list }) => (
           <div key={tier} className="mb-3">
-            <p className="mb-1.5 flex items-center gap-2 text-xs font-bold text-white/70"><EggBadge tier={tier} size={22} />{t(`pz.tier.${tier}`)}</p>
+            <p className="mb-1.5 flex items-center gap-2 text-xs font-black" style={{ color: TIER_ACCENT[tier] }}><EggBadge tier={tier} size={26} />{t(`pz.tier.${tier}`)}</p>
             <div className="flex flex-col gap-2">
-              {list.map((prize) => (
-                <div key={prize.id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-2.5">
+              {list.map((prize) => {
+                const held = prize.pieces.filter((n) => n > 0).length;
+                const accent = TIER_ACCENT[tier];
+                return (
+                <div key={prize.id} className="pzg-in flex items-center gap-3 rounded-2xl border p-2.5" style={{ borderColor: held === PIECE_COUNT ? accent : "rgba(255,255,255,.1)", background: `linear-gradient(135deg, ${accent}1a, rgba(255,255,255,.03))`, boxShadow: held === PIECE_COUNT ? `0 0 18px ${accent}55` : undefined }}>
                   <PieceBoard prize={prize} pieces={prize.pieces} size={76} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold">{prize.name}</p>
-                    <p className="text-xs text-white/55">{t("pz.pieces", { n: prize.pieces.filter((n) => n > 0).length })}</p>
+                    <p className="text-xs text-white/60">{t("pz.pieces", { n: held })}</p>
+                    <div className="mt-1 flex gap-1">{Array.from({ length: PIECE_COUNT }, (_, i) => <span key={i} className="h-1.5 flex-1 rounded-full" style={{ background: i < held ? accent : "rgba(255,255,255,.12)", boxShadow: i < held ? `0 0 6px ${accent}` : undefined }} />)}</div>
                     {prize.setsWon > 0 && <p className="text-xs font-bold text-amber-200">{t("pz.setsWon", { n: prize.setsWon })}</p>}
                     {prize.soldOut && <p className="text-xs font-bold text-rose-300">{t("pz.soldOut")}</p>}
                   </div>
                 </div>
-              ))}
+              ); })}
             </div>
           </div>
         ))}
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-black uppercase tracking-wider text-white/60">{t("pz.wins")}</h2>
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white/70 before:h-4 before:w-1 before:rounded-full before:bg-amber-300 before:content-['']">{t("pz.wins")}</h2>
         {data.wins.length === 0
           ? <p className="text-sm text-white/55">{t("pz.noWins")}</p>
           : <div className="space-y-2">{data.wins.map((win) => (
@@ -221,7 +287,7 @@ function MineTab({ data }: { data: Mine }) {
 
       {data.opened.length > 0 && (
         <section>
-          <h2 className="mb-2 text-sm font-black uppercase tracking-wider text-white/60">{t("pz.history")}</h2>
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white/70 before:h-4 before:w-1 before:rounded-full before:bg-amber-300 before:content-['']">{t("pz.history")}</h2>
           <div className="space-y-1.5">{data.opened.map((egg) => (
             <p key={egg.id} className="flex items-center gap-2 text-xs text-white/65"><EggBadge tier={egg.tier} size={20} />{egg.prize && egg.slot !== null ? t("pz.histPiece", { n: egg.slot + 1, name: egg.prize }) : t("pz.histNone")}{egg.won && " 🏆"}</p>))}</div>
         </section>
@@ -277,12 +343,19 @@ export default function RebornPuzzle() {
   const [tab, setTab] = useState<"mine" | "rank">(() => (new URLSearchParams(window.location.search).get("tab") === "rank" ? "rank" : "mine"));
   return (
     <RebornLayout active="/puzzle" title={t("pz.title")}>
-      <div className="mb-4 rounded-2xl border border-white/10 bg-white/5 p-3">
+      <style>{GAME_CSS}</style>
+      <div className="mb-4 flex items-center gap-3 rounded-2xl border border-amber-300/30 p-3" style={{ background: "linear-gradient(135deg, rgba(251,191,36,.14), rgba(192,132,252,.12))", boxShadow: "0 0 24px rgba(251,191,36,.15)" }}>
+        {data?.pet && (
+          <div className="pzg-float flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full border-2 border-amber-300 text-amber-100" style={{ background: "radial-gradient(circle at 35% 30%, #7c3aed, #1e1038)", boxShadow: "0 0 18px rgba(251,191,36,.55)" }}>
+            <span className="text-[9px] font-black leading-none tracking-widest text-amber-300">LV</span>
+            <span className="text-xl font-black leading-none">{data.pet.level}</span>
+          </div>
+        )}
         {data?.pet ? <LevelBar pet={data.pet} /> : data && <p className="text-sm text-white/60">{t("pz.noPet")}</p>}
       </div>
       <div className="mb-4 flex gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
         {(["mine", "rank"] as const).map((key) => (
-          <button key={key} onClick={() => setTab(key)} className={`flex-1 rounded-xl py-2 text-sm font-bold ${tab === key ? "text-black" : "text-white/60"}`} style={tab === key ? { background: "linear-gradient(90deg,#c9a84c,#f0d787)" } : undefined}>{t(`pz.tab.${key}`)}</button>
+          <button key={key} onClick={() => setTab(key)} className={`flex-1 rounded-xl py-2 text-sm font-black transition-all ${tab === key ? "text-black" : "text-white/60"}`} style={tab === key ? { background: GOLD_BUTTON, boxShadow: "0 0 14px rgba(240,215,135,.5)" } : undefined}>{key === "mine" ? "🧩 " : "🏆 "}{t(`pz.tab.${key}`)}</button>
         ))}
       </div>
       {tab === "mine" ? data && <MineTab data={data} /> : <RankTab />}
