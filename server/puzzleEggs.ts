@@ -13,7 +13,7 @@ import {
   appSettings, eggClaims, ledgerEntries, petEggs, pets, posProducts, posTickets, puzzlePieces, puzzlePrizes, puzzleWins, users,
 } from "@shared/schema";
 import {
-  EGG_TIERS, MAX_PET_LEVEL, addPiece, cleanEggConfig, eggTierFor, expFor, expForLevel, hatchAtFor, levelCurve, levelOf,
+  EGG_TIERS, MAX_PET_LEVEL, addPiece, cleanEggConfig, cleanPieceCount, readPieces, eggTierFor, expFor, expForLevel, hatchAtFor, levelCurve, levelOf,
   pickPrize, slotFromRoll, spendOf, type EggConfig, type EggTier, type Pieces,
 } from "@shared/puzzleEggs";
 
@@ -162,7 +162,7 @@ export async function restoreSpend(ticketId: number): Promise<void> {
   } catch (error) { console.error("[puzzleEggs] restoreSpend", error); }
 }
 
-const prizeView = (p: typeof puzzlePrizes.$inferSelect) => ({ id: p.id, tier: p.tier, name: p.name, imageUrl: p.imageUrl, emoji: p.emoji });
+const prizeView = (p: typeof puzzlePrizes.$inferSelect) => ({ id: p.id, tier: p.tier, name: p.name, imageUrl: p.imageUrl, emoji: p.emoji, pieceCount: p.pieceCount || 4 });
 
 async function notifyWin(userId: string, name: string, auto: boolean) {
   const lang = await userLang(userId);
@@ -192,10 +192,10 @@ async function openEgg(userId: string, eggId: number): Promise<OpenResult> {
     const [source] = egg.claimId ? await tx.select({ orderNo: eggClaims.orderNo }).from(eggClaims).where(eq(eggClaims.id, egg.claimId)) : [];
     if (source?.orderNo === TEST_ORDER_NO) {
       const sample = (await tx.select().from(puzzlePrizes).where(and(eq(puzzlePrizes.tier, egg.tier), eq(puzzlePrizes.active, true))))[0];
-      const slot = slotFromRoll(Math.random());
+      const slot = slotFromRoll(Math.random(), sample?.pieceCount || 4);
       await tx.update(petEggs).set({ openedAt: new Date() }).where(eq(petEggs.id, egg.id));
-      const shown = sample ? prizeView(sample) : { id: 0, tier: egg.tier, name: "Test egg", imageUrl: null, emoji: "🎁" };
-      return { prize: shown, slot, isNew: true, pieces: addPiece([0, 0, 0, 0], slot).pieces, wins: 0, wonNames: [], autoGiven: [] };
+      const shown = sample ? prizeView(sample) : { id: 0, tier: egg.tier, name: "Test egg", imageUrl: null, emoji: "🎁", pieceCount: 4 };
+      return { prize: shown, slot, isNew: true, pieces: addPiece([], slot, sample?.pieceCount || 4).pieces, wins: 0, wonNames: [], autoGiven: [] };
     }
 
     const excluded = new Set<number>();
@@ -206,15 +206,16 @@ async function openEgg(userId: string, eggId: number): Promise<OpenResult> {
 
       await tx.insert(puzzlePieces).values({ userId, prizeId: prize.id }).onConflictDoNothing();
       const [held] = await tx.select().from(puzzlePieces).where(and(eq(puzzlePieces.userId, userId), eq(puzzlePieces.prizeId, prize.id))).for("update");
-      const slot = slotFromRoll(Math.random());
-      const result = addPiece([held.p1, held.p2, held.p3, held.p4], slot);
+      const count = prize.pieceCount || 4;
+      const slot = slotFromRoll(Math.random(), count);
+      const result = addPiece(readPieces(held.counts, [held.p1, held.p2, held.p3, held.p4], count), slot, count);
 
       if (result.wins > 0 && prize.stockLimit !== null) {
         const [fresh] = await tx.select({ won: puzzlePrizes.wonCount }).from(puzzlePrizes).where(eq(puzzlePrizes.id, prize.id)).for("update");
         if (fresh.won + result.wins > prize.stockLimit) { excluded.add(prize.id); continue; }
       }
 
-      await tx.update(puzzlePieces).set({ p1: result.pieces[0], p2: result.pieces[1], p3: result.pieces[2], p4: result.pieces[3], setsWon: held.setsWon + result.wins, updatedAt: new Date() })
+      await tx.update(puzzlePieces).set({ counts: JSON.stringify(result.pieces), p1: result.pieces[0] || 0, p2: result.pieces[1] || 0, p3: result.pieces[2] || 0, p4: result.pieces[3] || 0, setsWon: held.setsWon + result.wins, updatedAt: new Date() })
         .where(eq(puzzlePieces.id, held.id));
       await tx.update(petEggs).set({ openedAt: new Date(), prizeId: prize.id, slot, won: result.wins > 0 }).where(eq(petEggs.id, egg.id));
 
@@ -352,7 +353,7 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
         eggs: waiting, opened,
         prizes: prizes.map((p) => {
           const h = heldBy.get(p.id);
-          return { ...prizeView(p), pieces: h ? [h.p1, h.p2, h.p3, h.p4] : [0, 0, 0, 0], setsWon: h?.setsWon || 0, soldOut: p.stockLimit !== null && p.wonCount >= p.stockLimit };
+          return { ...prizeView(p), pieces: readPieces(h?.counts, h ? [h.p1, h.p2, h.p3, h.p4] : [], p.pieceCount || 4), setsWon: h?.setsWon || 0, soldOut: p.stockLimit !== null && p.wonCount >= p.stockLimit };
         }),
         wins: wins.map((w) => ({ id: w.id, prizeId: w.prizeId, name: w.prizeName, status: w.status, createdAt: w.createdAt, redeemedAt: w.redeemedAt })),
       });
@@ -440,7 +441,7 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
     return {
       values: {
         tier, name, imageUrl: String(body?.imageUrl || "").trim() || null, emoji: String(body?.emoji || "").trim().slice(0, 8) || null,
-        weight: Math.max(0, Math.min(1_000_000, Math.floor(Number(body?.weight)) || 0)), stockLimit: limit, homeItemId,
+        weight: Math.max(0, Math.min(1_000_000, Math.floor(Number(body?.weight)) || 0)), stockLimit: limit, homeItemId, pieceCount: cleanPieceCount(body?.pieceCount),
         productId: Number(body?.productId) > 0 ? Math.floor(Number(body.productId)) : null, active: body?.active !== false,
         sortOrder: Math.floor(Number(body?.sortOrder)) || 0,
       },
@@ -470,6 +471,10 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
       if (!old) return res.status(404).json({ message: tr(req, { en: "Prize not found.", zh: "找不到奖品。", id: "Hadiah tidak ditemukan." }) });
       const clean = cleanPrize(req, { ...old, ...req.body });
       if ("error" in clean) return res.status(400).json({ message: clean.error });
+      if (clean.values.pieceCount !== old.pieceCount) {
+        const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(puzzlePieces).where(eq(puzzlePieces.prizeId, id));
+        if (used?.n) return res.status(400).json({ message: tr(req, { en: "Members already hold pieces of this puzzle, so its number of pieces cannot change. Add it again as a new prize.", zh: "已有会员持有这个拼图的碎片，无法更改碎片数量。请新增一个奖品。", id: "Anggota sudah memegang kepingan puzzle ini, jadi jumlah kepingan tidak bisa diubah. Tambahkan sebagai hadiah baru." }) });
+      }
       const [row] = await db.update(puzzlePrizes).set(clean.values).where(eq(puzzlePrizes.id, id)).returning();
       await logAdmin(req, { targetType: "puzzle_prize", targetId: String(id), action: "update", entityType: "puzzle", oldValues: old, newValues: clean.values, description: `Changed puzzle prize "${row.name}"` });
       res.json({ prize: row });

@@ -131,22 +131,38 @@ export function pickPrize<T extends WeightedPrize>(prizes: T[], roll: number): T
   return open[open.length - 1];
 }
 
-export type Pieces = [number, number, number, number];
+export type Pieces = number[];
 
-export const emptyPieces = (): Pieces => [0, 0, 0, 0];
+// How a puzzle of N pieces is cut (columns x rows, portrait). The admin picks N per prize.
+export const PIECE_LAYOUTS: Record<number, [number, number]> = { 4: [2, 2], 6: [2, 3], 9: [3, 3], 12: [3, 4], 16: [4, 4], 20: [4, 5], 24: [4, 6] };
+export const PIECE_COUNTS = Object.keys(PIECE_LAYOUTS).map(Number);
 
-// Adds the piece in `slot` (0..3). Whenever all 4 slots hold a piece, one of each is used up and a prize is won; a
+export function cleanPieceCount(value: unknown): number {
+  const count = Math.floor(Number(value));
+  return PIECE_LAYOUTS[count] ? count : PUZZLE_SLOTS;
+}
+
+export const emptyPieces = (count = PUZZLE_SLOTS): Pieces => new Array(count).fill(0);
+
+// What a member holds: the saved list (JSON) when there is one, else the four old columns; always `count` long.
+export function readPieces(json: string | null | undefined, legacy: number[], count: number): Pieces {
+  let source: unknown[] = legacy;
+  if (json) { try { const parsed = JSON.parse(json); if (Array.isArray(parsed)) source = parsed; } catch { /* keep the old columns */ } }
+  return Array.from({ length: count }, (_, i) => Math.max(0, Math.floor(Number(source[i])) || 0));
+}
+
+// Adds the piece in `slot`. Whenever every slot holds a piece, one of each is used up and a prize is won; a
 // repeat piece stays and counts towards the next copy of the same prize.
-export function addPiece(have: Pieces, slot: number): { pieces: Pieces; wins: number; isNew: boolean } {
-  const next = have.map((n) => Math.max(0, Math.floor(n) || 0)) as Pieces;
-  const at = Math.min(PUZZLE_SLOTS - 1, Math.max(0, Math.floor(slot) || 0));
+export function addPiece(have: Pieces, slot: number, count = have.length || PUZZLE_SLOTS): { pieces: Pieces; wins: number; isNew: boolean } {
+  const next = Array.from({ length: count }, (_, i) => Math.max(0, Math.floor(have[i]) || 0));
+  const at = Math.min(count - 1, Math.max(0, Math.floor(slot) || 0));
   const isNew = next[at] === 0;
   next[at] += 1;
   let wins = 0;
-  while (next.every((n) => n > 0)) { for (let i = 0; i < PUZZLE_SLOTS; i++) next[i] -= 1; wins += 1; }
+  while (next.every((n) => n > 0)) { for (let i = 0; i < count; i++) next[i] -= 1; wins += 1; }
   return { pieces: next, wins, isNew };
 }
 
-export function slotFromRoll(roll: number): number {
-  return Math.min(PUZZLE_SLOTS - 1, Math.max(0, Math.floor(roll * PUZZLE_SLOTS)));
+export function slotFromRoll(roll: number, count = PUZZLE_SLOTS): number {
+  return Math.min(count - 1, Math.max(0, Math.floor(roll * count)));
 }

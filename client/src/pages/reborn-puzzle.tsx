@@ -8,14 +8,15 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
 import { eggImage } from "@/lib/egg-images";
+import { PIECE_LAYOUTS, PUZZLE_SLOTS } from "@shared/puzzleEggs";
 import { money } from "@/lib/money";
 
 export const PUZZLE_ME_KEY = ["/api/reborn/puzzle/me"];
 const TICK_MS = 1000;
 const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
-const PIECE_COUNT = 4;
-const PIECE_GRID = 2;
+const MANY_PIECES = 12;
+const colsRowsOf = (count: number): [number, number] => PIECE_LAYOUTS[count] || PIECE_LAYOUTS[PUZZLE_SLOTS];
 const EGG_TIERS = ["bronze", "silver", "gold", "rainbow"] as const;
 const MS_PER_HOUR = 3_600_000;
 const PORTRAIT_RATIO = 4 / 3;
@@ -45,7 +46,7 @@ const GAME_CSS = `
 `;
 
 type Level = { level: number; exp: number; levelStart: number; nextAt: number | null; progress: number };
-type Prize = { id: number; tier: string; name: string; imageUrl: string | null; emoji: string | null; pieces: number[]; setsWon: number; soldOut: boolean };
+type Prize = { id: number; tier: string; pieceCount: number; name: string; imageUrl: string | null; emoji: string | null; pieces: number[]; setsWon: number; soldOut: boolean };
 type Egg = { id: number; tier: string; hatchAt: string; ready: boolean };
 type Mine = {
   on: boolean;
@@ -56,7 +57,7 @@ type Mine = {
   prizes: Prize[];
   wins: { id: number; name: string; status: string; createdAt: string }[];
 };
-type OpenResult = { prize: { name: string; imageUrl: string | null; emoji: string | null }; slot: number; isNew: boolean; wins: number; autoGiven: string[] };
+type OpenResult = { prize: { name: string; imageUrl: string | null; emoji: string | null; pieceCount?: number }; slot: number; isNew: boolean; wins: number; autoGiven: string[] };
 
 export function useMyPuzzle() {
   return useQuery<Mine>({ queryKey: PUZZLE_ME_KEY, queryFn: () => apiRequest("GET", "/api/reborn/puzzle/me").then((r) => r.json()), refetchInterval: 60_000 });
@@ -100,17 +101,19 @@ export function LevelBar({ pet }: { pet: Level & { name: string } }) {
 // Portrait (3:4). With no `size` it fills the width it is given. Each piece is its quarter of the picture, cropped without stretching.
 function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageUrl" | "emoji" | "name">; pieces: number[]; fresh?: number; size?: number }) {
   const style = size ? { width: size, height: size * PORTRAIT_RATIO } : { aspectRatio: "3 / 4" };
+  const [cols, rows] = colsRowsOf(pieces.length);
+  const many = pieces.length > MANY_PIECES;
   return (
-    <div className={`grid gap-0.5 overflow-hidden rounded-xl bg-black/40 p-0.5 ${size ? "shrink-0" : "w-full"}`} style={{ ...style, gridTemplateColumns: `repeat(${PIECE_GRID}, 1fr)` }}>
-      {Array.from({ length: PIECE_COUNT }, (_, i) => {
+    <div className={`grid gap-0.5 overflow-hidden rounded-xl bg-black/40 p-0.5 ${size ? "shrink-0" : "w-full"}`} style={{ ...style, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+      {pieces.map((_, i) => {
         const count = pieces[i] || 0;
         const held = count > 0;
         return (
           <div key={i} className={`relative flex items-center justify-center overflow-hidden rounded-md text-sm ${held ? "bg-white/15" : "bg-white/5 text-white/25"} ${fresh === i ? "ring-2 ring-amber-300" : ""}`}>
-            {held && prize.imageUrl && <img src={prize.imageUrl} alt="" className="absolute !max-w-none object-cover" style={{ width: `${PIECE_GRID * 100}%`, height: `${PIECE_GRID * 100}%`, left: `-${(i % PIECE_GRID) * 100}%`, top: `-${Math.floor(i / PIECE_GRID) * 100}%` }} />}
-            {held && !prize.imageUrl && <span className="text-2xl">{prize.emoji || "🎁"}</span>}
-            {!held && <span className="font-black">{i + 1}</span>}
-            {count > 1 && <span className="absolute right-1 top-1 rounded-full bg-amber-300 px-1.5 text-[10px] font-black leading-4 text-black shadow">×{count}</span>}
+            {held && prize.imageUrl && <img src={prize.imageUrl} alt="" className="absolute !max-w-none object-cover" style={{ width: `${cols * 100}%`, height: `${rows * 100}%`, left: `-${(i % cols) * 100}%`, top: `-${Math.floor(i / cols) * 100}%` }} />}
+            {held && !prize.imageUrl && <span className={many ? "text-base" : "text-2xl"}>{prize.emoji || "🎁"}</span>}
+            {!held && <span className={many ? "text-[10px] font-black" : "font-black"}>{i + 1}</span>}
+            {count > 1 && <span className={`absolute right-0.5 top-0.5 rounded-full bg-amber-300 font-black text-black shadow ${many ? "px-1 text-[8px] leading-3" : "px-1.5 text-[10px] leading-4"}`}>×{count}</span>}
           </div>
         );
       })}
@@ -122,13 +125,14 @@ function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageU
 function PrizeView({ prize, onClose }: { prize: Prize; onClose: () => void }) {
   const { t } = useTranslation();
   const accent = TIER_ACCENT[prize.tier] || TIER_ACCENT.bronze;
+  const [cols] = colsRowsOf(prize.pieces.length);
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/85 p-4 text-white" onClick={onClose}>
       <div className="pzg-pop w-full max-w-xs rounded-3xl border bg-[#14101f] p-4 text-center" style={{ borderColor: accent, boxShadow: `0 0 36px ${accent}55` }} onClick={(e) => e.stopPropagation()}>
         <p className="mb-3 text-base font-black">{prize.name}</p>
-        <div className="relative mx-auto grid w-full gap-0.5 overflow-hidden rounded-2xl bg-black/50" style={{ aspectRatio: "3 / 4", gridTemplateColumns: `repeat(${PIECE_GRID}, 1fr)` }}>
+        <div className="relative mx-auto grid w-full gap-0.5 overflow-hidden rounded-2xl bg-black/50" style={{ aspectRatio: "3 / 4", gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
           {prize.imageUrl ? <img src={prize.imageUrl} alt={prize.name} className="absolute inset-0 !h-full !w-full !max-w-none object-cover" /> : <span className="absolute inset-0 flex items-center justify-center text-7xl">{prize.emoji || "🎁"}</span>}
-          {Array.from({ length: PIECE_COUNT }, (_, i) => {
+          {prize.pieces.map((_, i) => {
             const count = prize.pieces[i] || 0;
             return (
               <div key={i} className={`relative flex items-center justify-center ${count > 0 ? "" : "bg-[#14101f]/90 text-2xl font-black text-white/30"}`}>
@@ -138,7 +142,7 @@ function PrizeView({ prize, onClose }: { prize: Prize; onClose: () => void }) {
             );
           })}
         </div>
-        <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+        <div className="mt-3 flex max-h-28 flex-wrap justify-center gap-1.5 overflow-y-auto">
           {prize.pieces.map((count, i) => <span key={i} className={`rounded-full px-2.5 py-1 text-xs font-bold ${count > 1 ? "bg-amber-300 text-black" : count === 1 ? "bg-white/15" : "bg-white/5 text-white/35"}`}>{t("pz.pieceN", { n: i + 1 })} ×{count}</span>)}
         </div>
         <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: GOLD_BUTTON }}>{t("pz.close")}</button>
@@ -202,14 +206,15 @@ function ResultModal({ result, onClose }: { result: OpenResult; onClose: () => v
   const { t } = useTranslation();
   const won = result.wins > 0;
   const given = result.autoGiven.includes(result.prize.name);
-  const pieces = Array.from({ length: PIECE_COUNT }, (_, i) => (i === result.slot ? 1 : 0));
+  const total = result.prize.pieceCount || PUZZLE_SLOTS;
+  const pieces = Array.from({ length: total }, (_, i) => (i === result.slot ? 1 : 0));
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/80 p-4 text-white">
       <div className="pzg-pop relative w-full max-w-xs overflow-hidden rounded-3xl border border-amber-300/40 bg-[#14101f] p-5 text-center" style={{ boxShadow: "0 0 40px rgba(251,191,36,.35)" }}>
         <div className="pzg-rays pointer-events-none absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 opacity-70" />
         <div className="relative">
         <p className="mb-3 text-lg font-black">{won ? t("pz.won", { name: result.prize.name }) : t("pz.got", { n: result.slot + 1, name: result.prize.name })}</p>
-        <div className="pzg-pop mb-3 flex justify-center"><PieceBoard prize={result.prize} pieces={won ? [1, 1, 1, 1] : pieces} fresh={won ? undefined : result.slot} size={140} /></div>
+        <div className="pzg-pop mb-3 flex justify-center"><PieceBoard prize={result.prize} pieces={won ? pieces.map(() => 1) : pieces} fresh={won ? undefined : result.slot} size={140} /></div>
         {!won && <p className="text-sm text-white/65">{result.isNew ? t("pz.gotNew") : t("pz.gotRepeat")}</p>}
         {won && <p className="text-sm text-amber-200">{given ? t("pz.wonAuto") : t("pz.wonShow")}</p>}
         <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: GOLD_BUTTON }}>{t("pz.close")}</button>
@@ -291,15 +296,16 @@ function MineTab({ data }: { data: Mine }) {
             <div className="grid grid-cols-2 gap-3">
               {list.map((prize) => {
                 const held = prize.pieces.filter((n) => n > 0).length;
+                const total = prize.pieces.length;
                 const spare = prize.pieces.reduce((sum, n) => sum + Math.max(0, n - 1), 0);
                 const accent = TIER_ACCENT[tier];
                 return (
-                <div key={prize.id} role="button" tabIndex={0} onClick={() => setViewing(prize)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setViewing(prize); }} className="pzg-in flex min-w-0 flex-col gap-2 rounded-2xl border p-2 text-left text-white cursor-pointer active:scale-[.98]" style={{ borderColor: held === PIECE_COUNT ? accent : "rgba(255,255,255,.1)", background: `linear-gradient(160deg, ${accent}1f, rgba(255,255,255,.03))`, boxShadow: held === PIECE_COUNT ? `0 0 18px ${accent}55` : undefined }}>
+                <div key={prize.id} role="button" tabIndex={0} onClick={() => setViewing(prize)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setViewing(prize); }} className="pzg-in flex min-w-0 flex-col gap-2 rounded-2xl border p-2 text-left text-white cursor-pointer active:scale-[.98]" style={{ borderColor: held === total ? accent : "rgba(255,255,255,.1)", background: `linear-gradient(160deg, ${accent}1f, rgba(255,255,255,.03))`, boxShadow: held === total ? `0 0 18px ${accent}55` : undefined }}>
                   <PieceBoard prize={prize} pieces={prize.pieces} />
                   <div className="min-w-0 px-0.5">
                     <p className="truncate text-sm font-bold">{prize.name}</p>
-                    <p className="text-xs text-white/60">{t("pz.pieces", { n: held })}</p>
-                    <div className="mt-1 flex gap-1">{Array.from({ length: PIECE_COUNT }, (_, i) => <span key={i} className="h-1.5 flex-1 rounded-full" style={{ background: i < held ? accent : "rgba(255,255,255,.12)", boxShadow: i < held ? `0 0 6px ${accent}` : undefined }} />)}</div>
+                    <p className="text-xs text-white/60">{t("pz.pieces", { n: held, total })}</p>
+                    <div className={`mt-1 flex ${total > MANY_PIECES ? "gap-px" : "gap-1"}`}>{prize.pieces.map((_, i) => <span key={i} className="h-1.5 flex-1 rounded-full" style={{ background: i < held ? accent : "rgba(255,255,255,.12)", boxShadow: i < held ? `0 0 6px ${accent}` : undefined }} />)}</div>
                     {spare > 0 && <p className="mt-1 inline-block rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-black text-black">{t("pz.spare", { n: spare })}</p>}
                     {prize.setsWon > 0 && <p className="text-xs font-bold text-amber-200">{t("pz.setsWon", { n: prize.setsWon })}</p>}
                     {prize.soldOut && <p className="text-xs font-bold text-rose-300">{t("pz.soldOut")}</p>}

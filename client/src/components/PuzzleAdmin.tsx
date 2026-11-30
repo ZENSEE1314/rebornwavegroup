@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
 import { useAdminRole } from "@/hooks/useAdminRole";
 import { eggImage } from "@/lib/egg-images";
+import { PIECE_COUNTS } from "@shared/puzzleEggs";
 import { ImageUpload } from "@/components/ImageUpload";
 
 const EGG_TIERS = ["bronze", "silver", "gold", "rainbow"] as const;
@@ -18,7 +19,7 @@ type Config = {
   hatchHours: Record<string, number>; staffBills: boolean; autoPrint: boolean; claimDays: number;
   rpPerExp: number; levelBase: number; levelStep: number; levelList: number[];
 };
-type Prize = { id: number; tier: string; name: string; imageUrl: string | null; emoji: string | null; weight: number; stockLimit: number | null; wonCount: number; homeItemId: string | null; productId: number | null; active: boolean; sortOrder: number };
+type Prize = { id: number; tier: string; name: string; imageUrl: string | null; emoji: string | null; weight: number; pieceCount: number; stockLimit: number | null; wonCount: number; homeItemId: string | null; productId: number | null; active: boolean; sortOrder: number };
 
 const inputClass = "w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white";
 const panelClass = "rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3";
@@ -131,7 +132,7 @@ function Rules() {
   );
 }
 
-const blankPrize = (tier: string): Partial<Prize> => ({ tier, name: "", imageUrl: null, emoji: "", weight: 10, stockLimit: null, homeItemId: null, productId: null, active: true });
+const blankPrize = (tier: string): Partial<Prize> => ({ tier, name: "", imageUrl: null, emoji: "", weight: 10, pieceCount: 4, stockLimit: null, homeItemId: null, productId: null, active: true });
 
 function PrizeForm({ initial, homeItems, products, onDone }: { initial: Partial<Prize>; homeItems: { id: string; name: string; emoji: string }[]; products: { id: number; name: string }[]; onDone: () => void }) {
   const { t } = useTranslation();
@@ -149,6 +150,9 @@ function PrizeForm({ initial, homeItems, products, onDone }: { initial: Partial<
       <div className="flex flex-col gap-3">
         <Field label={t("pza.pr.egg")}>
           <select className={inputClass} value={p.tier} onChange={(e) => setP({ ...p, tier: e.target.value })}>{EGG_TIERS.map((tier) => <option key={tier} value={tier}>{t(`pz.tier.${tier}`)}</option>)}</select>
+        </Field>
+        <Field label={t("pza.pr.pieces")}>
+          <select className={inputClass} value={p.pieceCount ?? 4} onChange={(e) => setP({ ...p, pieceCount: Number(e.target.value) })}>{PIECE_COUNTS.map((n) => <option key={n} value={n}>{t("pza.pr.piecesN", { n })}</option>)}</select>
         </Field>
         <Field label={t("pza.pr.weight")}><NumberBox value={p.weight ?? 0} onChange={(n) => setP({ ...p, weight: n })} /></Field>
         <Field label={t("pza.pr.limit")}><input type="number" min={0} className={inputClass} value={p.stockLimit ?? ""} onChange={(e) => setP({ ...p, stockLimit: e.target.value === "" ? null : Number(e.target.value) })} /></Field>

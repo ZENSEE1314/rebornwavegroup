@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  DEFAULT_EGG_CONFIG, MAX_PET_LEVEL, addPiece, cleanEggConfig, eggTierFor, emptyPieces, expFor, expForLevel,
+  DEFAULT_EGG_CONFIG, cleanPieceCount, readPieces, MAX_PET_LEVEL, addPiece, cleanEggConfig, eggTierFor, emptyPieces, expFor, expForLevel,
   hatchAtFor, levelCurve, levelOf, pickPrize, slotFromRoll, spendOf,
 } from "./puzzleEggs";
 
@@ -224,5 +224,29 @@ describe("cleanEggConfig", () => {
 
   it("should drop junk from the level list", () => {
     assert.deepEqual(cleanEggConfig({ levelList: [100, "x", -5, 300] }).levelList, [100, 300]);
+  });
+});
+
+describe("puzzles with more pieces", () => {
+  it("should win a 6-piece puzzle only when all six are held", () => {
+    assert.equal(addPiece([1, 1, 1, 1, 1, 0], 4, 6).wins, 0);
+    assert.equal(addPiece([1, 1, 1, 1, 1, 0], 5, 6).wins, 1);
+  });
+
+  it("should pick a slot inside the piece count", () => {
+    assert.equal(slotFromRoll(0.999, 9), 8);
+  });
+
+  it("should fall back to 4 pieces for an unknown count", () => {
+    assert.equal(cleanPieceCount(7), 4);
+    assert.equal(cleanPieceCount(12), 12);
+  });
+
+  it("should read the old four columns when no list is saved", () => {
+    assert.deepEqual(readPieces(null, [1, 0, 2, 0], 6), [1, 0, 2, 0, 0, 0]);
+  });
+
+  it("should prefer the saved list over the old columns", () => {
+    assert.deepEqual(readPieces("[0,3,0,0,1,0]", [9, 9, 9, 9], 6), [0, 3, 0, 0, 1, 0]);
   });
 });

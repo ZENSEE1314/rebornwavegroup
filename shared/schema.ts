@@ -706,6 +706,7 @@ export const puzzlePrizes = pgTable("puzzle_prizes", {
   name: varchar("name").notNull(),
   imageUrl: text("image_url"),
   emoji: varchar("emoji"),
+  pieceCount: integer("piece_count").default(4).notNull(), // how many pieces the picture is cut into
   weight: integer("weight").default(10).notNull(), // relative chance within its egg kind
   stockLimit: integer("stock_limit"), // empty = no limit; the most that can ever be won
   wonCount: integer("won_count").default(0).notNull(),
@@ -725,6 +726,7 @@ export const puzzlePieces = pgTable("puzzle_pieces", {
   p2: integer("p2").default(0).notNull(),
   p3: integer("p3").default(0).notNull(),
   p4: integer("p4").default(0).notNull(),
+  counts: text("counts"), // JSON list of every piece's count; used instead of p1..p4 once set (puzzles with more than 4 pieces)
   setsWon: integer("sets_won").default(0).notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [uniqueIndex("puzzle_pieces_user_prize").on(table.userId, table.prizeId)]);
