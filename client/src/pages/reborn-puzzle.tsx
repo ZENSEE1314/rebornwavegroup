@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RebornLayout } from "@/components/RebornLayout";
 import { VenueScanner } from "@/components/VenueScan";
@@ -121,8 +122,8 @@ function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageU
 function PrizeView({ prize, onClose }: { prize: Prize; onClose: () => void }) {
   const { t } = useTranslation();
   const accent = TIER_ACCENT[prize.tier] || TIER_ACCENT.bronze;
-  return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-4 text-white" onClick={onClose}>
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/85 p-4 text-white" onClick={onClose}>
       <div className="pzg-pop w-full max-w-xs rounded-3xl border bg-[#14101f] p-4 text-center" style={{ borderColor: accent, boxShadow: `0 0 36px ${accent}55` }} onClick={(e) => e.stopPropagation()}>
         <p className="mb-3 text-base font-black">{prize.name}</p>
         <div className="relative mx-auto grid w-full gap-0.5 overflow-hidden rounded-2xl bg-black/50" style={{ aspectRatio: "3 / 4", gridTemplateColumns: `repeat(${PIECE_GRID}, 1fr)` }}>
@@ -142,7 +143,8 @@ function PrizeView({ prize, onClose }: { prize: Prize; onClose: () => void }) {
         </div>
         <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: GOLD_BUTTON }}>{t("pz.close")}</button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -201,8 +203,8 @@ function ResultModal({ result, onClose }: { result: OpenResult; onClose: () => v
   const won = result.wins > 0;
   const given = result.autoGiven.includes(result.prize.name);
   const pieces = Array.from({ length: PIECE_COUNT }, (_, i) => (i === result.slot ? 1 : 0));
-  return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 text-white">
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/80 p-4 text-white">
       <div className="pzg-pop relative w-full max-w-xs overflow-hidden rounded-3xl border border-amber-300/40 bg-[#14101f] p-5 text-center" style={{ boxShadow: "0 0 40px rgba(251,191,36,.35)" }}>
         <div className="pzg-rays pointer-events-none absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 opacity-70" />
         <div className="relative">
@@ -213,7 +215,8 @@ function ResultModal({ result, onClose }: { result: OpenResult; onClose: () => v
         <button onClick={onClose} className="mt-4 w-full rounded-xl px-4 py-3 font-black text-black" style={{ background: GOLD_BUTTON }}>{t("pz.close")}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
