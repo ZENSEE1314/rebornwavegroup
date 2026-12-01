@@ -99,17 +99,18 @@ export function LevelBar({ pet }: { pet: Level & { name: string } }) {
 
 // The prize picture cut into 4 pieces: a piece you hold shows its part, the others stay hidden.
 // Portrait (3:4). With no `size` it fills the width it is given. Each piece is its quarter of the picture, cropped without stretching.
-function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageUrl" | "emoji" | "name">; pieces: number[]; fresh?: number; size?: number }) {
+function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageUrl" | "emoji" | "name"> & { tier?: string }; pieces: number[]; fresh?: number; size?: number }) {
   const style = size ? { width: size, height: size * PORTRAIT_RATIO } : { aspectRatio: "3 / 4" };
   const [cols, rows] = colsRowsOf(pieces.length);
   const many = pieces.length > MANY_PIECES;
+  const accent = TIER_ACCENT[prize.tier || ""] || TIER_ACCENT.bronze;
   return (
-    <div className={`grid gap-0.5 overflow-hidden rounded-xl bg-black/40 p-0.5 ${size ? "shrink-0" : "w-full"}`} style={{ ...style, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+    <div className={`grid gap-0.5 overflow-hidden rounded-xl p-0.5 ${size ? "shrink-0" : "w-full"}`} style={{ ...style, background: `${accent}55`, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
       {pieces.map((_, i) => {
         const count = pieces[i] || 0;
         const held = count > 0;
         return (
-          <div key={i} className={`relative flex items-center justify-center overflow-hidden rounded-md text-sm ${held ? "bg-white/15" : "bg-white/5 text-white/25"} ${fresh === i ? "ring-2 ring-amber-300" : ""}`}>
+          <div key={i} className={`relative flex items-center justify-center overflow-hidden rounded-md text-sm ${held ? "" : "font-black text-white/80"} ${fresh === i ? "ring-2 ring-amber-300" : ""}`} style={{ background: held ? `${accent}66` : `${accent}99` }}>
             {held && prize.imageUrl && <img src={prize.imageUrl} alt="" className="absolute !max-w-none object-cover" style={{ width: `${cols * 100}%`, height: `${rows * 100}%`, left: `-${(i % cols) * 100}%`, top: `-${Math.floor(i / cols) * 100}%` }} />}
             {held && !prize.imageUrl && <span className={many ? "text-base" : "text-2xl"}>{prize.emoji || "🎁"}</span>}
             {!held && <span className={many ? "text-[10px] font-black" : "font-black"}>{i + 1}</span>}
@@ -300,7 +301,7 @@ function MineTab({ data }: { data: Mine }) {
                 const spare = prize.pieces.reduce((sum, n) => sum + Math.max(0, n - 1), 0);
                 const accent = TIER_ACCENT[tier];
                 return (
-                <div key={prize.id} role="button" tabIndex={0} onClick={() => setViewing(prize)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setViewing(prize); }} className="pzg-in flex min-w-0 flex-col gap-2 rounded-2xl border p-2 text-left text-white cursor-pointer active:scale-[.98]" style={{ borderColor: held === total ? accent : "rgba(255,255,255,.1)", background: `linear-gradient(160deg, ${accent}1f, rgba(255,255,255,.03))`, boxShadow: held === total ? `0 0 18px ${accent}55` : undefined }}>
+                <div key={prize.id} role="button" tabIndex={0} onClick={() => setViewing(prize)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setViewing(prize); }} className="pzg-in flex min-w-0 flex-col gap-2 rounded-2xl border p-2 text-left text-white cursor-pointer active:scale-[.98]" style={{ borderColor: held === total ? accent : `${accent}99`, background: `linear-gradient(160deg, ${accent}55, ${accent}1a)`, boxShadow: held === total ? `0 0 18px ${accent}88` : `0 0 10px ${accent}33` }}>
                   <PieceBoard prize={prize} pieces={prize.pieces} />
                   <div className="min-w-0 px-0.5">
                     <p className="truncate text-sm font-bold">{prize.name}</p>
