@@ -118,7 +118,7 @@ const RULES: Rule[] = [
 ];
 
 export function activeFestival(date: Date = new Date(), currency = "IDR"): FestivalId | null {
-  const country = COUNTRY_OF_CURRENCY[currency] ?? "ID";
+  const country = COUNTRY_OF_CURRENCY[currency];
   const facts = factsFor(date);
   return RULES.find((rule) => (!rule.country || rule.country === country) && rule.isOn(facts))?.id ?? null;
 }

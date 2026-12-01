@@ -26,3 +26,4 @@ test("should be National Day for a Singapore company on 9 August", () => assert.
 test("should not show another country national day", () => assert.equal(on(2026, 8, 9, "IDR"), null));
 test("should be Merdeka for a Malaysian company on 31 August", () => assert.equal(on(2026, 8, 31, "MYR"), "malaysia"));
 test("should be no festival on an ordinary day", () => assert.equal(on(2026, 6, 5), null));
+test("should show no national day for a currency with no country", () => assert.equal(on(2026, 8, 17, "USD"), null));
