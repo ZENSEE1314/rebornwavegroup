@@ -18,7 +18,7 @@ import {
   Utensils, Store, Wine, Mic2, ReceiptText, Gamepad2,
 } from "lucide-react";
 import { money, moneySymbol } from "@/lib/money";
-import { isChristmasSeason } from "@/lib/christmas";
+import { currentFestival } from "@/lib/festival-themes";
 import { eggImage } from "@/lib/egg-images";
 
 const TILES = [
@@ -72,7 +72,7 @@ export default function RebornDashboard() {
   });
   const expiringBottles = bottles.filter((b) => b.expiringSoon).length;
   const livePet = pets.find((p) => !p.isEgg && p.lifeStatus === "active");
-  const isChristmas = isChristmasSeason();
+  const festival = currentFestival();
   const puzzleOn = moduleEnabled(modules, NAV_MODULE["/puzzle"]) && !featuresOff.has(featureForPath("/puzzle") || "");
   const firstName = (user as any)?.firstName || t("hm.dash.there");
 
@@ -84,7 +84,7 @@ export default function RebornDashboard() {
       <div className="home-hero mb-4">
         <p className="home-hi">{t("dash.welcomeBack")}</p>
         <h1 className="home-name mb-4">{firstName} 👋</h1>
-        {isChristmas && <p className="xmas-greet">🎄 {t("xmas.greet")}</p>}
+        {festival && <p className="fest-greet">{festival.theme.hat} {t(`fest.${festival.id}`)}</p>}
         <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
           {[
             { label: t("dash.credits"), value: formatRp(parseFloat((user as any)?.credits || "0")), icon: <DollarSign className="w-4 h-4" />, c: "#22c55e" },
@@ -147,13 +147,13 @@ export default function RebornDashboard() {
 
       {/* All feature buttons */}
       {puzzleOn && (
-        <button onClick={() => navigate("/puzzle")} className={`egg-hero ${isChristmas ? "is-xmas" : ""}`}>
+        <button onClick={() => navigate("/puzzle")} className={`egg-hero ${festival ? "is-fest" : ""}`}>
           <span className="egg-hero-sparks" aria-hidden="true"><i>✨</i><i>⭐</i><i>✨</i></span>
           <span className="egg-hero-eggs" aria-hidden="true">
             <img src={eggImage("gold")} alt="" width={54} height={54} />
             <img src={eggImage("rainbow")} alt="" width={72} height={72} />
             <img src={eggImage("silver")} alt="" width={54} height={54} />
-            {isChristmas && <em className="egg-hero-hat">🎅</em>}
+            {festival && <em className="egg-hero-hat">{festival.theme.hat}</em>}
           </span>
           <span className="egg-hero-text">
             <span className="egg-hero-title">{t("pz.tile")}</span>

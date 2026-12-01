@@ -2864,16 +2864,20 @@ button, a, [role="button"], select, label, input[type="checkbox"], input[type="r
 @keyframes eggHeroTwinkle { 0%,100% { opacity:.2; transform: scale(.7); } 50% { opacity:1; transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .egg-hero, .egg-hero::after, .egg-hero-eggs img, .egg-hero-sparks i { animation:none; } }
 
-/* Christmas (1 December to 6 January): falling snow, a string of lights under the top bar, red and green accents. */
-.xmas-snow { position:fixed; inset:0; z-index:35; pointer-events:none; overflow:hidden; }
-.xmas-snow span { position:absolute; top:-12px; border-radius:50%; background:#fff; opacity:.85; box-shadow: 0 0 6px rgba(255,255,255,.8); animation: xmasFall linear infinite; will-change: transform; }
-@keyframes xmasFall { 0% { transform: translate3d(0,-5vh,0); opacity:0; } 8% { opacity:.9; } 100% { transform: translate3d(var(--drift,0px),108vh,0); opacity:.7; } }
-.xmas-lights { position:absolute; left:0; right:0; top:100%; display:flex; justify-content:space-around; height:18px; pointer-events:none; border-top:2px solid rgba(15,23,42,.85); }
-.xmas-lights span { width:8px; height:11px; margin-top:1px; border-radius:50% 50% 55% 55%; background:#ef4444; box-shadow: 0 0 9px 2px rgba(239,68,68,.75); animation: xmasTwinkle 1.4s ease-in-out infinite; }
-.xmas-lights span:nth-child(4n+2) { background:#22c55e; box-shadow: 0 0 9px 2px rgba(34,197,94,.75); }
-.xmas-lights span:nth-child(4n+3) { background:#fbbf24; box-shadow: 0 0 9px 2px rgba(251,191,36,.8); }
-.xmas-lights span:nth-child(4n) { background:#60a5fa; box-shadow: 0 0 9px 2px rgba(96,165,250,.75); }
-@keyframes xmasTwinkle { 0%,100% { opacity:1; } 50% { opacity:.35; } }
-.xmas .rwg-dock::before { background: linear-gradient(90deg, transparent, #dc2626 20%, #16a34a 50%, #dc2626 80%, transparent); box-shadow: 0 0 12px rgba(220,38,38,.55); }
-.xmas-greet { display:inline-block; margin:-6px 0 12px; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:800; color:#fff; background: linear-gradient(90deg, #dc2626, #16a34a); box-shadow: 0 0 14px rgba(220,38,38,.4); }
-@media (prefers-reduced-motion: reduce) { .xmas-snow { display:none; } .xmas-lights span { animation:none; } }
+/* Festival look (Christmas, New Year, Chinese New Year, Eid, Deepavali ...; client/src/lib/festivals.ts picks it by date):
+   falling snow or festival pictures, a string of lights under the top bar, the festival's two colours on the menu and the greeting. */
+.fest-fall { position:fixed; inset:0; z-index:35; pointer-events:none; overflow:hidden; }
+.fest-fall span { position:absolute; top:-12px; animation: festFall linear infinite; will-change: transform; }
+.fest-fall span:not(.is-symbol) { border-radius:50%; background:#fff; opacity:.85; box-shadow: 0 0 6px rgba(255,255,255,.8); }
+.fest-fall span.is-symbol { line-height:1; }
+@keyframes festFall { 0% { transform: translate3d(0,-5vh,0); opacity:0; } 8% { opacity:.9; } 100% { transform: translate3d(var(--drift,0px),108vh,0); opacity:.7; } }
+.fest-lights { position:absolute; left:0; right:0; top:100%; display:flex; justify-content:space-around; height:18px; pointer-events:none; border-top:2px solid rgba(15,23,42,.85); }
+.fest-lights span { width:8px; height:11px; margin-top:1px; border-radius:50% 50% 55% 55%; background: var(--b0); box-shadow: 0 0 9px 2px var(--b0); animation: festTwinkle 1.4s ease-in-out infinite; }
+.fest-lights span:nth-child(4n+2) { background: var(--b1); box-shadow: 0 0 9px 2px var(--b1); }
+.fest-lights span:nth-child(4n+3) { background: var(--b2); box-shadow: 0 0 9px 2px var(--b2); }
+.fest-lights span:nth-child(4n) { background: var(--b3); box-shadow: 0 0 9px 2px var(--b3); }
+@keyframes festTwinkle { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+.fest .rwg-dock::before { background: linear-gradient(90deg, transparent, var(--fa) 20%, var(--fb) 50%, var(--fa) 80%, transparent); box-shadow: 0 0 12px var(--fa); }
+.fest-greet { display:inline-block; margin:-6px 0 12px; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:800; color:#fff; background: linear-gradient(90deg, var(--fa), var(--fb)); box-shadow: 0 0 14px var(--fa); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.egg-hero.is-fest { border-color: var(--fa); background: linear-gradient(135deg, color-mix(in srgb, var(--fa) 38%, transparent), color-mix(in srgb, var(--fb) 30%, transparent) 60%, rgba(251,191,36,.18)); box-shadow: 0 0 24px color-mix(in srgb, var(--fa) 45%, transparent), inset 0 1px 0 rgba(255,255,255,.2); }
+@media (prefers-reduced-motion: reduce) { .fest-fall { display:none; } .fest-lights span { animation:none; } }
