@@ -16,6 +16,8 @@ import { useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { useFeatureState, featureForPath } from "@/lib/features";
+import { isChristmasSeason } from "@/lib/christmas";
+import { ChristmasSnow, ChristmasLights } from "@/components/ChristmasDecor";
 import {
   Home, PawPrint, Disc3, Headphones, X, Gift, Coins,
   Calendar, Trophy, Users, User, Music, Mic2, LogOut, Sparkles, MessageCircle,
@@ -135,6 +137,7 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
   const { off: featuresOff, loaded: featuresLoaded } = useFeatureState();
   const navItems = MAIN_NAV.filter((it) => !featuresLoaded || !featuresOff.has(featureForPath(it.path) || ""));
   const gx = active ? GX_ACCENT[active] : undefined;
+  const isChristmas = isChristmasSeason();
 
   const logout = async () => {
     try { await apiRequest("POST", "/api/auth/logout"); } catch {}
@@ -152,8 +155,9 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
   const badgeFor = (path: string) => (path === "/chat" ? badges?.chat : path === "/kos" ? badges?.kos : path === "/pet" ? badges?.pet : 0) || 0;
 
   return (
-    <div className="rwg-app min-h-screen text-white" style={{ background: "radial-gradient(120% 100% at 50% 0%, #1a1030 0%, #0a0714 60%)" }}>
+    <div className={`rwg-app min-h-screen text-white ${isChristmas ? "xmas" : ""}`} style={{ background: "radial-gradient(120% 100% at 50% 0%, #1a1030 0%, #0a0714 60%)" }}>
       <PullToRefresh />
+      {isChristmas && <ChristmasSnow />}
       <ServiceCallAlert />
       <AlarmEnableBar />
       <NewOrderAlert />
@@ -180,6 +184,7 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
             <span>{t("nav.logout")}</span>
           </button>
         </div>
+        {isChristmas && <ChristmasLights />}
       </header>
 
       {/* Content */}

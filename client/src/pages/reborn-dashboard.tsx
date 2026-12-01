@@ -18,6 +18,8 @@ import {
   Utensils, Store, Wine, Mic2, ReceiptText, Gamepad2,
 } from "lucide-react";
 import { money, moneySymbol } from "@/lib/money";
+import { isChristmasSeason } from "@/lib/christmas";
+import { eggImage } from "@/lib/egg-images";
 
 const TILES = [
   { label: "hm.tile.petCare", desc: "hm.tile.petCareDesc", icon: <PawPrint className="w-6 h-6" />, path: "/pet", color: "#fb7185" },
@@ -70,6 +72,8 @@ export default function RebornDashboard() {
   });
   const expiringBottles = bottles.filter((b) => b.expiringSoon).length;
   const livePet = pets.find((p) => !p.isEgg && p.lifeStatus === "active");
+  const isChristmas = isChristmasSeason();
+  const puzzleOn = moduleEnabled(modules, NAV_MODULE["/puzzle"]) && !featuresOff.has(featureForPath("/puzzle") || "");
   const firstName = (user as any)?.firstName || t("hm.dash.there");
 
   return (
@@ -80,6 +84,7 @@ export default function RebornDashboard() {
       <div className="home-hero mb-4">
         <p className="home-hi">{t("dash.welcomeBack")}</p>
         <h1 className="home-name mb-4">{firstName} 👋</h1>
+        {isChristmas && <p className="xmas-greet">🎄 {t("xmas.greet")}</p>}
         <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
           {[
             { label: t("dash.credits"), value: formatRp(parseFloat((user as any)?.credits || "0")), icon: <DollarSign className="w-4 h-4" />, c: "#22c55e" },
@@ -141,10 +146,27 @@ export default function RebornDashboard() {
       )}
 
       {/* All feature buttons */}
+      {puzzleOn && (
+        <button onClick={() => navigate("/puzzle")} className={`egg-hero ${isChristmas ? "is-xmas" : ""}`}>
+          <span className="egg-hero-sparks" aria-hidden="true"><i>✨</i><i>⭐</i><i>✨</i></span>
+          <span className="egg-hero-eggs" aria-hidden="true">
+            <img src={eggImage("gold")} alt="" width={54} height={54} />
+            <img src={eggImage("rainbow")} alt="" width={72} height={72} />
+            <img src={eggImage("silver")} alt="" width={54} height={54} />
+            {isChristmas && <em className="egg-hero-hat">🎅</em>}
+          </span>
+          <span className="egg-hero-text">
+            <span className="egg-hero-title">{t("pz.tile")}</span>
+            <span className="egg-hero-desc">{t("pz.tileDesc")}</span>
+          </span>
+          <span className="arc-play"><ChevronRight className="w-4 h-4" /></span>
+        </button>
+      )}
+
       <p className="arc-head">✨ {t("nav.allFeatures")}</p>
       <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>
         {[
-          ...TILES.filter((tile) => moduleEnabled(modules, NAV_MODULE[tile.path]) && !featuresOff.has(featureForPath(tile.path) || "")).map((tile) => ({ key: tile.label, path: tile.path, icon: tile.icon, color: tile.color, title: t(tile.label), desc: t(tile.desc) })),
+          ...TILES.filter((tile) => tile.path !== "/puzzle").filter((tile) => moduleEnabled(modules, NAV_MODULE[tile.path]) && !featuresOff.has(featureForPath(tile.path) || "")).map((tile) => ({ key: tile.label, path: tile.path, icon: tile.icon, color: tile.color, title: t(tile.label), desc: t(tile.desc) })),
           ...(isAdmin ? [
             { key: "pos", path: "/pos", icon: <Store className="w-6 h-6" />, color: "#f0b429", title: t("nav.pos"), desc: t("hm.dash.posDesc") },
             { key: "admin", path: "/reborn-admin", icon: <Shield className="w-6 h-6" />, color: "#a855f7", title: t("hm.dash.admin"), desc: t("hm.dash.adminDesc") },

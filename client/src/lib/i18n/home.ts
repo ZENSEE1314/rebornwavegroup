@@ -587,6 +587,7 @@ export const homeT: Record<string, { en: string; zh: string; id: string }> = {
   'hm.tv.noGifts': { en: "No gifts yet tonight", zh: "今晚还没有礼物", id: "Belum ada hadiah malam ini" },
   'hm.tv.unknown': { en: "This TV address is not valid. Ask the admin for the right one.", zh: "此电视地址无效。请向管理员索取正确的地址。", id: "Alamat TV ini tidak valid. Minta alamat yang benar ke admin." },
   'hm.tv.loading': { en: "Loading…", zh: "加载中…", id: "Memuat…" },
+  'xmas.greet': { en: "Merry Christmas!", zh: "圣诞快乐！", id: "Selamat Natal!" },
   'pz.tile': { en: "Puzzles & Eggs", zh: "拼图与宠物蛋", id: "Puzzle & Telur" },
   'pz.tileDesc': { en: "Eggs, puzzle pieces and prizes", zh: "蛋、拼图碎片和奖品", id: "Telur, kepingan puzzle, dan hadiah" },
   'pz.title': { en: "Puzzles & Eggs", zh: "拼图与宠物蛋", id: "Puzzle & Telur" },

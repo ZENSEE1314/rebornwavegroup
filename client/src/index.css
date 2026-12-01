@@ -2839,3 +2839,41 @@ button, a, [role="button"], select, label, input[type="checkbox"], input[type="r
 
 /* The gift effect on a TV overlay lives in a short band at the top: show the whole clip in it instead of cropping it to fill. */
 .gs-band .gs-fx-video { object-fit: contain; }
+
+/* The puzzle-egg button on the home page: a wide gold card with eggs, sparkles and a shine. */
+.egg-hero { position:relative; overflow:hidden; isolation:isolate; display:flex; align-items:center; gap:12px; width:100%; margin-bottom:16px; padding:12px 14px; border-radius:24px; text-align:left; color:#fff;
+  border:1.5px solid rgba(251,191,36,.75); background: linear-gradient(135deg, rgba(251,191,36,.28), rgba(192,132,252,.24) 55%, rgba(244,114,182,.22)); box-shadow: 0 0 22px rgba(251,191,36,.3), inset 0 1px 0 rgba(255,255,255,.18); animation: eggHeroGlow 3.2s ease-in-out infinite; }
+.egg-hero:active { transform: scale(.975); }
+.egg-hero::after { content:""; position:absolute; top:0; bottom:0; width:40%; left:-60%; z-index:-1; pointer-events:none; background: linear-gradient(100deg, transparent, rgba(255,255,255,.28), transparent); animation: eggHeroShine 4.5s ease-in-out infinite; }
+.egg-hero-eggs { position:relative; display:flex; align-items:flex-end; flex-shrink:0; }
+.egg-hero-eggs img { max-width:none !important; height:auto !important; margin-right:-14px; filter: drop-shadow(0 4px 6px rgba(0,0,0,.45)); animation: eggHeroBob 2.6s ease-in-out infinite; }
+.egg-hero-eggs img:nth-child(1) { animation-delay:-.8s; }
+.egg-hero-eggs img:nth-child(3) { animation-delay:-1.6s; margin-right:0; }
+.egg-hero-hat { position:absolute; top:-12px; left:50%; font-style:normal; font-size:26px; transform: translateX(-50%) rotate(-12deg); filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+.egg-hero-text { display:flex; flex-direction:column; min-width:0; flex:1; padding-left:14px; }
+.egg-hero-title { font-size:17px; font-weight:900; letter-spacing:.2px; color:#fde68a; text-shadow: 0 0 12px rgba(251,191,36,.6); }
+.egg-hero-desc { font-size:12px; color: rgba(255,255,255,.7); }
+.egg-hero-sparks i { position:absolute; font-style:normal; font-size:14px; animation: eggHeroTwinkle 2.4s ease-in-out infinite; }
+.egg-hero-sparks i:nth-child(1) { top:6px; left:46%; }
+.egg-hero-sparks i:nth-child(2) { top:8px; right:56px; animation-delay:-.8s; }
+.egg-hero-sparks i:nth-child(3) { bottom:6px; left:30%; animation-delay:-1.6s; }
+.egg-hero.is-xmas { border-color: rgba(248,113,113,.85); background: linear-gradient(135deg, rgba(220,38,38,.34), rgba(22,163,74,.28) 60%, rgba(251,191,36,.2)); box-shadow: 0 0 24px rgba(220,38,38,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+@keyframes eggHeroGlow { 0%,100% { box-shadow: 0 0 16px rgba(251,191,36,.25), inset 0 1px 0 rgba(255,255,255,.18); } 50% { box-shadow: 0 0 30px rgba(251,191,36,.5), inset 0 1px 0 rgba(255,255,255,.18); } }
+@keyframes eggHeroShine { 0%,55% { transform: translateX(0); } 100% { transform: translateX(520%); } }
+@keyframes eggHeroBob { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-5px) rotate(3deg); } }
+@keyframes eggHeroTwinkle { 0%,100% { opacity:.2; transform: scale(.7); } 50% { opacity:1; transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .egg-hero, .egg-hero::after, .egg-hero-eggs img, .egg-hero-sparks i { animation:none; } }
+
+/* Christmas (1 December to 6 January): falling snow, a string of lights under the top bar, red and green accents. */
+.xmas-snow { position:fixed; inset:0; z-index:35; pointer-events:none; overflow:hidden; }
+.xmas-snow span { position:absolute; top:-12px; border-radius:50%; background:#fff; opacity:.85; box-shadow: 0 0 6px rgba(255,255,255,.8); animation: xmasFall linear infinite; will-change: transform; }
+@keyframes xmasFall { 0% { transform: translate3d(0,-5vh,0); opacity:0; } 8% { opacity:.9; } 100% { transform: translate3d(var(--drift,0px),108vh,0); opacity:.7; } }
+.xmas-lights { position:absolute; left:0; right:0; top:100%; display:flex; justify-content:space-around; height:18px; pointer-events:none; border-top:2px solid rgba(15,23,42,.85); }
+.xmas-lights span { width:8px; height:11px; margin-top:1px; border-radius:50% 50% 55% 55%; background:#ef4444; box-shadow: 0 0 9px 2px rgba(239,68,68,.75); animation: xmasTwinkle 1.4s ease-in-out infinite; }
+.xmas-lights span:nth-child(4n+2) { background:#22c55e; box-shadow: 0 0 9px 2px rgba(34,197,94,.75); }
+.xmas-lights span:nth-child(4n+3) { background:#fbbf24; box-shadow: 0 0 9px 2px rgba(251,191,36,.8); }
+.xmas-lights span:nth-child(4n) { background:#60a5fa; box-shadow: 0 0 9px 2px rgba(96,165,250,.75); }
+@keyframes xmasTwinkle { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+.xmas .rwg-dock::before { background: linear-gradient(90deg, transparent, #dc2626 20%, #16a34a 50%, #dc2626 80%, transparent); box-shadow: 0 0 12px rgba(220,38,38,.55); }
+.xmas-greet { display:inline-block; margin:-6px 0 12px; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:800; color:#fff; background: linear-gradient(90deg, #dc2626, #16a34a); box-shadow: 0 0 14px rgba(220,38,38,.4); }
+@media (prefers-reduced-motion: reduce) { .xmas-snow { display:none; } .xmas-lights span { animation:none; } }
