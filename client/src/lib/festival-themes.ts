@@ -38,6 +38,20 @@ export const FESTIVAL_THEMES: Record<FestivalId, FestivalTheme> = {
   deepavali: { accent: ORANGE, accent2: PURPLE, bulbs: [ORANGE, GOLD, PURPLE, PINK], particles: ["🪔", "✨", "🎆"], hat: "🪔" },
   halloween: { accent: ORANGE, accent2: "#7c3aed", bulbs: [ORANGE, "#7c3aed", GREEN, ORANGE], particles: ["🎃", "🦇", "👻"], hat: "🎃" },
   easter: { accent: "#a78bfa", accent2: "#34d399", bulbs: ["#a78bfa", "#34d399", GOLD, PINK], particles: ["🥚", "🐣", "🌷"], hat: "🐣" },
+  islamicnewyear: { accent: GREEN, accent2: GOLD, bulbs: [GOLD, "#22c55e", WHITE, GOLD], particles: ["🌙", "⭐", "🕌"], hat: "🕌" },
+  maulid: { accent: GREEN, accent2: WHITE, bulbs: ["#22c55e", WHITE, GOLD, "#22c55e"], particles: ["🌙", "⭐", "🕌"], hat: "🌙" },
+  isra: { accent: "#2563eb", accent2: GOLD, bulbs: [BLUE, GOLD, WHITE, BLUE], particles: ["🌙", "⭐", "✨"], hat: "🌙" },
+  thaipusam: { accent: ORANGE, accent2: GOLD, bulbs: [ORANGE, GOLD, "#ef4444", GOLD], particles: ["🪔", "🌺", "✨"], hat: "🪔" },
+  vesak: { accent: "#f59e0b", accent2: WHITE, bulbs: [GOLD, WHITE, "#f59e0b", PINK], particles: ["🪷", "🏮", "✨"], hat: "🪷" },
+  qingming: { accent: GREEN, accent2: WHITE, bulbs: ["#22c55e", WHITE, "#86efac", WHITE], particles: ["🌿", "🌸", "🕯️"], hat: "🌿" },
+  qixi: { accent: PINK, accent2: PURPLE, bulbs: [PINK, PURPLE, WHITE, "#fb7185"], particles: ["💞", "🌸", "✨"], hat: "💞" },
+  zhongyuan: { accent: ORANGE, accent2: "#7c3aed", bulbs: [ORANGE, GOLD, "#7c3aed", ORANGE], particles: ["🏮", "🕯️"], hat: "🏮" },
+  mothersday: { accent: PINK, accent2: "#fb7185", bulbs: [PINK, WHITE, "#fb7185", GOLD], particles: ["💐", "🌸", "💖"], hat: "💐" },
+  fathersday: { accent: "#2563eb", accent2: GOLD, bulbs: [BLUE, GOLD, WHITE, "#2563eb"], particles: ["💙", "⭐", "🏆"], hat: "🏆" },
+  malaysiaday: { accent: "#2563eb", accent2: GOLD, bulbs: ["#ef4444", WHITE, "#2563eb", GOLD], particles: ["🇲🇾", "🎆", "✨"], hat: "🇲🇾" },
+  kartini: { accent: PINK, accent2: RED, bulbs: [PINK, WHITE, RED, PINK], particles: ["🌸", "👘", "🇮🇩"], hat: "👘" },
+  pancasila: { accent: RED, accent2: WHITE, bulbs: ["#ef4444", WHITE, "#ef4444", WHITE], particles: ["🇮🇩", "⭐", "🦅"], hat: "🦅" },
+  heroesday: { accent: RED, accent2: WHITE, bulbs: ["#ef4444", WHITE, "#ef4444", WHITE], particles: ["🇮🇩", "⭐", "🎖️"], hat: "🎖️" },
 };
 
 export interface ActiveFestival { id: FestivalId; theme: FestivalTheme }
