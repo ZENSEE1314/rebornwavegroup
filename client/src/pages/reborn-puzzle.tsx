@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useId } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RebornLayout } from "@/components/RebornLayout";
@@ -97,27 +97,65 @@ export function LevelBar({ pet }: { pet: Level & { name: string } }) {
   );
 }
 
-// The prize picture cut into 4 pieces: a piece you hold shows its part, the others stay hidden.
-// Portrait (3:4). With no `size` it fills the width it is given. Each piece is its quarter of the picture, cropped without stretching.
+// Jigsaw geometry: the picture is a 300 x 400 sheet cut into cols x rows pieces with knobs on every inner edge.
+const SHEET_W = 300;
+const SHEET_H = 400;
+const KNOB_POINTS: [number, number][] = [[0.35, 0], [0.44, 0], [0.4, 0.08], [0.39, 0.11], [0.34, 0.22], [0.44, 0.3], [0.5, 0.3], [0.56, 0.3], [0.66, 0.22], [0.61, 0.11], [0.6, 0.08], [0.56, 0], [0.65, 0]];
+
+// One side of a piece from (ax,ay) to (bx,by); `bulge` +1 = knob sticks out, -1 = knob sits in, 0 = straight edge.
+function jigsawSide(ax: number, ay: number, bx: number, by: number, nx: number, ny: number, bulge: number): string {
+  if (!bulge) return ` L ${bx} ${by}`;
+  const length = Math.hypot(bx - ax, by - ay);
+  const at = ([u, w]: [number, number]) => `${(ax + (bx - ax) * u + nx * bulge * w * length).toFixed(1)} ${(ay + (by - ay) * u + ny * bulge * w * length).toFixed(1)}`;
+  const p = KNOB_POINTS;
+  return ` L ${at(p[0])} C ${at(p[1])}, ${at(p[2])}, ${at(p[3])} C ${at(p[4])}, ${at(p[5])}, ${at(p[6])} C ${at(p[7])}, ${at(p[8])}, ${at(p[9])} C ${at(p[10])}, ${at(p[11])}, ${at(p[12])} L ${bx} ${by}`;
+}
+
+const knobDown = (r: number, c: number) => (r * 7 + c * 13 + 3) % 2 === 0;
+const knobRight = (r: number, c: number) => (r * 11 + c * 5 + 1) % 2 === 0;
+
+function jigsawPath(col: number, row: number, cols: number, rows: number): string {
+  const cw = SHEET_W / cols;
+  const ch = SHEET_H / rows;
+  const x0 = col * cw, y0 = row * ch, x1 = x0 + cw, y1 = y0 + ch;
+  const top = row === 0 ? 0 : knobDown(row - 1, col) ? -1 : 1;
+  const bottom = row === rows - 1 ? 0 : knobDown(row, col) ? 1 : -1;
+  const left = col === 0 ? 0 : knobRight(row, col - 1) ? -1 : 1;
+  const right = col === cols - 1 ? 0 : knobRight(row, col) ? 1 : -1;
+  return `M ${x0} ${y0}` + jigsawSide(x0, y0, x1, y0, 0, -1, top) + jigsawSide(x1, y0, x1, y1, 1, 0, right) + jigsawSide(x1, y1, x0, y1, 0, 1, bottom) + jigsawSide(x0, y1, x0, y0, -1, 0, left) + " Z";
+}
+
+// The prize picture cut like a jigsaw: a piece you hold shows its part, the others stay hidden behind their number.
+// Portrait (3:4). With no `size` it fills the width it is given.
 function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageUrl" | "emoji" | "name"> & { tier?: string }; pieces: number[]; fresh?: number; size?: number }) {
-  const style = size ? { width: size, height: size * PORTRAIT_RATIO } : { aspectRatio: "3 / 4" };
+  const boardId = useId().replace(/:/g, "");
   const [cols, rows] = colsRowsOf(pieces.length);
-  const many = pieces.length > MANY_PIECES;
+  const cw = SHEET_W / cols;
+  const ch = SHEET_H / rows;
+  const unit = Math.min(cw, ch);
   const accent = TIER_ACCENT[prize.tier || ""] || TIER_ACCENT.bronze;
+  const paths = pieces.map((_, i) => jigsawPath(i % cols, Math.floor(i / cols), cols, rows));
+  const style = size ? { width: size, height: size * PORTRAIT_RATIO } : { aspectRatio: "3 / 4" };
   return (
-    <div className={`grid gap-0.5 overflow-hidden rounded-xl p-0.5 ${size ? "shrink-0" : "w-full"}`} style={{ ...style, background: `${accent}55`, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-      {pieces.map((_, i) => {
-        const count = pieces[i] || 0;
-        const held = count > 0;
-        return (
-          <div key={i} className={`relative flex items-center justify-center overflow-hidden rounded-md text-sm ${held ? "" : "font-black text-white/80"} ${fresh === i ? "ring-2 ring-amber-300" : ""}`} style={{ background: held ? `${accent}66` : `${accent}99` }}>
-            {held && prize.imageUrl && <img src={prize.imageUrl} alt="" className="absolute !max-w-none object-cover" style={{ width: `${cols * 100}%`, height: `${rows * 100}%`, left: `-${(i % cols) * 100}%`, top: `-${Math.floor(i / cols) * 100}%` }} />}
-            {held && !prize.imageUrl && <span className={many ? "text-base" : "text-2xl"}>{prize.emoji || "🎁"}</span>}
-            {!held && <span className={many ? "text-[10px] font-black" : "font-black"}>{i + 1}</span>}
-            {count > 1 && <span className={`absolute right-0.5 top-0.5 rounded-full bg-amber-300 font-black text-black shadow ${many ? "px-1 text-[8px] leading-3" : "px-1.5 text-[10px] leading-4"}`}>×{count}</span>}
-          </div>
-        );
-      })}
+    <div className={`overflow-hidden rounded-xl ${size ? "shrink-0" : "w-full"}`} style={{ ...style, background: `${accent}55` }}>
+      <svg viewBox={`0 0 ${SHEET_W} ${SHEET_H}`} className="block h-full w-full" role="img" aria-label={prize.name}>
+        <defs>{paths.map((d, i) => <clipPath key={i} id={`${boardId}-${i}`}><path d={d} /></clipPath>)}</defs>
+        {pieces.map((count, i) => {
+          const held = count > 0;
+          const cx = (i % cols) * cw + cw / 2;
+          const cy = Math.floor(i / cols) * ch + ch / 2;
+          return (
+            <g key={i}>
+              <path d={paths[i]} fill={held ? `${accent}66` : `${accent}cc`} />
+              {held && prize.imageUrl && <image href={prize.imageUrl} x={0} y={0} width={SHEET_W} height={SHEET_H} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${boardId}-${i})`} />}
+              {held && !prize.imageUrl && <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" fontSize={unit * 0.4}>{prize.emoji || "🎁"}</text>}
+              {!held && <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" fontSize={unit * 0.34} fontWeight={900} fill="#fff" fillOpacity={0.85}>{i + 1}</text>}
+              <path d={paths[i]} fill="none" stroke={fresh === i ? "#fcd34d" : "rgba(20,16,31,.85)"} strokeWidth={fresh === i ? unit * 0.06 : unit * 0.03} strokeLinejoin="round" />
+              {count > 1 && <g><circle cx={cx + cw * 0.22} cy={cy - ch * 0.22} r={unit * 0.15} fill="#fcd34d" /><text x={cx + cw * 0.22} y={cy - ch * 0.22} textAnchor="middle" dominantBaseline="central" fontSize={unit * 0.16} fontWeight={900} fill="#000">×{count}</text></g>}
+            </g>
+          );
+        })}
+      </svg>
     </div>
   );
 }
@@ -126,23 +164,11 @@ function PieceBoard({ prize, pieces, fresh, size }: { prize: Pick<Prize, "imageU
 function PrizeView({ prize, onClose }: { prize: Prize; onClose: () => void }) {
   const { t } = useTranslation();
   const accent = TIER_ACCENT[prize.tier] || TIER_ACCENT.bronze;
-  const [cols] = colsRowsOf(prize.pieces.length);
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/85 p-4 text-white" onClick={onClose}>
       <div className="pzg-pop w-full max-w-xs rounded-3xl border bg-[#14101f] p-4 text-center" style={{ borderColor: accent, boxShadow: `0 0 36px ${accent}55` }} onClick={(e) => e.stopPropagation()}>
         <p className="mb-3 text-base font-black">{prize.name}</p>
-        <div className="relative mx-auto grid w-full gap-0.5 overflow-hidden rounded-2xl bg-black/50" style={{ aspectRatio: "3 / 4", gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-          {prize.imageUrl ? <img src={prize.imageUrl} alt={prize.name} className="absolute inset-0 !h-full !w-full !max-w-none object-cover" /> : <span className="absolute inset-0 flex items-center justify-center text-7xl">{prize.emoji || "🎁"}</span>}
-          {prize.pieces.map((_, i) => {
-            const count = prize.pieces[i] || 0;
-            return (
-              <div key={i} className={`relative flex items-center justify-center ${count > 0 ? "" : "bg-[#14101f]/90 text-2xl font-black text-white/30"}`}>
-                {count === 0 && i + 1}
-                {count > 1 && <span className="absolute right-1.5 top-1.5 rounded-full bg-amber-300 px-2 text-xs font-black leading-5 text-black shadow">×{count}</span>}
-              </div>
-            );
-          })}
-        </div>
+        <PieceBoard prize={prize} pieces={prize.pieces} />
         <div className="mt-3 flex max-h-28 flex-wrap justify-center gap-1.5 overflow-y-auto">
           {prize.pieces.map((count, i) => <span key={i} className={`rounded-full px-2.5 py-1 text-xs font-bold ${count > 1 ? "bg-amber-300 text-black" : count === 1 ? "bg-white/15" : "bg-white/5 text-white/35"}`}>{t("pz.pieceN", { n: i + 1 })} ×{count}</span>)}
         </div>
