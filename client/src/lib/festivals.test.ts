@@ -5,6 +5,9 @@ import { activeFestival } from "./festivals";
 const on = (year: number, month: number, day: number, currency?: string) => activeFestival(new Date(year, month - 1, day), currency);
 
 test("should be Christmas on 25 December", () => assert.equal(on(2026, 12, 25), "christmas"));
+test("should still be Christmas on 27 December", () => assert.equal(on(2026, 12, 27), "christmas"));
+test("should change to New Year on 28 December", () => assert.equal(on(2026, 12, 28), "newyear"));
+test("should be New Year on 31 December", () => assert.equal(on(2026, 12, 31), "newyear"));
 test("should be Christmas on 1 December", () => assert.equal(on(2026, 12, 1), "christmas"));
 test("should switch to New Year on 1 January", () => assert.equal(on(2027, 1, 1), "newyear"));
 test("should still be New Year on 3 January", () => assert.equal(on(2027, 1, 3), "newyear"));

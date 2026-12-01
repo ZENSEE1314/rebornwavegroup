@@ -10,6 +10,7 @@ export type FestivalId =
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+const CHRISTMAS_LAST_DAY = 27;
 const NEW_YEAR_LAST_DAY = 3;
 const CNY_FIRST_LEAD_DAY = 4;
 const LANTERN_FESTIVAL_DAY = 15;
@@ -123,8 +124,8 @@ interface Rule { id: FestivalId; countries?: string[]; isOn: (f: DayFacts) => bo
 
 // The first rule that matches wins, so a short festival sits before the longer one it falls inside.
 const RULES: Rule[] = [
-  { id: "christmas", isOn: (f) => f.month === 12 },
-  { id: "newyear", isOn: (f) => f.month === 1 && f.day <= NEW_YEAR_LAST_DAY },
+  { id: "christmas", isOn: (f) => f.month === 12 && f.day <= CHRISTMAS_LAST_DAY },
+  { id: "newyear", isOn: (f) => (f.month === 12 && f.day > CHRISTMAS_LAST_DAY) || (f.month === 1 && f.day <= NEW_YEAR_LAST_DAY) },
   { id: "cny", isOn: (f) => f.chinese.month === "1" && f.chinese.day <= LANTERN_FESTIVAL_DAY && f.month <= 3 },
   { id: "valentine", isOn: (f) => f.month === 2 && between(f.day, 10, 14) },
   { id: "thaipusam", countries: ["SG", "MY"], isOn: (f) => around(f.dayNumber, f.thaipusamNumber, 2, 1) },
