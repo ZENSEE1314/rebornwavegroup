@@ -208,6 +208,8 @@ function SongSystem() {
   const search = useDebounced(q);
   const [singer, setSinger] = useState<any>(null);
   const [singerPage, setSingerPage] = useState(1);
+  const [gender, setGender] = useState<"" | "m" | "f">(""); // 1) male or female  2) the artists of that kind, searchable  3) one artist's songs
+  const [artistQ, setArtistQ] = useState("");
   const [songPage, setSongPage] = useState(1);
   const [vocal, setVocal] = useState<"karaoke" | "original">("karaoke"); // the singer's own voice off (karaoke) or on (original / analog)
   const { data: status } = useQuery<{ online: boolean }>({ queryKey: ["/api/reborn/karaoke/status"], queryFn: () => apiRequest("GET", "/api/reborn/karaoke/status").then((r) => r.json()), refetchInterval: 15000 });
@@ -217,13 +219,23 @@ function SongSystem() {
     enabled: search.length > 0, // offline, the server answers from our own library
   });
   const isOffline = !!status && !status.online;
+  const [listKind, setListKind] = useState<"" | "top" | "new">(""); // top songs / new songs lists
+  const [listPage, setListPage] = useState(1);
+  const [listRows, setListRows] = useState<any[]>([]);
+  const { data: listAnswer, isFetching: isLoadingList } = useQuery<any>({
+    queryKey: ["/api/reborn/karaoke/list", listKind, listPage],
+    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/${listKind === "top" ? "top-songs" : "new-songs"}?page=${listPage}`).then((r) => r.json()),
+    enabled: !!listKind && !search && !singer && status?.online !== false,
+    refetchInterval: (qy: any) => (qy?.state?.data?.loading ? 5000 : false),
+  });
+  useEffect(() => { if (listAnswer?.songs) setListRows((rows) => (listPage === 1 ? listAnswer.songs : [...rows, ...listAnswer.songs.filter((x: any) => !rows.some((r) => r.code === x.code))])); }, [listAnswer, listPage]);
   const { data: library = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/songs"], queryFn: () => apiRequest("GET", "/api/reborn/songs").then((r) => r.json()), enabled: isOffline && !search });
   // Singers: pages are added under each other ("Show more"); each page is one question to the song system.
   const [singerRows, setSingerRows] = useState<any[]>([]);
   const { data: singerAnswer, isFetching: isLoadingSingers } = useQuery<any>({
-    queryKey: ["/api/reborn/karaoke/singers", singerPage],
-    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?page=${singerPage}`).then((r) => r.json()),
-    enabled: status?.online !== false && !search && !singer,
+    queryKey: ["/api/reborn/karaoke/singers", gender, artistQ.trim(), singerPage],
+    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=${gender}&q=${encodeURIComponent(artistQ.trim())}&page=${singerPage}`).then((r) => r.json()),
+    enabled: status?.online !== false && !search && !singer && !!gender,
     // The song system is still reading its list: ask again until it is ready, so the singers fill in by themselves.
     refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
   });
@@ -280,14 +292,37 @@ function SongSystem() {
       ) : (
         <>
           <p className="mb-3 text-xs text-white/40">{t("vn.song.singersHint")}</p>
-          <div className="mb-3 grid grid-cols-2 gap-2.5">
-            {[{ name: "男歌手", label: t("vn.song.maleSingers"), icon: "👨‍🎤" }, { name: "女歌手", label: t("vn.song.femaleSingers"), icon: "👩‍🎤" }].map((g) => (
-              <button key={g.name} type="button" onClick={() => openSinger({ name: g.name, photo: "", songs: "" })} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-3 text-sm font-bold text-amber-100">{g.icon} {g.label}</button>
-            ))}
-          </div>
+          {listKind && (
+            <>
+              <button type="button" onClick={() => { setListKind(""); setListRows([]); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {listKind === "top" ? t("vn.song.topSongs") : t("vn.song.newSongs")}</button>
+              {listAnswer?.loading && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.loadingList")}</p>}
+              <div className="space-y-2">{listRows.map(rowOf)}</div>
+              {isLoadingList && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
+              {listAnswer && listPage < listAnswer.maxPage && <button onClick={() => setListPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
+            </>
+          )}
+          {!gender && !listKind && (
+            <div className="mb-3 grid grid-cols-2 gap-2.5">
+              {[{ g: "m" as const, label: t("vn.song.maleSingers"), icon: "👨‍🎤" }, { g: "f" as const, label: t("vn.song.femaleSingers"), icon: "👩‍🎤" }].map((x) => (
+                <button key={x.g} type="button" onClick={() => { setGender(x.g); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-8 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
+              ))}
+              {[{ k: "top" as const, label: t("vn.song.topSongs"), icon: "🔥" }, { k: "new" as const, label: t("vn.song.newSongs"), icon: "🆕" }].map((x) => (
+                <button key={x.k} type="button" onClick={() => { setListKind(x.k); setListPage(1); setListRows([]); }} className="rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/10 py-8 text-base font-bold text-fuchsia-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
+              ))}
+            </div>
+          )}
+          {gender && (
+            <>
+              <button type="button" onClick={() => { setGender(""); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
+              <div className="relative mb-3">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+                <input value={artistQ} onChange={(e) => { setArtistQ(e.target.value); setSingerPage(1); setSingerRows([]); }} placeholder={t("vn.song.searchArtistPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
+              </div>
+            </>
+          )}
           {singerAnswer?.loading && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.loadingList")}</p>}
           <div className="grid grid-cols-3 gap-2.5">
-            {singerRows.map((x) => (
+            {(gender ? singerRows : []).map((x) => (
               <button key={x.name} onClick={() => openSinger(x)} className="min-h-0 p-0 text-left">
                 <span className="block overflow-hidden rounded-2xl border border-white/10 bg-white/5">
                   {x.photo ? <img src={`/api/reborn/karaoke/photo/${x.photo}`} alt="" loading="lazy" className="aspect-square w-full object-cover" /> : <span className="flex aspect-square w-full items-center justify-center bg-amber-400/10"><Mic2 className="h-8 w-8 text-amber-300/70" /></span>}

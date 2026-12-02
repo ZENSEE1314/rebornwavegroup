@@ -3221,8 +3221,19 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/karaoke/status", requireAuth, async (req, res) => { res.set("Cache-Control", "no-store").json({ online: isBoxOnline(String(await rebornCompanyId(req))) }); });
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: req.query.gender === "m" || req.query.gender === "f" ? req.query.gender : "", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
+  });
+  // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
+  app.get("/api/reborn/karaoke/new-songs", requireAuth, async (req, res) => {
+    const key = String(await rebornCompanyId(req));
+    const answer = await askKaraokeBox(key, { kind: "new", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { songs: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
+  });
+  app.get("/api/reborn/karaoke/top-songs", requireAuth, async (req, res) => {
+    const page = Math.max(1, Math.min(10, Math.floor(Number(req.query.page) || 1)));
+    const rows = await db.select({ code: songs.karaokeCode, title: songs.title, artist: songs.artist }).from(songs).where(isNotNull(songs.karaokeCode)).orderBy(desc(songs.requestCount), desc(songs.id)).limit(BOX_PAGE_LIMIT).offset((page - 1) * BOX_PAGE_LIMIT);
+    res.set("Cache-Control", "no-store").json({ songs: rows.filter((r) => r.code).map((r) => ({ code: r.code, title: r.title, artist: r.artist || "", photo: "" })), maxPage: rows.length < BOX_PAGE_LIMIT ? page : page + 1 });
   });
   app.get("/api/reborn/karaoke/singer-songs", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
