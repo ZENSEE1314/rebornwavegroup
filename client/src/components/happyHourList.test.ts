@@ -8,3 +8,7 @@ test("Inventory shows an editable list of happy hour items under the bundles", (
   assert.match(list, /\/api\/reborn\/admin\/happy-hour\/items/);
   assert.match(admin, /\{canChange && <HappyHourList \/>\}/);
 });
+test("Inventory search sits right above the item list, not above the tools", () => {
+  const search = admin.indexOf('placeholder={t("admin.search.ph")}', admin.indexOf("admin.inv.readOnlyHint"));
+  assert.ok(search > admin.indexOf("<HappyHourManager />") && search < admin.indexOf("Desktop: spreadsheet view"));
+});
