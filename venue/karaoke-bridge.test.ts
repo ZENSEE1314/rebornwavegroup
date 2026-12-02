@@ -624,3 +624,37 @@ describe("staff re-order the songs on the box", () => {
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "h3", "c1", "h2"]);
   });
 });
+
+describe("song system songs switch (the system is one more table)", () => {
+  const handOrdered = [1, 2, 3, 4].map((n) => ({ cLOUD: 0, sINGER: "Singer", sONGBM: String(100 + n), sONGNAME: `Hand ${n}`, xH: String(n) }));
+  function boxWorld(board: any) {
+    const commands: string[] = []; const posted: any[] = [];
+    const fetchImpl = async (url: string, init?: any) => {
+      const u = new URL(url);
+      const reply = (value: unknown) => ({ ok: true, status: 200, text: async () => `cb(${JSON.stringify(value)})`, json: async () => value });
+      if (u.pathname.endsWith("/api/karaoke/queue")) return reply(board);
+      if (u.pathname.endsWith("/api/karaoke/controls")) return reply({ commands: [] });
+      if (u.pathname.endsWith("/api/karaoke/box-state")) { posted.push(JSON.parse(init.body)); return reply({}); }
+      if (u.pathname.endsWith("PlaylistServlet")) return reply(u.searchParams.get("onSelectPage") === "true" ? { songList: JSON.stringify(handOrdered.filter((x) => !commands.includes(`Del1:${x.xH}`))) } : { number: String(handOrdered.filter((x) => !commands.includes(`Del1:${x.xH}`)).length) });
+      if (u.pathname.endsWith("CommandServlet")) { commands.push(`${u.searchParams.get("cmd")}:${u.searchParams.get("cmdValue")}`); return reply({}); }
+      throw new Error("unexpected " + url);
+    };
+    return { bridge: createBridge({ cloudUrl: "https://cloud.test", token: "t", boxUrl: "http://box/demo", fetchImpl: fetchImpl as any, log: () => {} }), commands, posted };
+  }
+  it("should keep only the allowed number of system songs, the one playing never cut", async () => {
+    const { bridge, commands, posted } = boxWorld({ paused: false, nowPlaying: null, queue: [], systemOn: true, perTurn: 2 });
+    await bridge.tick();
+    assert.deepEqual(commands.sort(), ["Del1:3", "Del1:4"]);
+    assert.deepEqual(posted[0].songs.map((x: any) => x.title), ["Hand 1", "Hand 2"]);
+  });
+  it("should take every system song off while the switch is off, but not the one playing", async () => {
+    const { bridge, commands } = boxWorld({ paused: false, nowPlaying: null, queue: [], systemOn: false, perTurn: 2 });
+    await bridge.tick();
+    assert.deepEqual(commands.sort(), ["Del1:2", "Del1:3", "Del1:4"]);
+  });
+  it("should leave the box alone when the app sends no switch (older app)", async () => {
+    const { bridge, commands } = boxWorld({ paused: false, nowPlaying: null, queue: [] });
+    await bridge.tick();
+    assert.deepEqual(commands, []);
+  });
+});

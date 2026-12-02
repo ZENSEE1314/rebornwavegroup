@@ -3,7 +3,7 @@ import { inEveryDataSpace } from "./tenantSpace";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { accrueEnergy } from "./petEnergy";
-import { and, asc, desc, eq, getTableColumns, gte, ne, sql, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, lt, ne, sql, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { db } from "./db";
 import { currentTenant, homeCompanySlug, DEFAULT_COMPANY_SLUG, IS_REBORN_DEPLOYMENT } from "./tenantContext";
 import { registerClientErrorRoute } from "./errorWatch";
@@ -71,6 +71,7 @@ import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
 import { searchSongCatalog, textPinyin } from "./songSearch";
 import { TOP_SONGS_500 } from "./topSongs500";
+import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
 import { pushEnabled, getVapidPublicKey, savePushSubscription, removePushSubscription, sendPushToUser, sendPushToUsers, type PushPayload } from "./push";
 import { createBooking, bookingHoursSummary, todayStr, parseAreas, enabledAreas, areaSlotsForDate, areaSlotLabelsForDate, areaHoursTextForDate, areaOpenHourForDate, isTableTaken, isAreaBlocked, takenTablesForDate, bookingWhen, tableCap, isDateFullyBooked, availableSlotsForDate, areasWithSpace, setBookingTimezone, setBookingRules, tableDayLockOn, getBookingTimezone, BLOCK_ALL, BOOKING_OCCASIONS, specialRequestText, mentionsBirthday, hasPaxLimit, releaseTableAfterPayment, atCustomerPlace, serviceAddressFrom } from "./booking";
@@ -1301,11 +1302,24 @@ async function setSongQueuePaused(paused: boolean) {
   const value = paused ? "true" : "false";
   await db.insert(appSettings).values({ key: SONG_PAUSE_KEY, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
 }
+// Admin › Requests › the two switches: "Table songs" (members' requests join the queue) and "Song system songs" (songs ordered on the box itself stay,
+// at most `songsPerTurn` of them, like one more table). Own app_settings keys, so saving Settings never resets them. Off = "false".
+const SONG_TABLES_KEY = "songTablesOn";
+const SONG_SYSTEM_KEY = "songSystemOn";
+export async function songSwitches(): Promise<{ tablesOn: boolean; systemOn: boolean }> {
+  const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [SONG_TABLES_KEY, SONG_SYSTEM_KEY]));
+  const off = (key: string) => rows.find((r) => r.key === key)?.value === "false";
+  return { tablesOn: !off(SONG_TABLES_KEY), systemOn: !off(SONG_SYSTEM_KEY) };
+}
+async function setSongSwitch(key: string, on: boolean) {
+  const value = on ? "true" : "false";
+  await db.insert(appSettings).values({ key, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+}
 async function advanceSongQueue(cid: number | null, how: "done" | "skip", by?: string | null) {
   const current = await songNowPlaying(cid);
   if (current) await db.update(songRequests).set({ status: how === "skip" ? "skipped" : "confirmed", adminId: by || current.adminId }).where(eq(songRequests.id, current.id));
   // Paused: the song on now may finish, but the next one waits for Resume.
-  const queue = (await songQueuePaused()) ? [] : await fairSongQueue(cid);
+  const queue = (await songQueuePaused()) || !(await songSwitches()).tablesOn ? [] : await fairSongQueue(cid);
   const next = queue[0];
   let playing: any = null;
   if (next) {
@@ -1335,7 +1349,8 @@ export async function songQueuePosition(cid: number | null, requestId: number): 
 }
 // The queue everyone can see: now singing + every waiting song (first name + table only).
 async function songQueueBoard(cid: number | null, viewerId?: string | null) {
-  const [now, queue, paused] = await Promise.all([songNowPlaying(cid), fairSongQueue(cid), songQueuePaused()]);
+  const [now, fairQueue, paused, switches] = await Promise.all([songNowPlaying(cid), fairSongQueue(cid), songQueuePaused(), songSwitches()]);
+  const queue = switches.tablesOn ? fairQueue : []; // table songs off: the waiting songs are kept but not shown or loaded
   const ids = Array.from(new Set([...(now ? [now.userId] : []), ...queue.map((r) => r.userId)]));
   const people = ids.length ? await db.select({ id: users.id, firstName: users.firstName, username: users.username }).from(users).where(inArray(users.id, ids)) : [];
   const nameOf = new Map(people.map((u) => [u.id, (u.firstName || u.username || "").trim()]));
@@ -1343,7 +1358,7 @@ async function songQueueBoard(cid: number | null, viewerId?: string | null) {
   const view = (r: any) => ({ id: r.id, title: r.title, vocal: r.vocal || "karaoke", repeat: r.repeatCount || 0, boxQueries: boxQueries(r.title), artist: r.artist || "", performanceMode: r.performanceMode, table: r.table || r.tableLabel || null, name: nameOf.get(r.userId) || "", mine: !!viewerId && r.userId === viewerId, karaokeCode: r.songId ? codes.get(r.songId) || null : null });
   const s = await getSettings();
   return {
-    mode: s.songQueueMode, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused,
+    mode: s.songQueueMode, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused, tablesOn: switches.tablesOn, systemOn: switches.systemOn, waiting: fairQueue.length,
     nowPlaying: now ? { ...view(now), startedAt: now.confirmedAt } : null,
     queue: queue.map((r) => ({ ...view(r), position: r.position, round: r.round + 1, playNext: !!r.bumpedAt })),
   };
@@ -1416,11 +1431,16 @@ async function searchKaraokeBox(key: string, q: string): Promise<BoxSong[] | nul
 const BOX_PAGE_LIMIT = 60;
 const BOX_PHOTO_MAX_CHARS = 600_000;
 const BOX_PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
+// The box lists groups such as "女歌手" (female singers) beside real artists; they hold thousands of songs, so they led the gallery. Members pick a real artist first.
+export const GENERIC_SINGER_GROUPS = new Set(["女歌手", "男歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它", "未知", "港台女歌手", "港台男歌手", "内地女歌手", "内地男歌手", "欧美女歌手", "欧美男歌手", "日韩女歌手", "日韩男歌手", "女歌星", "男歌星", "对唱", "歌手组合", "多人组合", "various artists", "various", "unknown", "others", "other"]);
+// Also the box's list categories ("Korean Songs", "Cantonese hits", "经典老歌"...): they are not artists.
+export const SINGER_CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i;
+export const isGenericSinger = (name: unknown) => { const n = String(name ?? "").trim(); return GENERIC_SINGER_GROUPS.has(n.toLowerCase()) || SINGER_CATEGORY_RE.test(n); };
 const clean = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
 const cleanBoxSongs = (list: unknown): BoxSong[] => (Array.isArray(list) ? list : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ code: clean(x?.code, 40), title: clean(x?.title), artist: clean(x?.artist), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "" })).filter((x) => x.code && x.title);
 // What the bridge may send back, shaped per question so a wrong or huge answer cannot reach the members.
 function cleanBoxAnswer(kind: string, body: any) {
-  if (kind === "singers") return { singers: (Array.isArray(body?.singers) ? body.singers : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ name: clean(x?.name), pinyin: clean(x?.pinyin), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "", songs: Number(x?.songs) || 0 })).filter((x: any) => x.name), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading };
+  if (kind === "singers") return { singers: (Array.isArray(body?.singers) ? body.singers : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ name: clean(x?.name), pinyin: clean(x?.pinyin), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "", songs: Number(x?.songs) || 0 })).filter((x: any) => x.name && !isGenericSinger(x.name)), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading };
   if (kind === "photo") { const data = clean(body?.data, BOX_PHOTO_MAX_CHARS + 1); return data.length > BOX_PHOTO_MAX_CHARS ? { data: "", type: "" } : { data, type: /^image\/(jpeg|png)$/.test(clean(body?.type, 20)) ? clean(body?.type, 20) : "image/jpeg" }; }
   return { songs: cleanBoxSongs(body?.songs), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading }; // search | singer
 }
@@ -2808,6 +2828,7 @@ export function registerRebornRoutes(app: Express) {
   app.post("/api/reborn/songs/request", requireAuth, async (req, res) => {
     try {
       const userId = getUserId(req)!;
+      if (!(await songSwitches()).tablesOn) return res.status(400).json({ message: tr(req, { en: "Table song requests are switched off right now. You can still sing songs from the song system on the box.", zh: "点歌暂时关闭。你仍然可以在包厢的点歌系统上点歌。", id: "Permintaan lagu dari meja sedang dimatikan. Kamu tetap bisa memilih lagu di sistem lagu di box." }) });
       if (await songNeedsTableScan(userId)) return res.status(400).json({ needTable: true, message: tr(req, { en: "Song requests go by table. Scan the QR code on your table first (KOS → camera), then request your song.", zh: "点歌按桌排队。请先扫描桌上的二维码（歌王之王 → 相机），再点歌。", id: "Permintaan lagu berdasarkan meja. Pindai dulu QR di mejamu (KOS → kamera), lalu minta lagumu." }) });
       let { songId, title, titlePinyin, artist, artistPinyin, spotifyUrl, artistPhoto, performanceMode } = req.body || {};
       const boxCode = String(req.body?.karaokeCode || "").trim().slice(0, 40); // the song's number in the karaoke box (picked from the box's own search)
@@ -3219,8 +3240,19 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/karaoke/status", requireAuth, async (req, res) => { res.set("Cache-Control", "no-store").json({ online: isBoxOnline(String(await rebornCompanyId(req))) }); });
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: req.query.gender === "m" || req.query.gender === "f" ? req.query.gender : "", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
+  });
+  // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
+  app.get("/api/reborn/karaoke/new-songs", requireAuth, async (req, res) => {
+    const key = String(await rebornCompanyId(req));
+    const answer = await askKaraokeBox(key, { kind: "new", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { songs: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
+  });
+  app.get("/api/reborn/karaoke/top-songs", requireAuth, async (req, res) => {
+    const page = Math.max(1, Math.min(10, Math.floor(Number(req.query.page) || 1)));
+    const rows = await db.select({ code: songs.karaokeCode, title: songs.title, artist: songs.artist }).from(songs).where(isNotNull(songs.karaokeCode)).orderBy(desc(songs.requestCount), desc(songs.id)).limit(BOX_PAGE_LIMIT).offset((page - 1) * BOX_PAGE_LIMIT);
+    res.set("Cache-Control", "no-store").json({ songs: rows.filter((r) => r.code).map((r) => ({ code: r.code, title: r.title, artist: r.artist || "", photo: "" })), maxPage: rows.length < BOX_PAGE_LIMIT ? page : page + 1 });
   });
   app.get("/api/reborn/karaoke/singer-songs", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
@@ -3699,6 +3731,17 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/admin/settings", requireAdmin(async (_req, res) => {
     const { mainAdminPassword, ...settings } = await getSettings();
     res.json({ ...settings, mainAdminPassword: "", mainAdminPasswordSet: !!mainAdminPassword });
+  }));
+  // Every table of the venue (booking areas + the extra tables of Admin › QR codes), so the "Songs by table" board lists them all, with or without songs.
+  app.get("/api/reborn/admin/song-tables", requireStaff(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json({ tables: (await venueTables()).map((t) => ({ label: t.label, area: t.area })) });
+  }));
+  app.post("/api/reborn/admin/song-queue/switches", requireStaff(async (req, res) => {
+    if (typeof req.body?.tables === "boolean") await setSongSwitch(SONG_TABLES_KEY, req.body.tables);
+    if (typeof req.body?.system === "boolean") await setSongSwitch(SONG_SYSTEM_KEY, req.body.system);
+    emitLiveUpdate("/api/reborn/song-queue", { action: "SWITCHES" });
+    emitLiveUpdate("/api/reborn/admin/song-requests", { action: "SWITCHES" });
+    res.json({ ...(await songSwitches()), message: tr(req, { en: "Saved", zh: "已保存", id: "Tersimpan" }) });
   }));
   app.post("/api/reborn/admin/settings", requireAdmin(async (req, res) => {
     const allowed = ["referralOn", "referralPercent", "referralHoldHours", "appDiscountOn", "appDiscountPercent", "receiptQrKind", "receiptQrLink", "receiptQrCaption", "wifiName", "wifiPassword", "wifiSecurity", "appOrdersAutoAccept", "petName", "petImageUrl", "petEggImageUrl", "giftFeePercent", "kgoldPerRp", "minBuyKgold", "minCashoutRp", "taxPercent", "serviceFeePercent", "clubName", "receiptLogoUrl", "receiptFooter", "posAutoPrint", "bookingImageUrl", "bookingNote", "bookingTables", "bookingAreas", "googleReviewUrl", "businessAddress", "businessMapUrl", "houseReferralUserId", "spinPoolPercent", "spinPoolMin", "spinTokenCost", "spinAssumedBill", "mainAdminPassword", "songRequestModeEnabled", "songQueueMode", "songsPerTurn", "songLookahead", "timezone", "bottleExpiryDays", "payrollDay", "payrollStartDay", "overtimeHourlyRate", "allowNegativeStock", "bookingTableDayLock", "bookingAskHours", "bookingAskSpecial", "bookingLastTime", "appAndroidUrl", "appIosUrl", "giftLevelSenderBase", "giftLevelSenderGrowth", "giftLevelSenderList", "giftLevelReceiverBase", "giftLevelReceiverGrowth", "giftLevelReceiverList"];
@@ -8427,6 +8470,25 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       for (const row of rows) summary[row.id] = { sold: 0, damaged: 0, removed: 0, ...summary[row.id], leftThen: row.leftThen };
     }
     res.set("Cache-Control", "no-store").json(summary);
+  }));
+  // Admin › Inventory › Stock out: what was sold and what was taken off the shelf, per item, for a From / To range of venue days (08:00 to 08:00).
+  app.get("/api/reborn/admin/inventory/stock-out", requireManager(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const dayStart = (ymd: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(ymd)) ? new Date(`${ymd}T08:00:00+07:00`) : null);
+    const from = dayStart(req.query.from);
+    const toDay = dayStart(req.query.to);
+    const to = toDay ? new Date(toDay.getTime() + 24 * 3_600_000) : null;
+    const moves = await db.select({ productId: stockMovements.productId, delta: stockMovements.delta, reason: stockMovements.reason, note: stockMovements.note, at: stockMovements.createdAt })
+      .from(stockMovements)
+      .innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
+      .where(and(eq(posProducts.companyId, cid), inArray(stockMovements.reason, ["sale", "refund_undo", "refund", "order_reject", "order_cancel", "adjustment"]), from ? gte(stockMovements.createdAt, from) : undefined, to ? lt(stockMovements.createdAt, to) : undefined))
+      .orderBy(desc(stockMovements.createdAt)).limit(50000);
+    const prods = await db.select({ id: posProducts.id, name: posProducts.name, category: posProducts.category, cost: posProducts.cost }).from(posProducts).where(eq(posProducts.companyId, cid));
+    const info = new Map(prods.map((p) => [p.id, { name: p.name, category: p.category || "", cost: Number(p.cost) || 0 }]));
+    const summary = summarizeOut(moves, info);
+    // The hand-made removals, newest first (damaged, expired, spilled ...), so each can be traced.
+    const removed = moves.filter((m) => m.reason === "adjustment" && m.delta < 0 && !/^(Edit item|Removed item) #/.test(String(m.note || ""))).slice(0, 200).map((m) => ({ at: m.at, name: info.get(m.productId)?.name || "", qty: -m.delta, note: String(m.note || "").slice(0, 200) }));
+    res.set("Cache-Control", "no-store").json({ ...summary, removed, from: req.query.from || null, to: req.query.to || null });
   }));
   app.get("/api/reborn/admin/inventory", requireManager(async (req, res) => {
     const lowAt = Math.max(0, Number(req.query.lowAt) || 5);

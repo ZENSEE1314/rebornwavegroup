@@ -488,7 +488,8 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
   const lines = Object.entries(cart).filter(([, q]) => q > 0);
   const cartItems = useMemo(() => Object.entries(cart).filter(([, q]) => q > 0).map(([id, qty]) => ({ ...byId.get(Number(id))!, price: byId.get(Number(id))!.salePrice ?? byId.get(Number(id))!.price, qty })), [cart, byId]);
   useEffect(() => { onCartChange?.(cartItems); }, [cartItems, onCartChange]);
-  const total = lines.reduce((s, [id, q]) => s + Number(byId.get(Number(id))?.salePrice ?? byId.get(Number(id))?.price ?? 0) * q, 0);
+  // A happy hour deal (buy X get Y free): one tap adds a whole group (X + Y units); the free units are not charged.
+  const total = lines.reduce((s, [id, q]) => { const p = byId.get(Number(id)); const d = p?.happyNow ? p?.deal : null; const free = d ? Math.floor(q / (d.buy + d.free)) * d.free : 0; return s + Number(p?.salePrice ?? p?.price ?? 0) * (q - free); }, 0);
   const add = (id: number, count = 1) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + count }));
   const sub = (id: number) => setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) - 1) }));
   // A caller that answers with a promise keeps the picked items until the server took them, so a failed send never loses the selection.
@@ -522,13 +523,14 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
           <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 112px), 1fr))" }}>
             {items.map((p) => (
               <div key={p.id} className="relative min-w-0">
-              <button onClick={() => add(p.id)} disabled={!p.packageKind && !p.isService && p.stock <= 0} className="min-w-0 rounded-2xl border border-white/10 bg-white/5 text-left active:scale-95 transition-all disabled:opacity-40 relative overflow-hidden">
+              <button onClick={() => add(p.id, p.happyNow && p.deal ? p.deal.buy + p.deal.free : 1)} disabled={!p.packageKind && !p.isService && p.stock <= 0} className="min-w-0 rounded-2xl border border-white/10 bg-white/5 text-left active:scale-95 transition-all disabled:opacity-40 relative overflow-hidden">
                 {p.imageUrl
                   ? <img src={p.imageUrl} alt="" className="w-full aspect-square object-cover" />
                   : <div className="w-full aspect-square flex items-center justify-center text-2xl bg-white/5">{p.packageKind === "uses" ? "📦" : p.packageKind === "credit" ? "💳" : "🍸"}</div>}
                 <div className="p-2">
                   <p className="text-[13px] font-semibold leading-tight line-clamp-2 break-words">{p.recommended && cat !== RECOMMENDED_GROUP ? "⭐ " : ""}{p.name}</p>
                   <p className="text-xs text-amber-300">{rp(Number(p.salePrice ?? p.price))}{p.happyNow && <span className="ml-1 text-[10px] text-pink-300">🍹 {t("pos.happy.now")}{p.deal ? ` ${p.deal.buy}+${p.deal.free}` : ""}</span>}</p>
+                  {p.happyNow && p.deal && <p className="mt-0.5 rounded bg-pink-500/20 px-1 py-0.5 text-[10px] font-bold leading-tight text-pink-200">{t("pos.happy.deal", { buy: p.deal.buy, free: p.deal.free, n: p.deal.buy + p.deal.free })}</p>}
                   <p className="text-[10px] text-white/40">{p.isService ? "🛎️" : p.packageKind === "uses" ? t("pos.pkg.tileUses", { n: p.packageUses || 1 }) : p.packageKind === "credit" ? t("pos.pkg.tileCredit", { n: rp(Number(p.packageCredit)) }) : t("pos.stockCount", { n: p.stock })}</p>
                 </div>
                 {(cart[p.id] || 0) > 0 && <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-amber-400 text-black text-xs font-bold flex items-center justify-center">{cart[p.id]}</span>}

@@ -127,6 +127,7 @@
   var NOT_STARTED_MS = 25e3;
   var PLAYER_CALLBACK = "cb";
   var MIN_LOOKAHEAD = 2;
+  var MAX_MOVE_TRIES = 3;
   var MAX_LOOKAHEAD = 30;
   var JOB_POLL_TIMEOUT_MS = 3e4;
   var RETRY_AFTER_ERROR_MS = 3e3;
@@ -138,6 +139,9 @@
   var SINGERS_FILE = path_default.join(path_default.dirname(fileURLToPath("file:///bridge.js")), "karaoke-singers.json");
   var CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
   var SINGERS_PAGE = 24;
+  var NEW_SONGS_MAX = 150;
+  var CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i;
+  var GROUP_SINGERS = /* @__PURE__ */ new Set(["\u7537\u6B4C\u624B", "\u5973\u6B4C\u624B", "\u7537\u5973\u5BF9\u5531", "\u7EC4\u5408", "\u4E50\u961F", "\u5408\u5531", "\u7FA4\u661F", "\u5176\u4ED6", "\u5176\u5B83"]);
   var SINGER_SONGS_PAGE = 30;
   var NO_PHOTO = "singer_photo.png";
   var PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
@@ -191,6 +195,11 @@
     const codeOfSong = /* @__PURE__ */ new Map();
     let boxVocal = "karaoke";
     let lastStateAt = 0, lastStateCount = -1;
+    let staffOrder = [];
+    const setStaffOrder = (ids) => {
+      staffOrder = ids;
+      lastStateAt = 0;
+    };
     let catalog = givenCatalog ? givenCatalog.map(indexSong) : null;
     let singers = givenSingers ? givenSingers.map((x) => ({ ...x, pn: plain(x.name), pp: plain(x.pinyin), pq: plain(x.qt_name) })) : null;
     let photoOf = /* @__PURE__ */ new Map();
@@ -203,7 +212,17 @@
       for (const x of singers) x.songs = counts.get(x.name) || 0;
       const singerInitials = new Map(singers.filter((x) => x.pinyin).map((x) => [x.name, initialsOf(x.pinyin)]));
       for (const song of catalog) song.si = song.keys.map((key) => singerInitials.get(key) || (hasChinese(key) ? "" : initialsOf(key))).filter(Boolean);
-      popular = singers.filter((x) => x.songs > 0).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
+      const male = /* @__PURE__ */ new Set(), female = /* @__PURE__ */ new Set();
+      for (const song of catalog) {
+        const isMale = song.keys.includes("\u7537\u6B4C\u624B"), isFemale = song.keys.includes("\u5973\u6B4C\u624B");
+        if (!isMale && !isFemale) continue;
+        for (const key of song.keys) {
+          if (isMale) male.add(key);
+          if (isFemale) female.add(key);
+        }
+      }
+      for (const x of singers) x.gender = male.has(x.name) && !female.has(x.name) ? "m" : female.has(x.name) && !male.has(x.name) ? "f" : "";
+      popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name) && !CATEGORY_RE.test(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
     };
     buildSingerIndex();
     const photoFor = (song) => {
@@ -363,6 +382,7 @@
       return null;
     };
     const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+    let systemRule = null;
     async function reportBoxState(count, known = null) {
       lastStateAt = now();
       lastStateCount = count;
@@ -370,12 +390,27 @@
         const list = known != null ? known : count > 0 ? await boxPlaylist() : [];
         const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
         const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
-        await cloudCall("POST", "/api/karaoke/box-state", { songs: list.filter((x, i) => {
+        const isOurs = (x, i) => {
           var _a;
-          return i !== own && !ours.has(String((_a = x.xH) != null ? _a : ""));
-        }).map((x) => {
+          return i === own || ours.has(String((_a = x.xH) != null ? _a : ""));
+        };
+        let mine = list.filter((x, i) => !isOurs(x, i));
+        let taken = [];
+        if (systemRule && !ahead.some((e) => !e.xH) && !(sent && own === -1)) {
+          const allowed = systemRule.on ? Math.max(1, Number(systemRule.perTurn) || 1) : 0;
+          const playingNow = mine.length && list[0] === mine[0] ? 1 : 0;
+          const removable = mine.slice(playingNow);
+          const keep = Math.max(0, allowed - playingNow);
+          const cut = removable.slice(keep).filter((x) => x.xH);
+          taken = cut.slice();
+          for (const x of cut.reverse()) {
+            await boxDelete(x, false);
+            log(`song system ${systemRule.on ? "limit" : "off"}: took "${x.sONGNAME}" off the box`);
+          }
+        }
+        await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => [x, i]).filter(([x]) => !taken.includes(x)).map(([x, i]) => {
           var _a;
-          return { id: String((_a = x.xH) != null ? _a : ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") };
+          return { id: String((_a = x.xH) != null ? _a : ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...isOurs(x, i) ? { app: true } : {} };
         }) });
       } catch (error) {
         log(`box list not sent: ${error.message}`);
@@ -387,6 +422,11 @@
         const { commands } = await cloudCall("GET", "/api/karaoke/controls");
         for (const press of commands || []) {
           const [cmd, value = ""] = String(press).split(":");
+          if (cmd === "Order") {
+            setStaffOrder(value.split(",").filter(Boolean));
+            continue;
+          }
+          if (cmd === "Pro2") setStaffOrder([value, ...staffOrder.filter((id) => id !== value)]);
           await boxCall("CommandServlet", { cmd, cmdValue: value });
           if (cmd === "MuOr") boxVocal = boxVocal === "original" ? "karaoke" : "original";
           log(`admin pressed ${cmd}${value ? ` ${value}` : ""}`);
@@ -422,6 +462,35 @@
         log(`loaded "${song.title}" (${code}) on the box`);
       }
     }
+    const isOnAir = (list, entry) => {
+      var _a, _b;
+      return !!(entry == null ? void 0 : entry.xH) && String((_b = (_a = list[0]) == null ? void 0 : _a.xH) != null ? _b : "") === entry.xH;
+    };
+    function wantedOrder(waiting, ours) {
+      const kept = staffOrder.filter((id) => waiting.includes(id));
+      const oursKept = ours.filter((id) => kept.includes(id));
+      const placed = kept.map((id) => ours.includes(id) ? oursKept.shift() : id);
+      const after = placed.reduce((end, id, i) => ours.includes(id) ? i + 1 : end, 0);
+      placed.splice(after, 0, ...ours.filter((id) => !kept.includes(id)));
+      return [...placed, ...waiting.filter((id) => !placed.includes(id))];
+    }
+    let lastMove = { key: "", tries: 0 };
+    async function moveAhead(list) {
+      const waiting = list.slice(1).map((x) => {
+        var _a;
+        return String((_a = x.xH) != null ? _a : "");
+      });
+      const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
+      const wanted = wantedOrder(waiting, ours);
+      const last = wanted.reduce((end, id, i) => id === waiting[i] ? end : i, -1);
+      if (last < 0) return;
+      const key = wanted.join();
+      lastMove = { key, tries: lastMove.key === key ? lastMove.tries + 1 : 1 };
+      if (lastMove.tries > MAX_MOVE_TRIES) return;
+      for (const id of wanted.slice(0, last + 1).reverse()) await boxCall("CommandServlet", { cmd: "Pro2", cmdValue: id });
+      lastStateAt = 0;
+      log(`put the waiting songs in order (${ours.length} from the app)`);
+    }
     async function tickAhead(board) {
       var _a;
       const list = await boxPlaylist();
@@ -431,13 +500,14 @@
       const taken = new Set(ahead.map((e) => e.xH).filter(Boolean));
       for (const entry of ahead) {
         if (entry.xH) continue;
-        const hit = list.find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
+        const hit = [...list].reverse().find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
         if (hit) {
           entry.xH = String(hit.xH);
           taken.add(entry.xH);
         }
       }
       const onBox = new Set(list.map((x) => String(x.xH)));
+      staffOrder = staffOrder.filter((id) => onBox.has(id));
       const first = ahead[0];
       const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
       const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) || !e.xH && now() - e.at > NOT_STARTED_MS);
@@ -447,30 +517,32 @@
         log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
         return lostFirst ? "lost" : "finished";
       }
+      await moveAhead(list);
       if (!current) {
         if (ahead.length) {
-          await boxDelete(ahead[0], true);
+          if (!ahead[0].xH) return "starting";
+          await boxDelete(ahead[0], isOnAir(list, ahead[0]));
           for (const entry of ahead.slice(1)) if (entry.xH) await boxDelete(entry, false);
           log(`song ${ahead[0].id} left the app's queue: cut on the box`);
           ahead = [];
           return "cut";
         }
-        if (board.paused || !((_a = board.queue) == null ? void 0 : _a.length) || count > 0) return "idle";
+        if (board.paused || !((_a = board.queue) == null ? void 0 : _a.length)) return "idle";
         await cloudCall("POST", "/api/karaoke/next", {});
         log("started the first waiting song");
         return "started";
       }
       if (ahead.length && ahead[0].id !== current.id) {
+        if (!ahead[0].xH) return "starting";
         const at = ahead.findIndex((e) => e.id === current.id);
         const drop = at > 0 ? ahead.slice(0, at) : ahead;
-        await boxDelete(drop[0], true);
+        await boxDelete(drop[0], isOnAir(list, drop[0]));
         for (const entry of drop.slice(1)) if (entry.xH) await boxDelete(entry, false);
         ahead = at > 0 ? ahead.slice(at) : [];
         log("the box was playing another song than the app's: cut");
         return "cut";
       }
       if (!ahead.length) {
-        if (count > 0) return "box busy";
         const code = await codeFor(current);
         if (!code) {
           await finish(current.id, true);
@@ -478,7 +550,7 @@
           return "not found";
         }
         const wantVocal = current.vocal === "original" ? "original" : "karaoke";
-        if (wantVocal !== boxVocal) {
+        if (count === 0 && wantVocal !== boxVocal) {
           await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
           boxVocal = wantVocal;
           log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
@@ -486,7 +558,7 @@
         await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
         ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0 });
         log(`ordered "${current.title}" (${code}) on the box`);
-      } else {
+      } else if (isOnAir(list, ahead[0])) {
         if ((current.repeat || 0) > ahead[0].repeatDone) {
           await boxCall("CommandServlet", { cmd: "Reset", cmdValue: "" });
           ahead[0].repeatDone = current.repeat;
@@ -513,6 +585,7 @@
       var _a;
       if (controls) await pressControls();
       const board = await cloudCall("GET", "/api/karaoke/queue");
+      systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
       if (Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
       if (ahead.length) await leaveLookahead();
       const count = await boxCount();
@@ -583,16 +656,23 @@
       log(`ordered "${current.title}" (${code}) on the box`);
       return "ordered";
     }
-    const singersPage = (q, page) => {
+    const singersPage = (q, page, gender = "") => {
       if (!singers || !catalog) return { singers: [], maxPage: 1, loading: true };
       const want = plain(q);
-      const list = want ? popular.filter((x) => x.pn.includes(want) || x.pp.includes(want) || x.pq.includes(want)) : popular;
+      const byGender = gender === "m" || gender === "f" ? popular.filter((x) => x.gender === gender) : popular;
+      const list = want ? byGender.filter((x) => x.pn.includes(want) || x.pp.includes(want) || x.pq.includes(want)) : byGender;
       const from = (Math.max(1, Number(page) || 1) - 1) * SINGERS_PAGE;
       return { singers: list.slice(from, from + SINGERS_PAGE).map((x) => ({ name: x.name, pinyin: x.pinyin, photo: x.picture === NO_PHOTO ? "" : x.picture, songs: x.songs })), maxPage: Math.max(1, Math.ceil(list.length / SINGERS_PAGE)) };
     };
     const songsOfSinger = (name, page) => {
       if (!catalog) return { songs: [], maxPage: 1, loading: true };
       const list = catalog.filter((x) => (showCloud || !x.cLOUD) && x.keys.includes(name)).sort((a, b) => a.sONGNAME.localeCompare(b.sONGNAME));
+      const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
+      return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
+    };
+    const newSongsPage = (page) => {
+      if (!catalog) return { songs: [], maxPage: 1, loading: true };
+      const list = catalog.filter((x) => showCloud || !x.cLOUD).reverse().slice(0, NEW_SONGS_MAX);
       const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
       return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
     };
@@ -623,7 +703,7 @@
       const { jobs = [] } = await res.json();
       const answerOf = async (job) => {
         const kind = job.kind || "search";
-        return kind === "singers" ? singersPage(job.q, job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
+        return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
       };
       const answerJob = async (job) => {
         await cloudCall("POST", `/api/karaoke/jobs/${job.id}`, await answerOf(job));
@@ -728,7 +808,7 @@
     }
     return found;
   }
-  async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = false, log = console.log }) {
+  async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = true, log = console.log }) {
     const bridge = createBridge({ cloudUrl, token, boxUrl, tenantSlug, showCloud, log });
     log(`Karaoke bridge: ${boxUrl} <-> ${cloudUrl}`);
     const wait2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -782,7 +862,7 @@
       console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo).");
       process.exit(1);
     }
-    await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS === "1" });
+    await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS !== "0" });
   }
   if (process.argv[1] === fileURLToPath("file:///bridge.js")) main();
 

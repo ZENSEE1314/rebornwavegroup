@@ -2,7 +2,7 @@ import { EditKeptBottle } from "@/components/EditKeptBottle";
 import { printBottleSlip } from "@/lib/receipt";
 import { savedReceiptMeta } from "@/lib/offline-sales";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { useState, useEffect, useRef, lazy, Suspense, Fragment } from "react";
+import { useState, useEffect, useRef, lazy, Suspense, Fragment, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { tData, useTranslation, translations, localeTag, translate, getCurrentLanguage } from "@/lib/i18n";
 import { AttendanceRoster } from "@/components/AttendanceRoster";
@@ -22,6 +22,8 @@ import DuplicatePurchases from "@/components/DuplicatePurchases";
 import StockSuppliers from "@/components/StockSuppliers";
 import { ItemBundles, CreditPackages, PieceRow } from "@/components/ItemBundles";
 import { HappyHourManager } from "@/components/HappyHourManager";
+import { HappyHourList } from "@/components/HappyHourList";
+import { StockOutReport } from "@/components/StockOutReport";
 import { StockAdjust } from "@/components/StockAdjust";
 import { VenueSyncCard } from "@/components/VenueSyncCard";
 import ProductPicture from "@/components/ProductPicture";
@@ -1420,6 +1422,23 @@ function SongRequests() {
     onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"] }); },
     onError: fail,
   });
+  // The two switches + one box per table (and one for the song system).
+  const { data: board } = useQuery<any>({ queryKey: ["/api/reborn/song-queue"], queryFn: () => apiRequest("GET", "/api/reborn/song-queue").then((r) => r.json()), refetchInterval: 8000 });
+  const tablesOn = board?.tablesOn !== false;
+  const systemOn = board?.systemOn !== false;
+  const switchSongs = useMutation({
+    mutationFn: (v: { tables?: boolean; system?: boolean }) => apiRequest("POST", "/api/reborn/admin/song-queue/switches", v).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/song-requests"] }); },
+    onError: fail,
+  });
+  const { data: venueTables } = useQuery<{ tables: Array<{ label: string; area: string }> }>({ queryKey: ["/api/reborn/admin/song-tables"], queryFn: () => apiRequest("GET", "/api/reborn/admin/song-tables").then((r) => r.json()), staleTime: 60000 });
+  // Every table of the venue first (empty ones too), then any other table label that has songs.
+  const byTable = useMemo(() => {
+    const groups = new Map<string, any[]>();
+    for (const x of venueTables?.tables || []) groups.set(x.label, []);
+    for (const r of all) { const key = r.table || t("admin.req.noTable"); groups.set(key, [...(groups.get(key) || []), r]); }
+    return Array.from(groups.entries());
+  }, [all, venueTables, t]);
   const voiceTag = (r: any) => (r.vocal === "original" ? `🎤 ${t("vn.song.vocalOriginal")}` : `🎶 ${t("vn.song.vocalKaraoke")}`);
   const playing = all.find((r) => r.playing);
   const rows = all.filter((r) => !r.playing);
@@ -1455,6 +1474,31 @@ function SongRequests() {
           ))}
         </div>
         <p className="mt-2 text-[11px] text-white/45">{t("admin.req.ctlNote")}</p>
+      </Card>
+      <Card>
+        <p className="text-sm font-bold">🔀 {t("admin.req.switches")}</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {([["tables", tablesOn, "admin.req.tableSongs"], ["system", systemOn, "admin.req.systemSongs"]] as const).map(([key, on, label]) => (
+            <button key={key} type="button" aria-pressed={on} disabled={switchSongs.isPending} onClick={() => switchSongs.mutate(key === "tables" ? { tables: !on } : { system: !on })} className={`rounded-xl px-3 py-3 text-sm font-bold ${on ? "bg-emerald-400 text-black" : "bg-white/10 text-white/60"}`}>{t(label)}: {on ? t("admin.req.on") : t("admin.req.off")}</button>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] text-white/45">{t("admin.req.switchesNote", { n: board?.perTurn ?? qi?.perTurn ?? 1 })}</p>
+      </Card>
+      <Card>
+        <p className="text-sm font-bold">🪑 {t("admin.req.byTable")}</p>
+        <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+          <div className={`rounded-xl border p-2 ${systemOn ? "border-fuchsia-400/40 bg-fuchsia-500/10" : "border-white/10 bg-white/5 opacity-50"}`}>
+            <p className="flex items-center justify-between text-xs font-bold text-fuchsia-200"><span>🎤 {t("admin.req.songSystem")}</span><span>{systemOn ? (onSystem?.songs?.length || 0) : t("admin.req.off")}</span></p>
+            <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{systemOn && onSystem?.songs?.length ? onSystem.songs.map((x, i) => <p key={`${x.id}-${i}`} className="truncate">{i + 1}. {x.title}</p>) : <p className="text-white/40">{t("admin.req.onSystemEmpty")}</p>}</div>
+          </div>
+          {byTable.map(([table, list]) => (
+            <div key={table} className={`rounded-xl border p-2 ${tablesOn ? "border-amber-400/30 bg-amber-400/10" : "border-white/10 bg-white/5 opacity-50"}`}>
+              <p className="flex items-center justify-between text-xs font-bold text-amber-200"><span className="truncate">{t("admin.req.table", { t: table })}</span><span>{list.length}</span></p>
+              <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{list.length ? list.map((r) => <p key={r.id} className="truncate">{r.playing ? "🎤" : `${r.position ?? "?"}.`} {r.title}</p>) : <p className="text-white/40">{t("admin.req.tableEmpty")}</p>}</div>
+              {list.length > 0 && table !== t("admin.req.noTable") && <button type="button" onClick={() => cancelGroup.mutate({ table })} className="mt-1 text-[10px] text-white/50 underline">{t("admin.req.cancelTable", { t: table })}</button>}
+            </div>
+          ))}
+        </div>
       </Card>
       <p className="text-xs text-white/50 px-1">{qi?.mode === "table" ? t("admin.req.fairNoteTable", { n: qi?.perTurn ?? 1 }) : t("admin.req.fairNoteUser", { n: qi?.perTurn ?? 1 })}</p>
       {rows.length === 0 ? <Empty text={t("admin.req.empty")} /> : (
@@ -3266,7 +3310,10 @@ function Inventory() {
   const [query, setQuery] = useState("");
   const [stockKind, setStockKind] = useState<MenuKind | "">(""); // food, drinks or other: what the list shows and prints
   const byIndustry = industry ? allItems.filter((i) => deptHas(i.department, industry)) : allItems;
-  const items = stockListOf(byIndustry.filter((i) => matchesSearch(`${i.name} ${i.category} ${(i.suppliers || []).join(" ")}`, query)), stockKind);
+  const [onlyOut, setOnlyOut] = useState(false); // only the items that are out of stock (0 or less)
+  const listed = stockListOf(byIndustry.filter((i) => matchesSearch(`${i.name} ${i.category} ${(i.suppliers || []).join(" ")}`, query)), stockKind);
+  const outCount = listed.filter((i) => Number(i.stock) <= 0).length; // out of stock among what the industry / search / kind chips show
+  const items = onlyOut ? listed.filter((i) => Number(i.stock) <= 0) : listed;
   const cats = Array.from(new Set(items.map((i) => i.category)));
   const totals = industry
     ? items.reduce((a, it) => ({ units: a.units + it.stock, cost: a.cost + it.stockValue, retail: a.retail + it.retailValue, low: a.low + (it.low ? 1 : 0) }), { units: 0, cost: 0, retail: 0, low: 0 })
@@ -3287,12 +3334,12 @@ function Inventory() {
     <div className="space-y-3">
       {industries.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-xs text-white/50">{t("admin.c.industry")}</span>{["", ...industries].map((d) => <button key={d || "all"} onClick={() => setIndustry(d)} className={`rounded-full px-3 py-1 text-xs ${industry === d ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{d ? indLabel(d) : t("admin.c.all")}</button>)}</div>}
       <p className="text-xs text-white/50">{t("admin.inv.readOnlyHint")}</p>
-      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search.ph")} className={inp + " w-full"} />
       {canChange && <ReceiptScan />}
       {role === "admin" && <SupplierReorderPanel />}
       {canChange && <MenuImageMaker />}
       {canChange && <HappyHourManager />}
       {canChange && <CreditPackages />}
+      {canChange && <StockOutReport />}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl bg-white/5 border border-white/10 p-3 text-center"><p className="text-[11px] text-white/50">{t("admin.inv.units")}</p><p className="text-base font-extrabold">{(totals.units || 0).toLocaleString()}</p></div>
         <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 p-3 text-center"><p className="text-[11px] text-white/50">{t("admin.inv.stockValue")}</p><p className="text-base font-extrabold text-amber-300">{money(totals.cost || 0)}</p></div>
@@ -3301,6 +3348,7 @@ function Inventory() {
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs text-white/50">{t("admin.inv.show")}</span>
         {(["", "food", "drink", "other"] as const).map((kind) => <button key={kind || "all"} type="button" onClick={() => setStockKind(kind)} aria-pressed={stockKind === kind} className={`rounded-full px-3 py-1 text-xs ${stockKind === kind ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{kind ? t(`ip.kind.${kind}`) : t("admin.c.all")}</button>)}
+        <button type="button" onClick={() => setOnlyOut(!onlyOut)} aria-pressed={onlyOut} className={`rounded-full px-3 py-1 text-xs ${onlyOut ? "bg-red-500 text-white font-bold" : "bg-red-500/10 text-red-200 border border-red-400/30"}`}>🚫 {t("admin.inv.outOfStock", { n: String(outCount) })}</button>
         <button type="button" onClick={printList} disabled={items.length === 0} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-black disabled:opacity-40">{t("admin.inv.print", { n: String(items.length) })}</button>
       </div>
       <div className="flex items-center gap-2">
@@ -3313,6 +3361,7 @@ function Inventory() {
         {(["from", "to"] as const).map((edge) => <label key={edge} className="flex items-center gap-1 text-xs text-white/60">{t(`admin.inv.date.${edge}`)}
           <input type="date" value={dates[edge]} min={edge === "to" ? dates.from : undefined} onChange={(e) => setDates(edge === "from" ? { from: e.target.value, to: dates.to && dates.to >= e.target.value ? dates.to : e.target.value } : { from: dates.from || e.target.value, to: e.target.value })} className={inp} style={{ colorScheme: "dark" }} /></label>)}
       </div>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search.ph")} className={inp + " w-full"} />
       {/* Desktop: spreadsheet view */}
       {items.length > 0 && <div className="hidden lg:block"><InventoryTable canChange={canChange} items={items} money={money} openId={openId} onToggle={toggleEditor} renderEditor={renderEditor} /></div>}
       {/* Mobile / tablet: grouped cards */}
@@ -3350,6 +3399,7 @@ function Inventory() {
           ))}</div>
         </Card>
       )}
+      {canChange && <HappyHourList />}
     </div>
   );
 }

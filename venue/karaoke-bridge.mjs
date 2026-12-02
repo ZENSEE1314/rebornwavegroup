@@ -35,6 +35,10 @@ const CATALOG_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "ka
 const SINGERS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-singers.json"); // the singers (name + photo file), kept next to the program
 const CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000; // the box's song list rarely changes: a restart should not re-read 13,600 pages (a few minutes of load on the box) every day
 const SINGERS_PAGE = 24;
+const NEW_SONGS_MAX = 150; // how far back from the end of the box's list "New songs" goes
+// Groups the box files songs under (not artists): never listed as a singer.
+const CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i; // list categories such as "Korean Songs"
+const GROUP_SINGERS = new Set(["男歌手", "女歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它"]);
 const SINGER_SONGS_PAGE = 30;
 const NO_PHOTO = "singer_photo.png";
 const PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
@@ -131,7 +135,15 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     for (const x of singers) x.songs = counts.get(x.name) || 0;
     const singerInitials = new Map(singers.filter((x) => x.pinyin).map((x) => [x.name, initialsOf(x.pinyin)]));
     for (const song of catalog) song.si = song.keys.map((key) => singerInitials.get(key) || (hasChinese(key) ? "" : initialsOf(key))).filter(Boolean);
-    popular = singers.filter((x) => x.songs > 0).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
+    // Gender: the box files songs under the groups "男歌手" / "女歌手" beside the singer's own name, so an artist who shares a song with a group is that gender.
+    const male = new Set(), female = new Set();
+    for (const song of catalog) {
+      const isMale = song.keys.includes("男歌手"), isFemale = song.keys.includes("女歌手");
+      if (!isMale && !isFemale) continue;
+      for (const key of song.keys) { if (isMale) male.add(key); if (isFemale) female.add(key); }
+    }
+    for (const x of singers) x.gender = male.has(x.name) && !female.has(x.name) ? "m" : female.has(x.name) && !male.has(x.name) ? "f" : "";
+    popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name) && !CATEGORY_RE.test(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
   };
   buildSingerIndex();
   const photoFor = (song) => { for (const key of song.keys) { const file = photoOf.get(key); if (file) return file; } return ""; };
@@ -262,6 +274,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   };
   // The songs waiting on the box itself, so staff and members can see them next to our queue.
   const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  let systemRule = null; // { on, perTurn } from the app's queue board, set each round
   async function reportBoxState(count, known = null) {
     lastStateAt = now(); lastStateCount = count;
     try {
@@ -270,7 +283,19 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       // The song the app itself ordered is in the box's list too: leave it out so it is not shown twice (the box's own number xH lets the app remove or move a song).
       const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
       const isOurs = (x, i) => i === own || ours.has(String(x.xH ?? "")); // marked, so members do not see the app's song twice
-      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...(isOurs(x, i) ? { app: true } : {}) })) });
+      let mine = list.filter((x, i) => !isOurs(x, i));
+      let taken = [];
+      // Admin › Requests › Song system songs: off = songs ordered on the box itself are taken off; on = the system is one more table, so at most `perTurn` of its songs stay (the one playing counts, it is never cut).
+      if (systemRule && !ahead.some((e) => !e.xH) && !(sent && own === -1)) { // not while one of our own songs is still unmatched on the box's list
+        const allowed = systemRule.on ? Math.max(1, Number(systemRule.perTurn) || 1) : 0;
+        const playingNow = mine.length && list[0] === mine[0] ? 1 : 0;
+        const removable = mine.slice(playingNow);
+        const keep = Math.max(0, allowed - playingNow);
+        const cut = removable.slice(keep).filter((x) => x.xH);
+        taken = cut.slice();
+        for (const x of cut.reverse()) { await boxDelete(x, false); log(`song system ${systemRule.on ? "limit" : "off"}: took "${x.sONGNAME}" off the box`); }
+      }
+      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => [x, i]).filter(([x]) => !taken.includes(x)).map(([x, i]) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...(isOurs(x, i) ? { app: true } : {}) })) });
     } catch (error) { log(`box list not sent: ${error.message}`); }
   }
   const finish = (finishedId, skip) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...(skip ? { skip: true } : {}) });
@@ -421,6 +446,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   async function tick({ controls = true } = {}) {
     if (controls) await pressControls();
     const board = await cloudCall("GET", "/api/karaoke/queue");
+    systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
     if (Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
     if (ahead.length) await leaveLookahead();
     const count = await boxCount();
@@ -493,16 +519,24 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   }
 
   // The gallery of singers: search by name / pinyin / English name, otherwise the ones with the most songs first.
-  const singersPage = (q, page) => {
+  const singersPage = (q, page, gender = "") => {
     if (!singers || !catalog) return { singers: [], maxPage: 1, loading: true };
     const want = plain(q);
-    const list = want ? popular.filter((x) => x.pn.includes(want) || x.pp.includes(want) || x.pq.includes(want)) : popular;
+    const byGender = gender === "m" || gender === "f" ? popular.filter((x) => x.gender === gender) : popular;
+    const list = want ? byGender.filter((x) => x.pn.includes(want) || x.pp.includes(want) || x.pq.includes(want)) : byGender;
     const from = (Math.max(1, Number(page) || 1) - 1) * SINGERS_PAGE;
     return { singers: list.slice(from, from + SINGERS_PAGE).map((x) => ({ name: x.name, pinyin: x.pinyin, photo: x.picture === NO_PHOTO ? "" : x.picture, songs: x.songs })), maxPage: Math.max(1, Math.ceil(list.length / SINGERS_PAGE)) };
   };
   const songsOfSinger = (name, page) => {
     if (!catalog) return { songs: [], maxPage: 1, loading: true };
     const list = catalog.filter((x) => (showCloud || !x.cLOUD) && x.keys.includes(name)).sort((a, b) => a.sONGNAME.localeCompare(b.sONGNAME));
+    const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
+    return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
+  };
+  // "New songs": the end of the box's own list is where it adds the newest songs, so the list is read from the back.
+  const newSongsPage = (page) => {
+    if (!catalog) return { songs: [], maxPage: 1, loading: true };
+    const list = catalog.filter((x) => showCloud || !x.cLOUD).reverse().slice(0, NEW_SONGS_MAX);
     const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
     return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
   };
@@ -535,7 +569,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     // Pages and searches first, then the photos side by side: a page of singers asks for dozens of photos, and one after the other they kept the next page waiting until it timed out.
     const answerOf = async (job) => {
       const kind = job.kind || "search";
-      return kind === "singers" ? singersPage(job.q, job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
+      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
     };
     const answerJob = async (job) => {
       await cloudCall("POST", `/api/karaoke/jobs/${job.id}`, await answerOf(job));
@@ -625,7 +659,7 @@ async function boxAddress(given) {
 }
 
 /** Runs the bridge for good: the song loop, the buttons loop and the searches loop (also used by the Android app on the box itself). */
-export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = false, log = console.log }) {
+export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = true, log = console.log }) {
   const bridge = createBridge({ cloudUrl, token, boxUrl, tenantSlug, showCloud, log });
   log(`Karaoke bridge: ${boxUrl} <-> ${cloudUrl}`);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -642,7 +676,7 @@ async function main() {
   if (!CLOUD_URL || !KARAOKE_TOKEN) { console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you)."); process.exit(1); }
   const boxUrl = await boxAddress(BOX_URL);
   if (!boxUrl) { console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo)."); process.exit(1); }
-  await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS === "1" });
+  await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS !== "0" });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();
