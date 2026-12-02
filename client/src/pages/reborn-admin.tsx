@@ -1439,6 +1439,7 @@ function SongRequests() {
     for (const r of all) { const key = r.table || t("admin.req.noTable"); groups.set(key, [...(groups.get(key) || []), r]); }
     return Array.from(groups.entries());
   }, [all, venueTables, t]);
+  const handOrdered = (onSystem?.songs || []).filter((x) => !x.app); // the app's songs are in their table's box
   const voiceTag = (r: any) => (r.vocal === "original" ? `🎤 ${t("vn.song.vocalOriginal")}` : `🎶 ${t("vn.song.vocalKaraoke")}`);
   const playing = all.find((r) => r.playing);
   const rows = all.filter((r) => !r.playing);
@@ -1488,8 +1489,8 @@ function SongRequests() {
         <p className="text-sm font-bold">🪑 {t("admin.req.byTable")}</p>
         <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
           <div className={`rounded-xl border p-2 ${systemOn ? "border-fuchsia-400/40 bg-fuchsia-500/10" : "border-white/10 bg-white/5 opacity-50"}`}>
-            <p className="flex items-center justify-between text-xs font-bold text-fuchsia-200"><span>🎤 {t("admin.req.songSystem")}</span><span>{systemOn ? (onSystem?.songs?.length || 0) : t("admin.req.off")}</span></p>
-            <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{systemOn && onSystem?.songs?.length ? onSystem.songs.map((x, i) => <p key={`${x.id}-${i}`} className="truncate">{i + 1}. {x.title}</p>) : <p className="text-white/40">{t("admin.req.onSystemEmpty")}</p>}</div>
+            <p className="flex items-center justify-between text-xs font-bold text-fuchsia-200"><span>🎤 {t("admin.req.songSystem")}</span><span>{systemOn ? (handOrdered.length || 0) : t("admin.req.off")}</span></p>
+            <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{systemOn && handOrdered.length ? handOrdered.map((x, i) => <p key={`${x.id}-${i}`} className="truncate">{i + 1}. {x.title}</p>) : <p className="text-white/40">{t("admin.req.onSystemEmpty")}</p>}</div>
           </div>
           {byTable.map(([table, list]) => (
             <div key={table} className={`rounded-xl border p-2 ${tablesOn ? "border-amber-400/30 bg-amber-400/10" : "border-white/10 bg-white/5 opacity-50"}`}>
