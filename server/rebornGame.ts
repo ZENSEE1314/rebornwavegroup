@@ -1415,11 +1415,14 @@ async function searchKaraokeBox(key: string, q: string): Promise<BoxSong[] | nul
 const BOX_PAGE_LIMIT = 60;
 const BOX_PHOTO_MAX_CHARS = 600_000;
 const BOX_PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
+// The box lists groups such as "女歌手" (female singers) beside real artists; they hold thousands of songs, so they led the gallery. Members pick a real artist first.
+export const GENERIC_SINGER_GROUPS = new Set(["女歌手", "男歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它", "未知", "港台女歌手", "港台男歌手", "内地女歌手", "内地男歌手", "欧美女歌手", "欧美男歌手", "日韩女歌手", "日韩男歌手", "女歌星", "男歌星", "对唱", "歌手组合", "多人组合", "various artists", "various", "unknown", "others", "other"]);
+export const isGenericSinger = (name: unknown) => GENERIC_SINGER_GROUPS.has(String(name ?? "").trim().toLowerCase());
 const clean = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
 const cleanBoxSongs = (list: unknown): BoxSong[] => (Array.isArray(list) ? list : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ code: clean(x?.code, 40), title: clean(x?.title), artist: clean(x?.artist), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "" })).filter((x) => x.code && x.title);
 // What the bridge may send back, shaped per question so a wrong or huge answer cannot reach the members.
 function cleanBoxAnswer(kind: string, body: any) {
-  if (kind === "singers") return { singers: (Array.isArray(body?.singers) ? body.singers : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ name: clean(x?.name), pinyin: clean(x?.pinyin), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "", songs: Number(x?.songs) || 0 })).filter((x: any) => x.name), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading };
+  if (kind === "singers") return { singers: (Array.isArray(body?.singers) ? body.singers : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ name: clean(x?.name), pinyin: clean(x?.pinyin), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "", songs: Number(x?.songs) || 0 })).filter((x: any) => x.name && !isGenericSinger(x.name)), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading };
   if (kind === "photo") { const data = clean(body?.data, BOX_PHOTO_MAX_CHARS + 1); return data.length > BOX_PHOTO_MAX_CHARS ? { data: "", type: "" } : { data, type: /^image\/(jpeg|png)$/.test(clean(body?.type, 20)) ? clean(body?.type, 20) : "image/jpeg" }; }
   return { songs: cleanBoxSongs(body?.songs), maxPage: Math.max(1, Number(body?.maxPage) || 1), loading: !!body?.loading }; // search | singer
 }

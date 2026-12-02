@@ -126,6 +126,8 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.noSongsSystem': { en: "No song like that in our song system.", zh: "我们的点歌系统里没有这样的歌。", id: "Tidak ada lagu seperti itu di sistem kami." },
   'vn.song.offlineNotice': { en: "The song system is not connected right now. You can still request a song: it joins the queue and plays when the system is back.", zh: "点歌系统目前未连接。你仍可点歌：歌曲会加入队列，系统恢复后播放。", id: "Sistem lagu sedang tidak terhubung. Kamu tetap bisa minta lagu: masuk antrean dan diputar saat sistem kembali." },
   'vn.song.singersHint': { en: "Singers in our song system — tap one to see their songs, or search above.", zh: "我们点歌系统里的歌手——点一位查看歌曲，或在上方搜索。", id: "Penyanyi di sistem lagu kami — ketuk untuk melihat lagunya, atau cari di atas." },
+  'vn.song.maleSingers': { en: "Male singers", zh: "男歌手", id: "Penyanyi pria" },
+  'vn.song.femaleSingers': { en: "Female singers", zh: "女歌手", id: "Penyanyi wanita" },
   'vn.song.backToSingers': { en: "All singers", zh: "所有歌手", id: "Semua penyanyi" },
   'vn.song.songsN': { en: "{n} songs", zh: "{n} 首歌", id: "{n} lagu" },
   'vn.song.showMoreSingers': { en: "Show more singers", zh: "显示更多歌手", id: "Tampilkan lebih banyak penyanyi" },

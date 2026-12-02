@@ -589,7 +589,7 @@ async function boxAddress(given) {
 }
 
 /** Runs the bridge for good: the song loop, the buttons loop and the searches loop (also used by the Android app on the box itself). */
-export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = false, log = console.log }) {
+export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = true, log = console.log }) {
   const bridge = createBridge({ cloudUrl, token, boxUrl, tenantSlug, showCloud, log });
   log(`Karaoke bridge: ${boxUrl} <-> ${cloudUrl}`);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -606,7 +606,7 @@ async function main() {
   if (!CLOUD_URL || !KARAOKE_TOKEN) { console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you)."); process.exit(1); }
   const boxUrl = await boxAddress(BOX_URL);
   if (!boxUrl) { console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo)."); process.exit(1); }
-  await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS === "1" });
+  await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS !== "0" });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

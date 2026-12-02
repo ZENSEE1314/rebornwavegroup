@@ -728,7 +728,7 @@
     }
     return found;
   }
-  async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = false, log = console.log }) {
+  async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", pollMs = DEFAULT_POLL_MS, showCloud = true, log = console.log }) {
     const bridge = createBridge({ cloudUrl, token, boxUrl, tenantSlug, showCloud, log });
     log(`Karaoke bridge: ${boxUrl} <-> ${cloudUrl}`);
     const wait2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -782,7 +782,7 @@
       console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo).");
       process.exit(1);
     }
-    await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS === "1" });
+    await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS !== "0" });
   }
   if (process.argv[1] === fileURLToPath("file:///bridge.js")) main();
 
