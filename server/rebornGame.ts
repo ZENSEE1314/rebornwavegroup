@@ -53,6 +53,7 @@ import { COST_SECTIONS, classifyLine, monthlyReports, periodReport } from "@shar
 import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
+import { shareOut } from "../shared/billShares";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
 import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leaveSummary, unpaidDeduction } from "@shared/payrollLeave";
@@ -7779,7 +7780,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const since = req.query.days ? sinceDays(req.query.days) : null;
     const paidIn = range ? sql`${posTickets.paidAt} >= ${range.from} AND ${posTickets.paidAt} < ${range.to}` : since ? sql`${posTickets.paidAt} >= ${since}` : sql`TRUE`;
     const sold = await db.select({
-      itemId: posTicketItems.id, orderNo: posTickets.orderNo, customer: posTickets.memberName, onAccountCustomer: posTickets.onAccountCustomer, tableNumber: posTickets.tableNumber, billTotal: posTickets.total, orderedBy: posTicketItems.addedByName, productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, station: posTicketItems.station, paidAt: posTickets.paidAt,
+      itemId: posTicketItems.id, billDiscount: posTickets.discount, billCommission: posTickets.commissionAmount, billReferral: posTickets.referralAmount, salesStaffId: posTickets.salesStaffId, orderNo: posTickets.orderNo, customer: posTickets.memberName, onAccountCustomer: posTickets.onAccountCustomer, tableNumber: posTickets.tableNumber, billTotal: posTickets.total, orderedBy: posTicketItems.addedByName, productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, station: posTicketItems.station, paidAt: posTickets.paidAt,
       category: posProducts.category, isService: posProducts.isService, packageKind: posProducts.packageKind, regularPrice: posProducts.price, unitCost: posProducts.cost,
       happyStart: posProducts.happyStart, happyEnd: posProducts.happyEnd, happyDays: posProducts.happyDays, bundleItemId: posProducts.bundleItemId, bundleQty: posProducts.bundleQty, addedAt: posTicketItems.addedAt,
     }).from(posTicketItems)
@@ -7799,14 +7800,30 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     // The venue's happy hours are the windows set on its items: every drink ordered inside one of them is a happy hour sale, even a drink with no window of its own.
     const windows = await db.select({ happyStart: posProducts.happyStart, happyEnd: posProducts.happyEnd, happyDays: posProducts.happyDays }).from(posProducts)
       .where(and(eq(posProducts.companyId, cid), isNotNull(posProducts.happyStart)));
+    // Taken off each line as well: its share of the bill's discount, of the commission given out on the bill (agent, referral) and of the
+    // salesperson's commission for that venue day.
+    const billKeys = sold.map((row) => ({ group: row.orderNo, weight: Number(row.lineTotal) || 0 }));
+    const billAmounts = (amountOf: (row: (typeof sold)[number]) => unknown) => new Map(sold.map((row) => [row.orderNo, Number(amountOf(row)) || 0]));
+    const discounts = shareOut(billKeys, billAmounts((row) => row.billDiscount));
+    const givenOut = shareOut(billKeys, billAmounts((row) => (Number(row.billCommission) || 0) + (Number(row.billReferral) || 0)));
+    const venueDayOf = (paidAt: Date | null) => new Date((paidAt?.getTime() ?? 0) - 3_600_000).toISOString().slice(0, 10);
+    const sellerDays = sold.map((row) => ({ group: `${row.salesStaffId ?? ""}|${venueDayOf(row.paidAt)}`, weight: Number(row.lineTotal) || 0 }));
+    const days = sold.map((row) => venueDayOf(row.paidAt)).sort();
+    const tiers = days.length ? await dailyTierCommissions(days[0], nextDayOf(days[days.length - 1])) : new Map<string, { days: { day: string; amount: number }[] }>();
+    const dayAmounts = new Map<string, number>(Array.from(tiers.entries()).flatMap(([userId, entry]) => entry.days.map((day) => [`${userId}|${day.day}`, day.amount] as [string, number])));
+    const staffShares = shareOut(sellerDays, dayAmounts);
+    const emptyByKind = () => ({ food: 0, drink: 0, other: 0, total: 0 });
+    const deductions = { discount: emptyByKind(), staff: emptyByKind() };
     const lines: SoldLine[] = sold.map((row, index) => {
       const qty = costLines[index].qty;
+      const kind = kindOf({ productId: row.productId, category: row.category, station: row.station, isService: !!row.isService, isPackage: !!row.packageKind });
+      for (const [name, amount] of [["discount", discounts[index]], ["staff", staffShares[index]]] as const) { deductions[name][kind] += amount; deductions[name].total += amount; }
       const cost = costOfLine(costLines[index], units, fifoCosts) ?? (Number(row.unitCost) || 0) * qty;
       return {
         orderNo: row.orderNo, customer: row.customer || row.onAccountCustomer || "", table: row.tableNumber || "", billTotal: Number(row.billTotal) || 0, by: row.orderedBy || "", at: (row.addedAt ?? row.paidAt ?? new Date(0)).toISOString(),
         productId: row.productId, name: row.name, category: row.category, station: row.station, isService: !!row.isService, isPackage: !!row.packageKind,
         inHappyHour: !!row.addedAt && inHappyHours({ ...row, isDrink: kindOf({ productId: row.productId, category: row.category, station: row.station, isService: !!row.isService, isPackage: !!row.packageKind }) === "drink" }, windows, clockInZone(row.addedAt, timeZone)),
-        qty, lineTotal: Number(row.lineTotal) || 0, regularPrice: Number(row.regularPrice) || 0, cost, commission: commissionOf.get(row.itemId) || 0,
+        qty, lineTotal: (Number(row.lineTotal) || 0) - discounts[index], regularPrice: Number(row.regularPrice) || 0, cost, commission: (commissionOf.get(row.itemId) || 0) + givenOut[index] + staffShares[index],
       };
     });
     const wasteIn = range ? sql`${posTicketItems.addedAt} >= ${range.from} AND ${posTicketItems.addedAt} < ${range.to}` : since ? sql`${posTicketItems.addedAt} >= ${since}` : sql`TRUE`;
@@ -7827,7 +7844,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       .from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
       .where(and(eq(posProducts.companyId, cid), eq(stockMovements.reason, "stock_in"), deliveredIn));
     const stockBought = stockBoughtByKind(delivered.map((row) => ({ ...row, unitCost: row.unitCost === null ? null : Number(row.unitCost) })));
-    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought });
+    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought, deductions });
   }));
 
   // The lines behind one number of a report, each with where it came from: the POS bill, the expense upload (who, when, receipt), the stock delivery or the payroll entry.

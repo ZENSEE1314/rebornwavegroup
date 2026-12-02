@@ -85,7 +85,9 @@ export interface WastageReport {
   rows: WasteRow[];
 }
 /** What the report route answers: the item report plus the wastage. */
-export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport; stockBought: { food: number; drink: number; other: number; total: number } }
+type ByKind = { food: number; drink: number; other: number; total: number };
+/** `deductions`: the bill discounts already taken off revenue, and the staff's daily commission already inside the commission. */
+export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport; stockBought: ByKind; deductions: { discount: ByKind; staff: ByKind } }
 export interface ItemProfitReport {
   receipts: ReceiptRow[];
   sales: SaleRow[];
