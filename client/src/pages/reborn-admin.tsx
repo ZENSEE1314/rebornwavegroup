@@ -22,6 +22,7 @@ import DuplicatePurchases from "@/components/DuplicatePurchases";
 import StockSuppliers from "@/components/StockSuppliers";
 import { ItemBundles, CreditPackages, PieceRow } from "@/components/ItemBundles";
 import { HappyHourManager } from "@/components/HappyHourManager";
+import { HappyHourList } from "@/components/HappyHourList";
 import { StockAdjust } from "@/components/StockAdjust";
 import { VenueSyncCard } from "@/components/VenueSyncCard";
 import ProductPicture from "@/components/ProductPicture";
@@ -3326,6 +3327,7 @@ function Inventory() {
           ))}</div>
         </Card>
       )}
+      {canChange && <HappyHourList />}
     </div>
   );
 }
