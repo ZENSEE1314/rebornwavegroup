@@ -530,6 +530,7 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
                 <div className="p-2">
                   <p className="text-[13px] font-semibold leading-tight line-clamp-2 break-words">{p.recommended && cat !== RECOMMENDED_GROUP ? "⭐ " : ""}{p.name}</p>
                   <p className="text-xs text-amber-300">{rp(Number(p.salePrice ?? p.price))}{p.happyNow && <span className="ml-1 text-[10px] text-pink-300">🍹 {t("pos.happy.now")}{p.deal ? ` ${p.deal.buy}+${p.deal.free}` : ""}</span>}</p>
+                  {p.happyNow && p.deal && <p className="mt-0.5 rounded bg-pink-500/20 px-1 py-0.5 text-[10px] font-bold leading-tight text-pink-200">{t("pos.happy.deal", { buy: p.deal.buy, free: p.deal.free, n: p.deal.buy + p.deal.free })}</p>}
                   <p className="text-[10px] text-white/40">{p.isService ? "🛎️" : p.packageKind === "uses" ? t("pos.pkg.tileUses", { n: p.packageUses || 1 }) : p.packageKind === "credit" ? t("pos.pkg.tileCredit", { n: rp(Number(p.packageCredit)) }) : t("pos.stockCount", { n: p.stock })}</p>
                 </div>
                 {(cart[p.id] || 0) > 0 && <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-amber-400 text-black text-xs font-bold flex items-center justify-center">{cart[p.id]}</span>}

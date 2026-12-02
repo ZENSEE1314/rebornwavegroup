@@ -149,6 +149,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'cs.thanks': { en: 'Thank you!', zh: '谢谢惠顾！', id: 'Terima kasih!' },
   'cs.open': { en: 'Customer screen', zh: '顾客屏幕', id: 'Layar pelanggan' },
   'vn.kos.cheers': { en: 'CHEERS!', zh: '干杯！', id: 'BERSULANG!' },
+  'vn.happy.deal': { en: "Buy {buy} get {free} FREE — one tap adds all {n}", zh: "买{buy}送{free}——点一下全部加入（共{n}件）", id: "Beli {buy} gratis {free} — sekali ketuk menambah semua {n}" },
   'vn.happy.now': { en: 'Happy hour', zh: '欢乐时段', id: 'Happy hour' },
   'vn.kos.sentYou': { en: '{name} sent you a {gift}!', zh: '{name} 送给你一个{gift}！', id: '{name} mengirimi Anda {gift}!' },
   'vn.kos.awesome': { en: 'Awesome!', zh: '太棒了！', id: 'Keren!' },

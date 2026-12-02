@@ -200,6 +200,7 @@ export const posT: Record<string, { en: string; zh: string; id: string }> = {
   'pos.stockCount': { en: 'stock {n}', zh: '库存 {n}', id: 'stok {n}' },
   'pos.lowStock': { en: ' · low!', zh: ' · 库存不足！', id: ' · menipis!' },
   'pos.noProductsPicker': { en: 'No products yet — add them in Admin › Products.', zh: '暂无商品 — 请在 管理 › 商品 中添加。', id: 'Belum ada produk — tambahkan di Admin › Produk.' },
+  'pos.happy.deal': { en: "Buy {buy} get {free} FREE — tap adds all {n}", zh: "买{buy}送{free}——点一下全部加入（共{n}件）", id: "Beli {buy} gratis {free} — ketuk menambah semua {n}" },
   'pos.happy.now': { en: "Happy hour", zh: "欢乐时段", id: "Happy hour" },
   'pos.corkage.addToBill': { en: "Add corkage × {n} to the bill", zh: "把开瓶费 × {n} 加到账单", id: "Tambah corkage × {n} ke tagihan" },
   'pos.corkage.pickAbove': { en: "Add the corkage item above, with the other items of this sale.", zh: "请在上方和其他商品一起添加开瓶费项目。", id: "Tambahkan item corkage di atas bersama item penjualan lainnya." },
