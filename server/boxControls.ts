@@ -48,6 +48,15 @@ export class BoxControlQueue {
     return true;
   }
 
+  /** The order staff chose for the waiting songs: "Order:<id>,<id>"; the bridge moves the box's list to match. */
+  pushOrder(company: string, ids: string[], now = Date.now()): boolean {
+    const list = (this.pending.get(company) ?? []).filter((press) => now - press.at <= PRESS_EXPIRES_MS);
+    if (list.length >= MAX_PENDING) return false;
+    list.push({ command: `Order:${ids.join(",")}`, at: now });
+    this.pending.set(company, list);
+    return true;
+  }
+
   /** Hands every waiting command to the bridge, once. */
   take(company: string, now = Date.now()): string[] {
     const list = this.pending.get(company) ?? [];

@@ -53,3 +53,11 @@ describe("BoxControlQueue songs of the box", () => {
     assert.equal(isBoxSongId("1;2"), false);
   });
 });
+
+describe("BoxControlQueue order", () => {
+  it("should hand the staff's order of the waiting songs to the bridge", () => {
+    const queue = new BoxControlQueue();
+    queue.pushOrder("1", ["9", "4"]);
+    assert.deepEqual(queue.take("1"), ["Order:9,4"]);
+  });
+});

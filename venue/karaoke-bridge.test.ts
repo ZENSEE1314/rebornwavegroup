@@ -433,7 +433,7 @@ describe("finding the box on the network", () => {
 });
 
 // A box that keeps its own playlist: Add1 adds a song at the end, Del1 removes one by the box's number, Skip cuts the first, and the test lets the first song end.
-function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: number; paused?: boolean }) {
+function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: number; paused?: boolean; controls?: string[] }) {
   const state = {
     board: { paused: !!initial.paused, lookahead: initial.lookahead ?? 3, nowPlaying: initial.nowPlaying as any, queue: (initial.queue || []) as any[] },
     playlist: [] as { xH: string; sONGBM: string; sONGNAME: string; sINGER: string }[],
@@ -449,6 +449,8 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
       state.board = { ...state.board, nowPlaying: next || null, queue: rest };
       return reply({});
     }
+    if (u.pathname.endsWith("/api/karaoke/controls")) return reply({ commands: initial.controls?.splice(0) ?? [] });
+    if (u.pathname.endsWith("/api/karaoke/box-state")) return reply({});
     if (u.pathname.endsWith("PlaylistServlet")) return reply({ number: String(state.playlist.length), songList: JSON.stringify(state.playlist) });
     if (u.pathname.endsWith("SearchServlet")) return reply({ number: "0", page: "1", songList: "[]" });
     if (u.pathname.endsWith("CommandServlet")) {
@@ -456,6 +458,10 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
       state.commands.push(`${cmd}:${value}`);
       if (cmd === "Add1") state.playlist.push({ xH: String(state.nextXH++), sONGBM: value, sONGNAME: "song " + value, sINGER: "x" });
       if (cmd === "Del1") state.playlist = state.playlist.filter((x) => x.xH !== value);
+      if (cmd === "Pro2") { // "play next": right behind the song playing
+        const at = state.playlist.findIndex((x) => x.xH === value);
+        if (at > 1) state.playlist.splice(1, 0, ...state.playlist.splice(at, 1));
+      }
       if (cmd === "Skip") state.playlist.shift();
       return reply({ cmd });
     }
@@ -552,5 +558,69 @@ describe("loading songs ahead on the box", () => {
     state.board.lookahead = 0;
     await bridge.tick();
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["c1"]);
+  });
+});
+
+describe("app songs cut in front of songs ordered on the box", () => {
+  const byHand = (xH: string) => ({ xH, sONGBM: "h" + xH, sONGNAME: "by hand " + xH, sINGER: "x" });
+  const busyBox = (extra: object = {}) => {
+    const world = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "B")], lookahead: 2, ...extra });
+    world.state.playlist.push(byHand("1"), byHand("2"), byHand("3"));
+    return world;
+  };
+  const rounds = async (bridge: { tick: () => Promise<string> }, n: number) => { for (let i = 0; i < n; i++) await bridge.tick(); };
+
+  it("should put the app's songs right behind the song playing, in the app's order", async () => {
+    const { bridge, state } = busyBox();
+    await rounds(bridge, 3);
+    assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "c1", "c2", "h2", "h3"]);
+  });
+
+  it("should never interrupt the song playing", async () => {
+    const { bridge, state } = busyBox();
+    await rounds(bridge, 3);
+    assert.ok(!state.commands.includes("Skip:"));
+  });
+
+  it("should take its song off without cutting the other one when it is cancelled before it starts", async () => {
+    const { bridge, state } = busyBox({ queue: [] });
+    await rounds(bridge, 2);
+    state.board = { ...state.board, nowPlaying: null };
+    await bridge.tick();
+    assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "h2", "h3"]);
+  });
+
+  it("should not press repeat while someone else's song is playing", async () => {
+    const { bridge, state } = busyBox({ queue: [] });
+    await rounds(bridge, 2);
+    state.board.nowPlaying = req(1, "A", { repeat: 1 });
+    await bridge.tick();
+    assert.ok(!state.commands.includes("Reset:"));
+  });
+});
+
+describe("staff re-order the songs on the box", () => {
+  const byHand = (xH: string) => ({ xH, sONGBM: "h" + xH, sONGNAME: "by hand " + xH, sINGER: "x" });
+  const withControls = (initial: { nowPlaying: any; queue?: any[] }) => {
+    const pending: string[] = [];
+    const world = playlistWorld({ ...initial, lookahead: 2, controls: pending });
+    world.state.playlist.push(byHand("1"), byHand("2"), byHand("3"));
+    return { ...world, pending };
+  };
+  const rounds = async (bridge: { tick: () => Promise<string> }, n: number) => { for (let i = 0; i < n; i++) await bridge.tick(); };
+
+  it("should put the box's list in the order staff chose", async () => {
+    const { bridge, state, pending } = withControls({ nowPlaying: null });
+    pending.push("Order:3,2");
+    await rounds(bridge, 2);
+    assert.deepEqual(state.playlist.map((x) => x.xH), ["1", "3", "2"]);
+  });
+
+  it("should leave a song staff moved first in front of the app's songs", async () => {
+    const { bridge, state, pending } = withControls({ nowPlaying: req(1, "A") });
+    await rounds(bridge, 3);
+    pending.push("Order:3,100,2");
+    await rounds(bridge, 3);
+    assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "h3", "c1", "h2"]);
   });
 });

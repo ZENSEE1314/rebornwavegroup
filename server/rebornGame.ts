@@ -56,6 +56,7 @@ import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, 
 import { cleanRate } from "@shared/taxFees";
 import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leaveSummary, unpaidDeduction } from "@shared/payrollLeave";
 import { fifoSaleCosts, loadFifo, registerStockLayers } from "./stockLayers";
+import { summariseStock } from "./stockSummary";
 import { registerSecurityRoutes } from "./security";
 import { createRunOnce } from "./runOnce";
 import { registerStaffContractRoutes } from "./staffContracts";
@@ -3242,12 +3243,12 @@ export function registerRebornRoutes(app: Express) {
     res.set("Cache-Control", "public, max-age=86400").type(photo.type).send(photo.buf);
   });
   // The bridge reports what is on the song system itself (songs ordered there by hand are not in our queue): admin and members see it next to the queue.
-  const boxStates = new Map<string, { at: number; songs: Array<{ id: string; title: string; artist: string }> }>();
+  const boxStates = new Map<string, { at: number; songs: Array<{ id: string; title: string; artist: string; app?: boolean }> }>();
   const BOX_STATE_FRESH_MS = 30_000;
   const boxStateOf = (key: string) => { const st = boxStates.get(key); return st && Date.now() - st.at < BOX_STATE_FRESH_MS ? st.songs : []; };
   app.post("/api/karaoke/box-state", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
-    const songsOnBox = (Array.isArray(req.body?.songs) ? req.body.songs : []).slice(0, 50).map((x: any) => ({ id: isBoxSongId(String(x?.id ?? "")) ? String(x.id) : "", title: clean(x?.title), artist: clean(x?.artist) })).filter((x: any) => x.title);
+    const songsOnBox = (Array.isArray(req.body?.songs) ? req.body.songs : []).slice(0, 50).map((x: any) => ({ id: isBoxSongId(String(x?.id ?? "")) ? String(x.id) : "", title: clean(x?.title), artist: clean(x?.artist), app: x?.app === true })).filter((x: any) => x.title);
     boxStates.set(String(await rebornCompanyId(req)), { at: Date.now(), songs: songsOnBox });
     res.json({ ok: true });
   });
@@ -3287,6 +3288,18 @@ export function registerRebornRoutes(app: Express) {
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
     res.json({ ok: true });
   });
+  // Staff re-order the waiting songs (Admin > Requests > the song system's table): the bridge moves the box's list to match.
+  const MAX_ORDERED_SONGS = 100;
+  app.post("/api/reborn/admin/karaoke/box-order", requireStaff(async (req, res) => {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_ORDERED_SONGS || !ids.every(isBoxSongId)) return res.status(400).json({ message: tr(req, { en: "Unknown song", zh: "未知歌曲", id: "Lagu tidak dikenal" }) });
+    const key = String(await rebornCompanyId(req));
+    if (!isBoxOnline(key)) return res.status(503).json({ message: tr(req, { en: "The song system is offline: the program at the venue is not running.", zh: "点歌系统离线：场地的程序没有运行。", id: "Sistem lagu offline: program di venue tidak berjalan." }) });
+    if (!boxControls.pushOrder(key, ids)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting: the venue program is not taking them.", zh: "等待的按键过多：场地程序没有处理。", id: "Terlalu banyak tombol menunggu: program tidak mengambilnya." }) });
+    await logAdmin(req, { targetType: "system", action: "karaoke_box_order", entityType: "settings", description: "Changed the order of the songs on the system" });
+    emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
+    res.json({ ok: true });
+  }));
   // Remove or move up one song that was ordered on the box itself (admin / staff): the bridge presses Del1 / Pro2 with the box's own number for it.
   app.post("/api/reborn/admin/karaoke/box-song", requireStaff(async (req, res) => {
     const { action, id } = req.body || {};
@@ -3455,7 +3468,7 @@ export function registerRebornRoutes(app: Express) {
   // Everyone sees the queue: who's singing now (table + first name) and every waiting song.
   app.get("/api/reborn/song-queue", requireAuth, async (req, res) => {
     const cid = await rebornCompanyId(req);
-    res.json({ ...(await songQueueBoard(cid, getUserId(req))), boxQueue: boxStateOf(String(cid)) }); // + what was ordered on the song system by hand
+    res.json({ ...(await songQueueBoard(cid, getUserId(req))), boxQueue: boxStateOf(String(cid)).filter((x) => !x.app) }); // + what was ordered on the song system by hand
   });
   // The singer cuts their own song short, or plays it again, while it is on (no one else's, no confirmation needed).
   const mySongOn = async (req: Request) => {
@@ -8389,6 +8402,31 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     await logAdmin(req, { targetType: "pos_product", action: "happy_hour_items", entityType: "settings", description: `Happy hour edited item by item on ${changed} item(s)` });
     res.json({ changed });
+  }));
+  // Sold / damaged / removed per item (Admin › Inventory). A venue day starts at 08:00, so the day and month follow that.
+  app.get("/api/reborn/admin/inventory/movement", requireManager(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const period = String(req.query.period || "all");
+    // Chosen dates (venue days, both included) win over the period.
+    const dayOf = (value: unknown) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : "");
+    const from = dayOf(req.query.from);
+    const to = dayOf(req.query.to) || from;
+    const within = (column: any) => from ? sql`AND ${VENUE_DAY_OF(column)} BETWEEN ${from}::date AND ${to}::date` : period === "today" ? sql`AND ${VENUE_DAY_OF(column)} = ${VENUE_DAY_OF(sql`(now() AT TIME ZONE 'UTC')`)}`
+      : period === "month" ? sql`AND date_trunc('month', ${VENUE_DAY_OF(column)}) = date_trunc('month', ${VENUE_DAY_OF(sql`(now() AT TIME ZONE 'UTC')`)})` : sql``;
+    const rowsOf = (result: any) => (result.rows || result) as any[];
+    const moves = rowsOf(await db.execute(sql`SELECT m.product_id AS "productId", m.delta, m.reason, m.note FROM stock_movements m JOIN pos_products p ON p.id = m.product_id
+      WHERE p.company_id = ${cid} AND m.reason <> 'stock_in' ${within(sql`m.created_at`)}`));
+    // Lost on a bill: a bundle counts as the single units it holds.
+    const lost = rowsOf(await db.execute(sql`SELECT COALESCE(p.bundle_item_id, p.id) AS "productId", SUM(i.qty * COALESCE(p.bundle_qty, 1))::int AS units
+      FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id JOIN pos_products p ON p.id = i.product_id
+      WHERE t.company_id = ${cid} AND i.status = 'lost' ${within(sql`COALESCE(i.added_at, t.created_at)`)} GROUP BY 1`));
+    const summary: Record<string, Record<string, number>> = Object.fromEntries(summariseStock(moves, lost));
+    if (from) { // what was left when the last chosen day ended: today's count with every later change undone
+      const rows = rowsOf(await db.execute(sql`SELECT p.id, (p.stock - COALESCE(SUM(m.delta) FILTER (WHERE ${VENUE_DAY_OF(sql`m.created_at`)} > ${to}::date), 0))::int AS "leftThen"
+        FROM pos_products p LEFT JOIN stock_movements m ON m.product_id = p.id WHERE p.company_id = ${cid} GROUP BY p.id`));
+      for (const row of rows) summary[row.id] = { sold: 0, damaged: 0, removed: 0, ...summary[row.id], leftThen: row.leftThen };
+    }
+    res.set("Cache-Control", "no-store").json(summary);
   }));
   app.get("/api/reborn/admin/inventory", requireManager(async (req, res) => {
     const lowAt = Math.max(0, Number(req.query.lowAt) || 5);

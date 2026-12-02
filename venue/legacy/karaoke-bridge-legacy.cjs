@@ -108,6 +108,7 @@ var STATE_EVERY_MS = 1e4;
 var NOT_STARTED_MS = 25e3;
 var PLAYER_CALLBACK = "cb";
 var MIN_LOOKAHEAD = 2;
+var MAX_MOVE_TRIES = 3;
 var MAX_LOOKAHEAD = 30;
 var JOB_POLL_TIMEOUT_MS = 3e4;
 var RETRY_AFTER_ERROR_MS = 3e3;
@@ -192,6 +193,11 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
   const codeOfSong = /* @__PURE__ */ new Map();
   let boxVocal = "karaoke";
   let lastStateAt = 0, lastStateCount = -1;
+  let staffOrder = [];
+  const setStaffOrder = (ids) => {
+    staffOrder = ids;
+    lastStateAt = 0;
+  };
   let catalog = givenCatalog ? givenCatalog.map(indexSong) : null;
   let singers = givenSingers ? givenSingers.map((x) => ({ ...x, pn: plain(x.name), pp: plain(x.pinyin), pq: plain(x.qt_name) })) : null;
   let photoOf = /* @__PURE__ */ new Map();
@@ -371,12 +377,13 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       const list = known != null ? known : count > 0 ? await boxPlaylist() : [];
       const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
       const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
-      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.filter((x, i) => {
+      const isOurs = (x, i) => {
         var _a;
-        return i !== own && !ours.has(String((_a = x.xH) != null ? _a : ""));
-      }).map((x) => {
+        return i === own || ours.has(String((_a = x.xH) != null ? _a : ""));
+      };
+      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => {
         var _a;
-        return { id: String((_a = x.xH) != null ? _a : ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") };
+        return { id: String((_a = x.xH) != null ? _a : ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...isOurs(x, i) ? { app: true } : {} };
       }) });
     } catch (error) {
       log(`box list not sent: ${error.message}`);
@@ -388,6 +395,11 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       const { commands } = await cloudCall("GET", "/api/karaoke/controls");
       for (const press of commands || []) {
         const [cmd, value = ""] = String(press).split(":");
+        if (cmd === "Order") {
+          setStaffOrder(value.split(",").filter(Boolean));
+          continue;
+        }
+        if (cmd === "Pro2") setStaffOrder([value, ...staffOrder.filter((id) => id !== value)]);
         await boxCall("CommandServlet", { cmd, cmdValue: value });
         if (cmd === "MuOr") boxVocal = boxVocal === "original" ? "karaoke" : "original";
         log(`admin pressed ${cmd}${value ? ` ${value}` : ""}`);
@@ -423,6 +435,35 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       log(`loaded "${song.title}" (${code}) on the box`);
     }
   }
+  const isOnAir = (list, entry) => {
+    var _a, _b;
+    return !!(entry == null ? void 0 : entry.xH) && String((_b = (_a = list[0]) == null ? void 0 : _a.xH) != null ? _b : "") === entry.xH;
+  };
+  function wantedOrder(waiting, ours) {
+    const kept = staffOrder.filter((id) => waiting.includes(id));
+    const oursKept = ours.filter((id) => kept.includes(id));
+    const placed = kept.map((id) => ours.includes(id) ? oursKept.shift() : id);
+    const after = placed.reduce((end, id, i) => ours.includes(id) ? i + 1 : end, 0);
+    placed.splice(after, 0, ...ours.filter((id) => !kept.includes(id)));
+    return [...placed, ...waiting.filter((id) => !placed.includes(id))];
+  }
+  let lastMove = { key: "", tries: 0 };
+  async function moveAhead(list) {
+    const waiting = list.slice(1).map((x) => {
+      var _a;
+      return String((_a = x.xH) != null ? _a : "");
+    });
+    const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
+    const wanted = wantedOrder(waiting, ours);
+    const last = wanted.reduce((end, id, i) => id === waiting[i] ? end : i, -1);
+    if (last < 0) return;
+    const key = wanted.join();
+    lastMove = { key, tries: lastMove.key === key ? lastMove.tries + 1 : 1 };
+    if (lastMove.tries > MAX_MOVE_TRIES) return;
+    for (const id of wanted.slice(0, last + 1).reverse()) await boxCall("CommandServlet", { cmd: "Pro2", cmdValue: id });
+    lastStateAt = 0;
+    log(`put the waiting songs in order (${ours.length} from the app)`);
+  }
   async function tickAhead(board) {
     var _a;
     const list = await boxPlaylist();
@@ -432,13 +473,14 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     const taken = new Set(ahead.map((e) => e.xH).filter(Boolean));
     for (const entry of ahead) {
       if (entry.xH) continue;
-      const hit = list.find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
+      const hit = [...list].reverse().find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
       if (hit) {
         entry.xH = String(hit.xH);
         taken.add(entry.xH);
       }
     }
     const onBox = new Set(list.map((x) => String(x.xH)));
+    staffOrder = staffOrder.filter((id) => onBox.has(id));
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
     const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) || !e.xH && now() - e.at > NOT_STARTED_MS);
@@ -448,30 +490,32 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
       return lostFirst ? "lost" : "finished";
     }
+    await moveAhead(list);
     if (!current) {
       if (ahead.length) {
-        await boxDelete(ahead[0], true);
+        if (!ahead[0].xH) return "starting";
+        await boxDelete(ahead[0], isOnAir(list, ahead[0]));
         for (const entry of ahead.slice(1)) if (entry.xH) await boxDelete(entry, false);
         log(`song ${ahead[0].id} left the app's queue: cut on the box`);
         ahead = [];
         return "cut";
       }
-      if (board.paused || !((_a = board.queue) == null ? void 0 : _a.length) || count > 0) return "idle";
+      if (board.paused || !((_a = board.queue) == null ? void 0 : _a.length)) return "idle";
       await cloudCall("POST", "/api/karaoke/next", {});
       log("started the first waiting song");
       return "started";
     }
     if (ahead.length && ahead[0].id !== current.id) {
+      if (!ahead[0].xH) return "starting";
       const at = ahead.findIndex((e) => e.id === current.id);
       const drop = at > 0 ? ahead.slice(0, at) : ahead;
-      await boxDelete(drop[0], true);
+      await boxDelete(drop[0], isOnAir(list, drop[0]));
       for (const entry of drop.slice(1)) if (entry.xH) await boxDelete(entry, false);
       ahead = at > 0 ? ahead.slice(at) : [];
       log("the box was playing another song than the app's: cut");
       return "cut";
     }
     if (!ahead.length) {
-      if (count > 0) return "box busy";
       const code = await codeFor(current);
       if (!code) {
         await finish(current.id, true);
@@ -479,7 +523,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         return "not found";
       }
       const wantVocal = current.vocal === "original" ? "original" : "karaoke";
-      if (wantVocal !== boxVocal) {
+      if (count === 0 && wantVocal !== boxVocal) {
         await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
         boxVocal = wantVocal;
         log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
@@ -487,7 +531,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0 });
       log(`ordered "${current.title}" (${code}) on the box`);
-    } else {
+    } else if (isOnAir(list, ahead[0])) {
       if ((current.repeat || 0) > ahead[0].repeatDone) {
         await boxCall("CommandServlet", { cmd: "Reset", cmdValue: "" });
         ahead[0].repeatDone = current.repeat;

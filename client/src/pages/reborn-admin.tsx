@@ -71,6 +71,7 @@ import { CUSTOM_PALETTE, type AppColours } from "@shared/appSkins";
 import { applyAppSkin } from "@/lib/appSkin";
 import { computeContributions, type PayrollRules, type CpfRules } from "@shared/payrollRules";
 import { countryOf } from "@shared/countries";
+import { SongSystemTable, type SystemSong } from "@/components/SongSystemTable";
 import { ADMIN_TABS, STAFF_TABS, MANAGER_TABS, OPT_IN_TABS, tabsForRole, visibleTabs, type AdminRole } from "@shared/adminTabs";
 
 // Display text for a stored value (status, type…): its translation when a key exists, else the raw value.
@@ -1401,7 +1402,7 @@ function SongRequests() {
   const paused = !!qi?.paused;
   const pause = useMutation({ mutationFn: (p: boolean) => apiRequest("POST", "/api/reborn/admin/song-queue/pause", { paused: p }).then((r) => r.json()), onSuccess: (d: any) => { done(d); qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue-info"] }); }, onError: fail });
   const playNext = useMutation({ mutationFn: (id: number) => apiRequest("POST", `/api/reborn/admin/song-requests/${id}/play-next`, {}).then((r) => r.json()), onSuccess: done, onError: fail });
-  const { data: onSystem } = useQuery<{ online: boolean; songs: Array<{ id: string; title: string; artist: string }> }>({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"], queryFn: () => apiRequest("GET", "/api/reborn/admin/karaoke/box-playlist").then((r) => r.json()), refetchInterval: 8000 });
+  const { data: onSystem } = useQuery<{ online: boolean; songs: SystemSong[] }>({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"], queryFn: () => apiRequest("GET", "/api/reborn/admin/karaoke/box-playlist").then((r) => r.json()), refetchInterval: 8000 });
   // Remote buttons for the song system (volume, mute, pause, the singer's voice): the venue program presses them on the box.
   const control = useMutation({
     mutationFn: (action: string) => apiRequest("POST", "/api/reborn/admin/karaoke/control", { action }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
@@ -1411,6 +1412,11 @@ function SongRequests() {
   // Songs ordered on the song system itself: move one up or take it off (the venue program presses Pro2 / Del1 on the box).
   const boxSong = useMutation({
     mutationFn: (v: { action: "next" | "remove"; id: string }) => apiRequest("POST", "/api/reborn/admin/karaoke/box-song", v).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"] }); },
+    onError: fail,
+  });
+  const boxOrder = useMutation({
+    mutationFn: (ids: string[]) => apiRequest("POST", "/api/reborn/admin/karaoke/box-order", { ids }).then((r) => r.json()),
     onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"] }); },
     onError: fail,
   });
@@ -1437,17 +1443,9 @@ function SongRequests() {
       </Card>
       <Card>
         <p className="text-sm font-bold">🎛️ {t("admin.req.onSystem")} <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${onSystem?.online ? "bg-emerald-400 text-black" : "bg-white/15 text-white/60"}`}>{onSystem?.online ? t("admin.req.systemOnline") : t("admin.req.systemOffline")}</span></p>
-        {onSystem?.songs?.length ? onSystem.songs.map((x, i) => (
-          <div key={`${x.id}-${x.title}-${i}`} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            <span className="min-w-0 flex-1">{!playing && i === 0 && <span className="mr-1 rounded-full bg-fuchsia-400 px-2 py-0.5 text-[10px] font-bold text-black">🎤 {t("admin.req.nowPlaying")}</span>}{x.title}{x.artist ? <span className="text-white/50"> · {x.artist}</span> : null} <span className="text-[11px] text-cyan-200">· {t("vn.song.orderedOnSystem")}</span></span>
-            {!playing && i === 0 ? (<>
-              <button onClick={() => control.mutate("skip")} disabled={control.isPending} className="rounded-lg bg-red-500/80 px-2.5 py-1.5 text-xs font-bold text-white">⏭ {t("admin.req.skip")}</button>
-              <button onClick={() => control.mutate("repeat")} disabled={control.isPending} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold">{t("admin.req.ctlRepeat")}</button>
-            </>) : x.id ? (<>
-              <button onClick={() => boxSong.mutate({ action: "next", id: x.id })} disabled={boxSong.isPending} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold">⏫ {t("admin.req.boxNext")}</button>
-              <button onClick={() => boxSong.mutate({ action: "remove", id: x.id })} disabled={boxSong.isPending} className="rounded-lg bg-red-500/80 px-2.5 py-1.5 text-xs font-bold text-white">🗑 {t("admin.req.boxRemove")}</button>
-            </>) : null}
-          </div>)) : <p className="mt-1 text-xs text-white/45">{t("admin.req.onSystemEmpty")}</p>}
+        {onSystem?.songs?.length
+          ? <SongSystemTable songs={onSystem.songs} isBusy={control.isPending || boxSong.isPending || boxOrder.isPending} onControl={(action) => control.mutate(action)} onOrder={(ids) => boxOrder.mutate(ids)} onRemove={(id) => boxSong.mutate({ action: "remove", id })} />
+          : <p className="mt-1 text-xs text-white/45">{t("admin.req.onSystemEmpty")}</p>}
       </Card>
       <Card>
         <p className="text-sm font-bold">🎚️ {t("admin.req.controls")}</p>
@@ -1459,26 +1457,37 @@ function SongRequests() {
         <p className="mt-2 text-[11px] text-white/45">{t("admin.req.ctlNote")}</p>
       </Card>
       <p className="text-xs text-white/50 px-1">{qi?.mode === "table" ? t("admin.req.fairNoteTable", { n: qi?.perTurn ?? 1 }) : t("admin.req.fairNoteUser", { n: qi?.perTurn ?? 1 })}</p>
-      {rows.length === 0 && <Empty text={t("admin.req.empty")} />}
-      {rows.map((r) => (
-        <Card key={r.id}>
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-sm text-black" style={{ background: "linear-gradient(135deg,#c9a84c,#f0d787)" }}>#{r.position ?? "?"}</div>
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm truncate"><Music2 className="w-3.5 h-3.5 inline mr-1 text-amber-300" />{r.title}</p>
-              <p className="text-xs text-white/40 truncate">{r.bumpedAt && <b className="text-emerald-300">⬆ {t("admin.req.playNextTag")} · </b>}{voiceTag(r)} · {r.artist || "—"} · {r.performanceMode === "singer" ? t("admin.req.bySinger") : t("admin.req.self")} · {t("admin.req.round", { n: (r.round ?? 0) + 1 })}{r.table ? <> · <b className="text-cyan-300">{t("admin.req.table", { t: r.table })}</b></> : null}</p>
-              <p className="text-xs text-amber-200/90 truncate">{nameOf(r)}{r.requester?.username && r.requester?.name ? ` (@${r.requester.username})` : ""}{r.requester?.phone ? ` · ${r.requester.phone}` : ""}</p>
-              <div className="flex flex-wrap gap-2 mt-2">
-                {r.position !== 1 && <button onClick={() => playNext.mutate(r.id)} disabled={playNext.isPending} className="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-400/15 text-emerald-200">⬆ {t("admin.req.playNext")}</button>}
-                <button onClick={() => cancel.mutate({ id: r.id })} className={btnDel}><X className="w-4 h-4" /> {t("admin.req.cancel")}</button>
-                {r.table
-                  ? <button onClick={() => cancelGroup.mutate({ table: r.table })} className="px-3 py-2 rounded-lg text-xs font-semibold bg-white/10 text-white/70">{t("admin.req.cancelTable", { t: r.table })}</button>
-                  : <button onClick={() => cancelGroup.mutate({ userId: r.userId })} className="px-3 py-2 rounded-lg text-xs font-semibold bg-white/10 text-white/70">{t("admin.req.cancelMember")}</button>}
-              </div>
-            </div>
-          </div>
+      {rows.length === 0 ? <Empty text={t("admin.req.empty")} /> : (
+        <Card>
+          <p className="text-sm font-bold">📱 {t("admin.req.appQueue")}</p>
+          <table className="mt-2 w-full table-fixed text-sm">
+            <thead>
+              <tr className="text-left text-[11px] uppercase text-white/45"><th className="w-9 px-2 py-1">#</th><th className="px-2 py-1">{t("admin.req.colSong")}</th><th className="w-[11.5rem] px-2 py-1">{t("admin.req.colChange")}</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-white/10 align-top">
+                  <td className="px-2 py-2 font-black text-amber-300">{r.position ?? "?"}</td>
+                  <td className="break-words px-2 py-2">
+                    <p className="font-semibold">{r.title}<span className="font-normal text-white/50"> · {r.artist || "—"}</span></p>
+                    <p className="text-[11px] text-white/45">{r.bumpedAt && <b className="text-emerald-300">⬆ {t("admin.req.playNextTag")} · </b>}{voiceTag(r)} · {r.performanceMode === "singer" ? t("admin.req.bySinger") : t("admin.req.self")} · {t("admin.req.round", { n: (r.round ?? 0) + 1 })}</p>
+                    <p className="text-[11px] text-amber-200/90">{r.table ? <b className="text-cyan-300">{t("admin.req.table", { t: r.table })} · </b> : null}{nameOf(r)}{r.requester?.phone ? ` · ${r.requester.phone}` : ""}</p>
+                  </td>
+                  <td className="px-2 py-2">
+                    <div className="flex flex-wrap gap-1">
+                      {r.position !== 1 && <button onClick={() => playNext.mutate(r.id)} disabled={playNext.isPending} className="min-h-11 rounded-lg bg-emerald-400/15 px-2.5 py-1.5 text-xs font-bold text-emerald-200">⬆ {t("admin.req.playNext")}</button>}
+                      <button onClick={() => cancel.mutate({ id: r.id })} className="min-h-11 rounded-lg bg-red-500/80 px-2.5 py-1.5 text-xs font-bold text-white">{t("admin.req.cancel")}</button>
+                      {r.table
+                        ? <button onClick={() => cancelGroup.mutate({ table: r.table })} className="min-h-11 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white/70">{t("admin.req.cancelTable", { t: r.table })}</button>
+                        : <button onClick={() => cancelGroup.mutate({ userId: r.userId })} className="min-h-11 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white/70">{t("admin.req.cancelMember")}</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Card>
-      ))}
+      )}
       {role === "admin" && <KaraokeBridge />}
     </div>
   );
@@ -3229,6 +3238,10 @@ function PayrollRow({initial,rules,month,positions,onResign,onRemoveCommission,o
   <PayslipLink userId={s.user_id} name={s.name} month={month} has={!!s.has_payslip}/>
   <div className="mt-3 grid grid-cols-2 gap-2"><button onClick={()=>onSave(v)} className="rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("admin.set.save")}</button><button onClick={()=>{if(confirm(t("admin.pr.confirm2", { v: money(total), net: money(Math.max(0,(c?.net??total)-deduction)), er: money(c?.employer??0), name: s.name })))onPay(v)}} disabled={total<=0} className="rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-black disabled:opacity-40">{t("admin.pr.recordPaid")}</button></div><button type="button" onClick={()=>{if(s.status==="resigned"||confirm(t("admin.pr.resignAsk",{name:s.name})))onResign(s)}} className={`mt-2 w-full rounded-xl py-2 text-xs font-bold ${s.status==="resigned"?"bg-white/10 text-white/80":"bg-red-500/15 text-red-300"}`}>{s.status==="resigned"?t("admin.pr.resignBack"):t("admin.pr.resign")}</button><StaffContractPanel userId={s.user_id} name={s.name} role={s.position_name}/></Card>}
 
+const STOCK_PERIODS = ["today", "month", "all"] as const;
+type StockPeriod = (typeof STOCK_PERIODS)[number];
+const STOCK_OUT_COLUMNS = [{ key: "sold", colour: "text-emerald-300" }, { key: "damaged", colour: "text-red-300" }, { key: "removed", colour: "text-amber-300" }] as const;
+
 function Inventory() {
   const { toast } = useToast();
   const role = useAdminRole();
@@ -3236,7 +3249,11 @@ function Inventory() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { data } = useQuery<any>({ queryKey: ["/api/reborn/admin/inventory"], queryFn: () => apiRequest("GET", "/api/reborn/admin/inventory").then((r) => r.json()) });
-  const allItems: any[] = data?.items || [];
+  const [period, setPeriod] = useState<StockPeriod>("all");
+  const [dates, setDates] = useState({ from: "", to: "" });
+  const movementQuery = dates.from ? `from=${dates.from}&to=${dates.to || dates.from}` : `period=${period}`;
+  const { data: movement = {} } = useQuery<Record<string, { sold: number; damaged: number; removed: number; leftThen?: number }>>({ queryKey: ["/api/reborn/admin/inventory/movement", movementQuery], queryFn: () => apiRequest("GET", `/api/reborn/admin/inventory/movement?${movementQuery}`).then((r) => r.json()) });
+  const allItems: any[] = (data?.items || []).map((i: any) => ({ ...i, sold: 0, damaged: 0, removed: 0, ...movement[i.id] }));
   const [industry, setIndustry] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const { data: products = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/pos/products"], queryFn: () => apiRequest("GET", "/api/reborn/pos/products").then((r) => r.json()) });
@@ -3261,7 +3278,7 @@ function Inventory() {
     if (!printed) toast({ title: t("admin.inv.printFail"), variant: "destructive" });
   };
   const exportCsv = () => {
-    const rows = [[t("admin.prod.category"), t("admin.prod.item"), t("admin.prod.stock"), t("admin.inv.unitCost"), t("admin.inv.stockValue"), t("admin.inv.retailValue")], ...items.map((i) => [i.category, i.name, String(i.stock), String(i.cost), String(i.stockValue), String(i.retailValue)])];
+    const rows = [[t("admin.prod.category"), t("admin.prod.item"), t("admin.inv.sold"), t("admin.inv.damaged"), t("admin.inv.removed"), t("admin.inv.left"), t("admin.inv.unitCost"), t("admin.inv.stockValue"), t("admin.inv.retailValue")], ...items.map((i) => [i.category, i.name, String(i.sold), String(i.damaged), String(i.removed), String(i.stock), String(i.cost), String(i.stockValue), String(i.retailValue)])];
     const csv = rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const a = document.createElement("a"); a.href = url; a.download = `inventory-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
@@ -3290,6 +3307,12 @@ function Inventory() {
         {(data?.totals?.low || 0) > 0 && <span className="inline-flex items-center gap-1 text-xs text-red-300 bg-red-500/10 border border-red-400/30 rounded-lg px-2.5 py-1.5"><AlertTriangle className="w-3.5 h-3.5" /> {t("admin.inv.lowItems", { n: data.totals.low })}</span>}
         <button onClick={exportCsv} className="ml-auto px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-white/70 inline-flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> {t("admin.c.exportCsv")}</button>
       </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs text-white/50">{t("admin.inv.period")}</span>
+        {STOCK_PERIODS.map((key) => <button key={key} type="button" onClick={() => { setPeriod(key); setDates({ from: "", to: "" }); }} aria-pressed={!dates.from && period === key} className={`rounded-full px-3 py-1 text-xs ${!dates.from && period === key ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{t(`admin.inv.period.${key}`)}</button>)}
+        {(["from", "to"] as const).map((edge) => <label key={edge} className="flex items-center gap-1 text-xs text-white/60">{t(`admin.inv.date.${edge}`)}
+          <input type="date" value={dates[edge]} min={edge === "to" ? dates.from : undefined} onChange={(e) => setDates(edge === "from" ? { from: e.target.value, to: dates.to && dates.to >= e.target.value ? dates.to : e.target.value } : { from: dates.from || e.target.value, to: e.target.value })} className={inp} style={{ colorScheme: "dark" }} /></label>)}
+      </div>
       {/* Desktop: spreadsheet view */}
       {items.length > 0 && <div className="hidden lg:block"><InventoryTable canChange={canChange} items={items} money={money} openId={openId} onToggle={toggleEditor} renderEditor={renderEditor} /></div>}
       {/* Mobile / tablet: grouped cards */}
@@ -3308,6 +3331,7 @@ function Inventory() {
                 {canChange && <button type="button" onClick={() => toggleEditor(it.id)} aria-label={t("admin.c.edit")} className="w-10 h-10 shrink-0 rounded-lg bg-white/5 border border-white/10 text-white/70 flex items-center justify-center"><Pencil className="w-4 h-4" /></button>}
               </div>
               <p className="rounded-xl bg-black/20 px-3 py-2 text-sm">{t("admin.prod.stock")}: <b className="tabular-nums">{it.stock}</b>{it.unitsPerPack > 1 && (() => { const split = packBreakdown(it.stock, it.unitsPerPack); return split ? <span className="ml-2 text-[11px] text-white/60">{t("admin.pack.split", { packs: String(split.packs), loose: String(split.loose) })}</span> : null; })()}</p>
+              <p className="px-3 text-xs text-white/60">{t("admin.inv.sold")}: <b className="text-emerald-300 tabular-nums">{it.sold}</b> · {t("admin.inv.damaged")}: <b className="text-red-300 tabular-nums">{it.damaged}</b> · {t("admin.inv.removed")}: <b className="text-amber-300 tabular-nums">{it.removed}</b>{it.leftThen !== undefined && <> · {t("admin.inv.leftThen", { n: it.leftThen })}</>}</p>
               {openId === it.id && renderEditor(it.id)}
             </div>
           ))}
@@ -3333,6 +3357,7 @@ function Inventory() {
 const inventorySortValue = (it: any, key: string): string | number => ({
   name: it.name || "", category: it.category || "", department: deptLabel(it.department), suppliers: (it.suppliers || []).join(", "), cost: Number(it.cost) || 0,
   stockValue: Number(it.stockValue) || 0, retailValue: Number(it.retailValue) || 0, stock: Number(it.stock) || 0,
+  sold: Number(it.sold) || 0, damaged: Number(it.damaged) || 0, removed: Number(it.removed) || 0,
 } as Record<string, string | number>)[key];
 
 function InventoryTable({ canChange, items, money, openId, onToggle, renderEditor }: { canChange: boolean; items: any[]; money: (v: number) => string; openId: number | null; onToggle: (id: number) => void; renderEditor: (id: number) => React.ReactNode }) {
@@ -3352,7 +3377,8 @@ function InventoryTable({ canChange, items, money, openId, onToggle, renderEdito
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-right" sortKey="cost" sort={sort} onSort={setSort}>{t("admin.inv.unitCost")}</SortableTh>
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-right" sortKey="stockValue" sort={sort} onSort={setSort}>{t("admin.inv.stockValue")}</SortableTh>
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-right" sortKey="retailValue" sort={sort} onSort={setSort}>{t("admin.inv.retailValue")}</SortableTh>
-              <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-center min-w-[130px]" sortKey="stock" sort={sort} onSort={setSort}>{t("admin.prod.stock")}</SortableTh>
+              <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-center min-w-[130px]" sortKey="stock" sort={sort} onSort={setSort}>{t("admin.inv.left")}</SortableTh>
+              {STOCK_OUT_COLUMNS.map((column) => <SortableTh key={column.key} className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold text-center" sortKey={column.key} sort={sort} onSort={setSort}>{t(`admin.inv.${column.key}`)}</SortableTh>)}
               {canChange && <th className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2" />}
             </tr>
           </thead>
@@ -3367,10 +3393,11 @@ function InventoryTable({ canChange, items, money, openId, onToggle, renderEdito
                 <td className="px-2 py-1.5 text-right tabular-nums text-white/70">{money(it.cost)}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums text-amber-300">{money(it.stockValue)}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums text-emerald-300">{money(it.retailValue)}</td>
-                <td className="px-2 py-1.5 text-center font-extrabold tabular-nums">{it.stock}</td>
+                <td className="px-2 py-1.5 text-center font-extrabold tabular-nums">{it.stock}{it.leftThen !== undefined && <span className="block text-[11px] font-normal text-white/50">{t("admin.inv.leftThen", { n: it.leftThen })}</span>}</td>
+                {STOCK_OUT_COLUMNS.map((column) => <td key={column.key} className={"px-2 py-1.5 text-center tabular-nums " + (it[column.key] ? column.colour : "text-white/30")}>{it[column.key]}</td>)}
               {canChange && <td className="px-2 py-1.5"><button type="button" onClick={() => onToggle(it.id)} aria-label={t("admin.c.edit")} title={t("admin.c.edit")} className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 text-white/70 inline-flex items-center justify-center"><Pencil className="w-4 h-4" /></button></td>}
               </tr>
-              {openId === it.id && <tr><td colSpan={9} className="p-2">{renderEditor(it.id)}</td></tr>}
+              {openId === it.id && <tr><td colSpan={12} className="p-2">{renderEditor(it.id)}</td></tr>}
               </Fragment>
             ))}
           </tbody>

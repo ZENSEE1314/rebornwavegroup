@@ -23,6 +23,7 @@ const STATE_EVERY_MS = 10000;
 const NOT_STARTED_MS = 25000; // the box took a song but never showed it as busy: give up on it
 const PLAYER_CALLBACK = "cb";
 const MIN_LOOKAHEAD = 2;   // from this many songs on the box the bridge loads songs ahead (the app's setting; 0 / 1 = one song at a time)
+const MAX_MOVE_TRIES = 3; // the box did not take a "play next" this many times for the same songs: leave its order alone
 const MAX_LOOKAHEAD = 30; // the app's "all waiting songs" choice
 const JOB_POLL_TIMEOUT_MS = 30000; // the app holds the request up to 20 s
 const RETRY_AFTER_ERROR_MS = 3000;
@@ -114,6 +115,8 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   // The box only has a toggle between the singer's own voice (original / analog) and accompaniment, and cannot tell us which is on: we remember what we last set (it starts as accompaniment).
   let boxVocal = "karaoke";
   let lastStateAt = 0, lastStateCount = -1;
+  let staffOrder = []; // the box's numbers of waiting songs in the order staff chose in the app
+  const setStaffOrder = (ids) => { staffOrder = ids; lastStateAt = 0; };
   // The box's whole song list (about 200,000 songs, read once and kept): the box's own search misses many Chinese songs, ours does not.
   let catalog = givenCatalog ? givenCatalog.map(indexSong) : null;
   // The singers of the box (name, photo file, songs in the list): the app shows them as a gallery, most songs first.
@@ -266,7 +269,8 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
       // The song the app itself ordered is in the box's list too: leave it out so it is not shown twice (the box's own number xH lets the app remove or move a song).
       const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
-      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.filter((x, i) => i !== own && !ours.has(String(x.xH ?? ""))).map((x) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") })) });
+      const isOurs = (x, i) => i === own || ours.has(String(x.xH ?? "")); // marked, so members do not see the app's song twice
+      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...(isOurs(x, i) ? { app: true } : {}) })) });
     } catch (error) { log(`box list not sent: ${error.message}`); }
   }
   const finish = (finishedId, skip) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...(skip ? { skip: true } : {}) });
@@ -277,6 +281,8 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       const { commands } = await cloudCall("GET", "/api/karaoke/controls");
       for (const press of commands || []) {
         const [cmd, value = ""] = String(press).split(":"); // "Del1:<id>" = a command with the box's number of one song
+        if (cmd === "Order") { setStaffOrder(value.split(",").filter(Boolean)); continue; } // not a button of the box: moveAhead makes the box match
+        if (cmd === "Pro2") setStaffOrder([value, ...staffOrder.filter((id) => id !== value)]); // staff put this one first: the app's songs do not jump back over it
         await boxCall("CommandServlet", { cmd, cmdValue: value });
         if (cmd === "MuOr") boxVocal = boxVocal === "original" ? "karaoke" : "original"; // the box's voice button flipped: keep our idea of it right
         log(`admin pressed ${cmd}${value ? ` ${value}` : ""}`);
@@ -312,6 +318,32 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       log(`loaded "${song.title}" (${code}) on the box`);
     }
   }
+  const isOnAir = (list, entry) => !!entry?.xH && String(list[0]?.xH ?? "") === entry.xH;
+  // The order the waiting songs should be in. By itself: the app's songs first (in the app's order), then the songs ordered by hand on the box.
+  // After staff re-ordered the list: their order, with the app's songs keeping the app's order among themselves and new app songs right behind the last of them.
+  function wantedOrder(waiting, ours) {
+    const kept = staffOrder.filter((id) => waiting.includes(id));
+    const oursKept = ours.filter((id) => kept.includes(id));
+    const placed = kept.map((id) => (ours.includes(id) ? oursKept.shift() : id));
+    const after = placed.reduce((end, id, i) => (ours.includes(id) ? i + 1 : end), 0);
+    placed.splice(after, 0, ...ours.filter((id) => !kept.includes(id)));
+    return [...placed, ...waiting.filter((id) => !placed.includes(id))];
+  }
+  // The song playing is never interrupted; the waiting ones are moved with the box's "play next" (right behind the song playing).
+  let lastMove = { key: "", tries: 0 };
+  async function moveAhead(list) {
+    const waiting = list.slice(1).map((x) => String(x.xH ?? ""));
+    const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
+    const wanted = wantedOrder(waiting, ours);
+    const last = wanted.reduce((end, id, i) => (id === waiting[i] ? end : i), -1);
+    if (last < 0) return;
+    const key = wanted.join();
+    lastMove = { key, tries: lastMove.key === key ? lastMove.tries + 1 : 1 };
+    if (lastMove.tries > MAX_MOVE_TRIES) return;
+    for (const id of wanted.slice(0, last + 1).reverse()) await boxCall("CommandServlet", { cmd: "Pro2", cmdValue: id }); // last first, so the first ends up in front
+    lastStateAt = 0; // the app is told the new order on the next round
+    log(`put the waiting songs in order (${ours.length} from the app)`);
+  }
   async function tickAhead(board) {
     const list = await boxPlaylist();
     const count = list.length;
@@ -321,10 +353,11 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     const taken = new Set(ahead.map((e) => e.xH).filter(Boolean));
     for (const entry of ahead) {
       if (entry.xH) continue;
-      const hit = list.find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
+      const hit = [...list].reverse().find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH))); // the newest one is ours
       if (hit) { entry.xH = String(hit.xH); taken.add(entry.xH); }
     }
     const onBox = new Set(list.map((x) => String(x.xH)));
+    staffOrder = staffOrder.filter((id) => onBox.has(id));
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
     const gone = ahead.filter((e) => (e.xH && !onBox.has(e.xH)) || (!e.xH && now() - e.at > NOT_STARTED_MS)); // played to the end, or taken off by hand, or never showed up
@@ -334,38 +367,41 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
       return lostFirst ? "lost" : "finished";
     }
+    await moveAhead(list);
     if (!current) {
       if (ahead.length) { // the app has nothing on now (skipped / done there): cut what the box still plays of ours
-        await boxDelete(ahead[0], true);
+        if (!ahead[0].xH) return "starting"; // its box number is not known yet: it can be taken off next round
+        await boxDelete(ahead[0], isOnAir(list, ahead[0]));
         for (const entry of ahead.slice(1)) if (entry.xH) await boxDelete(entry, false);
         log(`song ${ahead[0].id} left the app's queue: cut on the box`);
         ahead = [];
         return "cut";
       }
-      if (board.paused || !board.queue?.length || count > 0) return "idle";
-      await cloudCall("POST", "/api/karaoke/next", {});
+      if (board.paused || !board.queue?.length) return "idle";
+      await cloudCall("POST", "/api/karaoke/next", {}); // even while songs ordered on the box are waiting: ours goes in front of them
       log("started the first waiting song");
       return "started";
     }
     if (ahead.length && ahead[0].id !== current.id) { // the app chose another song than the one the box plays: the box follows the app
+      if (!ahead[0].xH) return "starting";
       const at = ahead.findIndex((e) => e.id === current.id);
       const drop = at > 0 ? ahead.slice(0, at) : ahead;
-      await boxDelete(drop[0], true);
+      await boxDelete(drop[0], isOnAir(list, drop[0]));
       for (const entry of drop.slice(1)) if (entry.xH) await boxDelete(entry, false);
       ahead = at > 0 ? ahead.slice(at) : [];
       log("the box was playing another song than the app's: cut");
       return "cut";
     }
     if (!ahead.length) {
-      if (count > 0) return "box busy"; // someone is playing songs on the box by hand: wait until it is idle
       const code = await codeFor(current);
       if (!code) { await finish(current.id, true); log(`"${current.title}" is not in the box's song list: skipped`); return "not found"; }
       const wantVocal = current.vocal === "original" ? "original" : "karaoke";
-      if (wantVocal !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVocal; log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`); }
+      // the voice button works on the song playing: never on someone else's
+      if (count === 0 && wantVocal !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVocal; log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`); }
       await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0 });
       log(`ordered "${current.title}" (${code}) on the box`);
-    } else {
+    } else if (isOnAir(list, ahead[0])) { // repeat and voice act on the song playing: only when that is ours
       if ((current.repeat || 0) > ahead[0].repeatDone) { await boxCall("CommandServlet", { cmd: "Reset", cmdValue: "" }); ahead[0].repeatDone = current.repeat; log(`song ${current.id} played again`); return "repeated"; }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
       if (wantVoice !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVoice; log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`); }
