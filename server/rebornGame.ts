@@ -494,7 +494,7 @@ async function buildDailyClosingReport(day: string) {
   const costLines = sold.map((item) => ({ productId: item.productId, qty: Number(item.qty) || 0, bundleItemId: item.bundleItemId, bundleQty: item.bundleQty }));
   const units = baseUnits(costLines);
   const dayFrom = venueDayStart(day);
-  const fifoCosts = await fifoSaleCosts(Array.from(units.keys()), dayFrom, new Date(dayFrom.getTime() + 24 * 3_600_000));
+  const fifoCosts = await fifoSaleCosts(units, dayFrom, new Date(dayFrom.getTime() + 24 * 3_600_000));
   const grouped = new Map<string, { name: string; kind: MenuKind; quantity: number; sales: number; cost: number }>();
   for (let index = 0; index < sold.length; index++) {
     const item = sold[index];
@@ -7793,7 +7793,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const costLines = sold.map((row) => ({ productId: row.productId, qty: Number(row.qty) || 0, bundleItemId: row.bundleItemId, bundleQty: row.bundleQty }));
     const units = baseUnits(costLines);
     const times = sold.map((row) => row.paidAt?.getTime() ?? 0).filter(Boolean);
-    const fifoCosts = times.length ? await fifoSaleCosts(Array.from(units.keys()), new Date(Math.min(...times) - DAY_MS), new Date(Math.max(...times) + DAY_MS)) : new Map<number, number>();
+    const fifoCosts = times.length ? await fifoSaleCosts(units, new Date(Math.min(...times) - DAY_MS), new Date(Math.max(...times) + DAY_MS)) : new Map<number, number>();
     const timeZone = countryOf(companyCountry()).timezone;
     // The venue's happy hours are the windows set on its items: every drink ordered inside one of them is a happy hour sale, even a drink with no window of its own.
     const windows = await db.select({ happyStart: posProducts.happyStart, happyEnd: posProducts.happyEnd, happyDays: posProducts.happyDays }).from(posProducts)

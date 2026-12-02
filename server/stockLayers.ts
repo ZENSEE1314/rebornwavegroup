@@ -5,6 +5,7 @@ import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "./db";
 import { posProducts, posTicketItems, stockMovements } from "@shared/schema";
 import { groupLayers, runFifo, type FifoResult, type StockMove } from "./fifo";
+import { costOfSoldUnits } from "./soldCost";
 
 /** The product ids saved as a JSON list in a package (empty when it is missing or broken). */
 const idsOfList = (raw: string | null): number[] => { try { const list = JSON.parse(raw || "[]"); return Array.isArray(list) ? list.map(Number).filter(Number.isFinite) : []; } catch { return []; } };
@@ -26,9 +27,10 @@ export async function loadFifo(products: Array<typeof posProducts.$inferSelect>)
   return result;
 }
 
-/** What the units sold in a time window cost, per product, taking each from the oldest delivery. */
-export async function fifoSaleCosts(productIds: number[], from: Date, to: Date): Promise<Map<number, number>> {
+/** What the units on the bills (`units`: per product) cost, from what the sales of a time window took out of the oldest deliveries. */
+export async function fifoSaleCosts(units: Map<number, number>, from: Date, to: Date): Promise<Map<number, number>> {
   const costs = new Map<number, number>();
+  const productIds = Array.from(units.keys());
   if (!productIds.length) return costs;
   const products = await db.select().from(posProducts).where(inArray(posProducts.id, productIds));
   const fifo = await loadFifo(products);
@@ -36,7 +38,7 @@ export async function fifoSaleCosts(productIds: number[], from: Date, to: Date):
     .where(and(inArray(stockMovements.productId, productIds), eq(stockMovements.reason, "sale")));
   const inWindow = new Map(sales.filter((row) => row.createdAt && row.createdAt >= from && row.createdAt < to).map((row) => [row.id, row.productId]));
   for (const [productId, run] of fifo) {
-    const total = run.consumptions.filter((c) => inWindow.get(c.moveId) === productId).reduce((sum, c) => sum + c.qty * c.cost, 0);
+    const total = costOfSoldUnits(run.consumptions.filter((c) => inWindow.get(c.moveId) === productId), units.get(productId) ?? 0);
     if (total > 0) costs.set(productId, total);
   }
   return costs;
