@@ -83,7 +83,7 @@ import { karaokeSetupBat, karaokeSetupLegacyBat } from "./karaokeSetup";
 import { cameraSetupBat, cleanSetupCameras } from "./cameraSetup";
 import { BoxControlQueue, isBoxControl, isBoxSongAction, isBoxSongId } from "./boxControls";
 import { searchYoutubeKaraoke } from "./youtubeSearch";
-import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
+import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, splitPaidSuffix, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
 const RECEIPT_TIME_SUFFIX = "T05:00:00Z"; // noon in Jakarta / Singapore: a receipt has a day, not a time
 import {
   pets, users, tokenTransactions, activationCodes, petPills,
@@ -7261,7 +7261,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const PAYABLE_MAX_LINES = 100;
   const PAYABLE_MAX_UNITS = 100000;
   const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/;
-  type ReceiptLines = Map<string, { name: string; qty: number }>;
+  type ReceiptLines = Map<string, { name: string; qty: number; unitCost?: number }>; // unitCost: only when the price of one was corrected
   const readReceiptLines = (req: Request, raw: unknown[]): { lines: ReceiptLines } | { error: string } => {
     const lines: ReceiptLines = new Map();
     for (const item of raw.slice(0, PAYABLE_MAX_LINES) as any[]) {
@@ -7270,26 +7270,39 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       if (!name) continue;
       if (!(qty >= 1 && qty <= PAYABLE_MAX_UNITS)) return { error: tr(req, { en: "Every line needs a quantity of 1 or more", zh: "每一行的数量至少为 1", id: "Setiap baris perlu jumlah minimal 1" }) };
       const key = name.toLowerCase();
-      lines.set(key, { name, qty: (lines.get(key)?.qty || 0) + qty });
+      const price = Number(item?.unitCost);
+      const unitCost = Number.isFinite(price) && price > 0 && price <= MAX_EXPENSE_AMOUNT ? price : lines.get(key)?.unitCost;
+      lines.set(key, { name, qty: (lines.get(key)?.qty || 0) + qty, ...(unitCost ? { unitCost } : {}) });
     }
     if (!lines.size) return { error: tr(req, { en: "A stock bill needs at least one item", zh: "进货账单至少需要一个品项", id: "Tagihan stok butuh minimal satu item" }) };
     return { lines };
   };
   // Puts a stock receipt's lines right: the stock moves by the difference between the old lines (read from the receipt note) and the new ones. Returns the new receipt note.
+  // The stock deliveries of one receipt: its heading exactly, or followed by "· boxes × units". Never a longer heading that only starts the same
+  // ("Receipt" alone would otherwise take every receipt's stock records).
+  const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const movesOfReceipt = (head: string) => sql`(${stockMovements.note} = ${head} OR ${stockMovements.note} LIKE ${`${escapeLike(head)} · %`})`;
+  // Two receipts with the same heading share their stock records: then neither can be told apart.
+  const receiptsHeaded = async (tx: any, head: string): Promise<number> => (head ? (await tx.select({ id: ledgerEntries.id }).from(ledgerEntries).where(and(eq(ledgerEntries.refType, "receipt"), sql`${ledgerEntries.note} LIKE ${`${escapeLike(head)}:%`}`))).length : 0);
   const rewriteReceiptLines = async (tx: any, p: { cid: number; userId: string; ledgerNote: string | null; supplier: string; invoiceNo: string; date: string; lines: ReceiptLines; label: string }): Promise<string> => {
-    const oldHead = (p.ledgerNote || "").split(": ")[0];
-    const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const { body: oldNote, suffix: paidSuffix } = splitPaidSuffix(p.ledgerNote);
+    const oldHead = oldNote.split(": ")[0];
     const before = new Map<string, number>();
-    for (const line of payableItemsOf({ kind: "stock", note: p.ledgerNote }, null)) {
+    for (const line of payableItemsOf({ kind: "stock", note: oldNote }, null)) {
       const key = line.name.trim().toLowerCase();
       before.set(key, (before.get(key) || 0) + Math.round(line.qty));
     }
-    const products = await tx.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock }).from(posProducts).where(eq(posProducts.companyId, p.cid));
+    const products = await tx.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock, cost: posProducts.cost }).from(posProducts).where(eq(posProducts.companyId, p.cid));
     const productByName = new Map<string, { id: number; name: string; stock: number }>(products.map((product: any) => [product.name.trim().toLowerCase(), product]));
     const newHead = `Receipt${p.invoiceNo ? ` ${p.invoiceNo}` : ""}${p.supplier ? ` from ${p.supplier}` : ""}${p.date ? ` (${p.date})` : ""}`;
-    const copies = oldHead ? (await tx.select({ id: ledgerEntries.id }).from(ledgerEntries).where(and(eq(ledgerEntries.refType, "receipt"), sql`${ledgerEntries.note} LIKE ${`${escapeLike(oldHead)}:%`}`))).length : 0;
-    const oldMoves = oldHead && copies <= 1 ? await tx.select().from(stockMovements).where(and(eq(stockMovements.companyId, p.cid), eq(stockMovements.reason, "stock_in"), sql`${stockMovements.note} LIKE ${`${escapeLike(oldHead)}%`}`)) : [];
-    const hasMoves = oldMoves.length > 0; // two receipts with the same heading share their stock records, so those are left alone and the change is written as adjustments
+    const copies = await receiptsHeaded(tx, oldHead);
+    const oldMoves = oldHead && copies <= 1 ? await tx.select().from(stockMovements).where(and(eq(stockMovements.companyId, p.cid), eq(stockMovements.reason, "stock_in"), movesOfReceipt(oldHead))) : [];
+    const hasMoves = oldMoves.length > 0;
+    if (hasMoves) { // what the receipt really added, under the names the items have now (one may have been renamed or merged since)
+      before.clear();
+      const nameById = new Map<number, string>(products.map((product: any) => [product.id, product.name.trim().toLowerCase()]));
+      for (const move of oldMoves) { const key = nameById.get(move.productId); if (key) before.set(key, (before.get(key) || 0) + move.delta); }
+    }
     if (hasMoves) await tx.delete(stockMovements).where(inArray(stockMovements.id, oldMoves.map((move: any) => move.id)));
     const saved: { name: string; qty: number }[] = [];
     for (const [key, line] of Array.from(p.lines.entries())) {
@@ -7301,7 +7314,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       }
       const delta = line.qty - (before.get(key) || 0);
       if (delta !== 0) await tx.update(posProducts).set({ stock: sql`${posProducts.stock} + ${delta}` }).where(eq(posProducts.id, product.id));
-      if (hasMoves) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta: line.qty, reason: "stock_in", supplier: p.supplier || null, note: newHead.slice(0, 200), userId: p.userId });
+      // The delivery keeps its day and what one cost (oldest-first costing reads both), unless the price was corrected.
+      const old = oldMoves.find((move: any) => move.productId === product!.id);
+      const unitCost = line.unitCost ? String(line.unitCost) : old?.unitCost ?? null;
+      if (line.unitCost && hasMoves && Number((product as any).cost ?? 0) === Number(old?.unitCost ?? 0)) await tx.update(posProducts).set({ cost: String(line.unitCost) }).where(eq(posProducts.id, product.id));
+      if (hasMoves) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta: line.qty, reason: "stock_in", supplier: p.supplier || null, unitCost, note: newHead.slice(0, 200), userId: p.userId, createdAt: (old ?? oldMoves[0]).createdAt });
       else if (delta !== 0) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta, reason: "adjustment", note: p.label.slice(0, 200), userId: p.userId });
       saved.push({ name: product.name, qty: line.qty });
     }
@@ -7312,7 +7329,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       await tx.update(posProducts).set({ stock: sql`GREATEST(0, ${posProducts.stock} - ${units})` }).where(eq(posProducts.id, product.id));
       if (!hasMoves) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta: -units, reason: "adjustment", note: p.label.slice(0, 200), userId: p.userId });
     }
-    return receiptNote({ supplier: p.supplier, invoiceNo: p.invoiceNo, date: p.date }, saved);
+    return `${receiptNote({ supplier: p.supplier, invoiceNo: p.invoiceNo, date: p.date }, saved)}${paidSuffix}`;
   };
   // A receipt photo sent with an edit: it is added to a line that has none, or replaces the old one. "" = no photo sent.
   const receiptPhotoOf = (value: unknown) => (typeof value === "string" && value.startsWith("data:image/") && value.length <= MAX_EXPENSE_PHOTO_LENGTH ? value : "");
@@ -7501,6 +7518,17 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     return row;
   };
+  // One saved receipt, item by item, for its edit box: the quantities from its note, the price of one from the stock delivery.
+  app.get("/api/reborn/expenses/receipts/:id", requireExpenses(async (req, res) => {
+    const row = await loadReceiptLine(req, res); if (!row) return;
+    const cid = await rebornCompanyId(req);
+    const head = splitPaidSuffix(row.note).body.split(": ")[0];
+    const moves = head && (await receiptsHeaded(db, head)) <= 1 ? await db.select({ name: posProducts.name, qty: stockMovements.delta, unitCost: stockMovements.unitCost }).from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
+      .where(and(eq(posProducts.companyId, cid), eq(stockMovements.reason, "stock_in"), movesOfReceipt(head))).orderBy(stockMovements.id) : [];
+    const items = new Map<string, { name: string; qty: number; unitCost: number | null }>();
+    for (const move of moves) items.set(move.name, { name: move.name, qty: (items.get(move.name)?.qty || 0) + move.qty, unitCost: move.unitCost === null ? null : Number(move.unitCost) });
+    res.set("Cache-Control", "no-store").json({ ...parseReceiptHead(row.note), items: moves.length ? Array.from(items.values()) : payableItemsOf({ kind: "stock", note: row.note }, null).map((line) => ({ name: line.name, qty: line.qty, unitCost: null })) });
+  }));
   app.post("/api/reborn/expenses/receipts/:id/edit", requireExpenses(async (req, res) => {
     const row = await loadReceiptLine(req, res); if (!row) return;
     const cid = await rebornCompanyId(req);

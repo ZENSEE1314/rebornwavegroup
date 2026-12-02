@@ -135,6 +135,14 @@ export function receiptNote(r: { supplier: string; invoiceNo: string; date: stri
   return `${head}: ${body}`.slice(0, 900);
 }
 
+// A receipt paid at once ends in how it was paid ("… 2 × Es Kristal · cash"): not part of the last item's name.
+const PAID_SUFFIX_RE = / · (cash|card|transfer)$/;
+export function splitPaidSuffix(note: string | null): { body: string; suffix: string } {
+  const text = note || "";
+  const suffix = PAID_SUFFIX_RE.exec(text)?.[0] ?? "";
+  return { body: text.slice(0, text.length - suffix.length), suffix };
+}
+
 /** Reads the heading of a receipt note back into its parts: "Receipt INV-1 from PT Bir (2026-10-14): ..." */
 export function parseReceiptHead(note: string | null): { supplier: string; invoiceNo: string; date: string } {
   const head = (note || "").split(": ")[0];
@@ -152,7 +160,7 @@ export function payableItemsOf(row: { kind: string; note: string | null }, uploa
   if (row.kind === "expense" && uploadedItems) {
     try { return (JSON.parse(uploadedItems) as any[]).map((it) => ({ name: String(it.name), qty: Number(it.qty) || 1, unitCost: Number(it.unitCost) || 0 })); } catch { /* unreadable lines: fall back to the note */ }
   }
-  const note = row.note || "";
+  const note = splitPaidSuffix(row.note).body;
   const body = note.includes(": ") ? note.slice(note.indexOf(": ") + 2) : "";
   return body.split(/, (?=\d+ × )/).map((part) => part.match(/^(\d+(?:\.\d+)?) × (.+)$/)).filter((m): m is RegExpMatchArray => !!m).map((m) => ({ name: m[2], qty: Number(m[1]), unitCost: null }));
 }

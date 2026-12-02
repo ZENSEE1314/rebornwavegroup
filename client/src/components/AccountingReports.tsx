@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { money } from "@/lib/money";
 import { ImageUpload } from "@/components/ImageUpload";
 import { ReceiptPhotoViewer } from "@/components/ReceiptPhotoViewer";
+import { ReceiptItemsEditor } from "@/components/ReceiptItemsEditor";
 import { SALE_TIMES, type ItemProfitReport, type ItemProfitResponse, type MenuKind, type ReceiptRow, type SaleRow, type SaleTime, type Totals, type WastageReport } from "@shared/itemProfit";
 import { EXPENSE_GROUPS, sectionsOfGroup, type CostSection, type ExpenseGroup, type PeriodReport, type ReportGroup } from "@shared/accountingReport";
 
@@ -170,7 +171,8 @@ function Detail({ group, scope }: { group: ReportGroup; scope: string }) {
               ) : <button type="button" onClick={() => setDeletingId(line.id)} className="min-h-[40px] rounded-lg bg-red-500/15 px-3 text-xs font-bold text-red-200">{t("ar.delete")}</button>)}
             </div>
           )}
-          {editing?.id === line.id && (
+          {editing?.id === line.id && line.refType === "receipt" && <ReceiptItemsEditor id={line.id} amount={Math.abs(line.amount)} hasPhoto={line.hasPhoto} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setPhoto(null); refreshAccounting(); }} />}
+          {editing?.id === line.id && line.refType !== "receipt" && (
             <div className="mt-1.5 space-y-1.5 rounded-lg border border-sky-400/30 bg-black/30 p-2">
               <label className="block text-[10px] text-white/50">{t("admin.acc.amount")}<input type="number" inputMode="decimal" min={0} value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} className={field + " mt-0.5 w-full"} /></label>
               <label className="block text-[10px] text-white/50">{t("admin.acc.note")}<input value={editing.note} onChange={(e) => setEditing({ ...editing, note: e.target.value })} className={field + " mt-0.5 w-full"} /></label>
