@@ -12,3 +12,9 @@ test("the bridge works out each artist's gender from the 男歌手 / 女歌手 g
   assert.match(bridge, /x\.gender = male\.has/);
   assert.match(bridge, /singersPage = \(q, page, gender = ""\)/);
 });
+test("menu has male, female, top songs and new songs", () => {
+  assert.match(page, /vn\.song\.topSongs/);
+  assert.match(page, /vn\.song\.newSongs/);
+  assert.match(page, /top-songs|new-songs/);
+  assert.match(bridge, /kind === "new" \? newSongsPage/);
+});

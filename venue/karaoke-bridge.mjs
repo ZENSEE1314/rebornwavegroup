@@ -34,6 +34,7 @@ const CATALOG_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "ka
 const SINGERS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-singers.json"); // the singers (name + photo file), kept next to the program
 const CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000; // the box's song list rarely changes: a restart should not re-read 13,600 pages (a few minutes of load on the box) every day
 const SINGERS_PAGE = 24;
+const NEW_SONGS_MAX = 150; // how far back from the end of the box's list "New songs" goes
 // Groups the box files songs under (not artists): never listed as a singer.
 const GROUP_SINGERS = new Set(["男歌手", "女歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它"]);
 const SINGER_SONGS_PAGE = 30;
@@ -481,6 +482,13 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
     return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
   };
+  // "New songs": the end of the box's own list is where it adds the newest songs, so the list is read from the back.
+  const newSongsPage = (page) => {
+    if (!catalog) return { songs: [], maxPage: 1, loading: true };
+    const list = catalog.filter((x) => showCloud || !x.cLOUD).reverse().slice(0, NEW_SONGS_MAX);
+    const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
+    return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
+  };
   const fetchPhoto = async (file) => {
     if (!PHOTO_FILE.test(String(file || ""))) return { data: "", type: "" };
     const res = await fetchImpl(`${box}/singer/${file}`, { signal: AbortSignal.timeout(BOX_TIMEOUT_MS) });
@@ -510,7 +518,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     // Pages and searches first, then the photos side by side: a page of singers asks for dozens of photos, and one after the other they kept the next page waiting until it timed out.
     const answerOf = async (job) => {
       const kind = job.kind || "search";
-      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
+      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
     };
     const answerJob = async (job) => {
       await cloudCall("POST", `/api/karaoke/jobs/${job.id}`, await answerOf(job));

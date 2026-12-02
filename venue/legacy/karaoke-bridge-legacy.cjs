@@ -119,6 +119,7 @@ var CATALOG_FILE = import_node_path.default.join(import_node_path.default.dirnam
 var SINGERS_FILE = import_node_path.default.join(import_node_path.default.dirname((0, import_node_url.fileURLToPath)(__importMetaUrl)), "karaoke-singers.json");
 var CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
 var SINGERS_PAGE = 24;
+var NEW_SONGS_MAX = 150;
 var GROUP_SINGERS = /* @__PURE__ */ new Set(["\u7537\u6B4C\u624B", "\u5973\u6B4C\u624B", "\u7537\u5973\u5BF9\u5531", "\u7EC4\u5408", "\u4E50\u961F", "\u5408\u5531", "\u7FA4\u661F", "\u5176\u4ED6", "\u5176\u5B83"]);
 var SINGER_SONGS_PAGE = 30;
 var NO_PHOTO = "singer_photo.png";
@@ -609,6 +610,12 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
     return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
   };
+  const newSongsPage = (page) => {
+    if (!catalog) return { songs: [], maxPage: 1, loading: true };
+    const list = catalog.filter((x) => showCloud || !x.cLOUD).reverse().slice(0, NEW_SONGS_MAX);
+    const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
+    return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
+  };
   const fetchPhoto = async (file) => {
     if (!PHOTO_FILE.test(String(file || ""))) return { data: "", type: "" };
     const res = await fetchImpl(`${box}/singer/${file}`, { signal: AbortSignal.timeout(BOX_TIMEOUT_MS) });
@@ -636,7 +643,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     const { jobs = [] } = await res.json();
     const answerOf = async (job) => {
       const kind = job.kind || "search";
-      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
+      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
     };
     const answerJob = async (job) => {
       await cloudCall("POST", `/api/karaoke/jobs/${job.id}`, await answerOf(job));
