@@ -7813,7 +7813,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       patch.amount = String(amount);
     }
     if (typeof req.body?.note === "string") patch.note = req.body.note.trim().slice(0, 500) || null;
-    if (receiptPhotoOf(req.body?.photoUrl)) patch.photoUrl = req.body.photoUrl; // the invoice / receipt photo: added, or replacing the old one
+    if (typeof req.body?.photoUrl === "string" && req.body.photoUrl.startsWith("data:image/") && req.body.photoUrl.length <= MAX_EXPENSE_PHOTO_LENGTH) patch.photoUrl = req.body.photoUrl; // the invoice / receipt photo: added, or replacing the old one
     if (Object.keys(patch).length === 0) return res.status(400).json({ message: tr(req, { en: "Nothing to change", zh: "没有可修改的内容", id: "Tidak ada yang diubah" }) });
     await db.transaction(async (tx) => {
       await tx.update(ledgerEntries).set(patch).where(eq(ledgerEntries.id, row.id));
