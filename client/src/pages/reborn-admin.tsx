@@ -2,7 +2,7 @@ import { EditKeptBottle } from "@/components/EditKeptBottle";
 import { printBottleSlip } from "@/lib/receipt";
 import { savedReceiptMeta } from "@/lib/offline-sales";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { useState, useEffect, useRef, lazy, Suspense, Fragment } from "react";
+import { useState, useEffect, useRef, lazy, Suspense, Fragment, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { tData, useTranslation, translations, localeTag, translate, getCurrentLanguage } from "@/lib/i18n";
 import { AttendanceRoster } from "@/components/AttendanceRoster";
@@ -1415,6 +1415,20 @@ function SongRequests() {
     onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"] }); },
     onError: fail,
   });
+  // The two switches + one box per table (and one for the song system).
+  const { data: board } = useQuery<any>({ queryKey: ["/api/reborn/song-queue"], queryFn: () => apiRequest("GET", "/api/reborn/song-queue").then((r) => r.json()), refetchInterval: 8000 });
+  const tablesOn = board?.tablesOn !== false;
+  const systemOn = board?.systemOn !== false;
+  const switchSongs = useMutation({
+    mutationFn: (v: { tables?: boolean; system?: boolean }) => apiRequest("POST", "/api/reborn/admin/song-queue/switches", v).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/song-requests"] }); },
+    onError: fail,
+  });
+  const byTable = useMemo(() => {
+    const groups = new Map<string, any[]>();
+    for (const r of all) groups.set(r.table || t("admin.req.noTable"), [...(groups.get(r.table || t("admin.req.noTable")) || []), r]);
+    return Array.from(groups.entries());
+  }, [all, t]);
   const voiceTag = (r: any) => (r.vocal === "original" ? `🎤 ${t("vn.song.vocalOriginal")}` : `🎶 ${t("vn.song.vocalKaraoke")}`);
   const playing = all.find((r) => r.playing);
   const rows = all.filter((r) => !r.playing);
@@ -1458,6 +1472,31 @@ function SongRequests() {
           ))}
         </div>
         <p className="mt-2 text-[11px] text-white/45">{t("admin.req.ctlNote")}</p>
+      </Card>
+      <Card>
+        <p className="text-sm font-bold">🔀 {t("admin.req.switches")}</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {([["tables", tablesOn, "admin.req.tableSongs"], ["system", systemOn, "admin.req.systemSongs"]] as const).map(([key, on, label]) => (
+            <button key={key} type="button" aria-pressed={on} disabled={switchSongs.isPending} onClick={() => switchSongs.mutate(key === "tables" ? { tables: !on } : { system: !on })} className={`rounded-xl px-3 py-3 text-sm font-bold ${on ? "bg-emerald-400 text-black" : "bg-white/10 text-white/60"}`}>{t(label)}: {on ? t("admin.req.on") : t("admin.req.off")}</button>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] text-white/45">{t("admin.req.switchesNote", { n: board?.perTurn ?? qi?.perTurn ?? 1 })}</p>
+      </Card>
+      <Card>
+        <p className="text-sm font-bold">🪑 {t("admin.req.byTable")}</p>
+        <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+          <div className={`rounded-xl border p-2 ${systemOn ? "border-fuchsia-400/40 bg-fuchsia-500/10" : "border-white/10 bg-white/5 opacity-50"}`}>
+            <p className="flex items-center justify-between text-xs font-bold text-fuchsia-200"><span>🎤 {t("admin.req.songSystem")}</span><span>{systemOn ? (onSystem?.songs?.length || 0) : t("admin.req.off")}</span></p>
+            <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{systemOn && onSystem?.songs?.length ? onSystem.songs.map((x, i) => <p key={`${x.id}-${i}`} className="truncate">{i + 1}. {x.title}</p>) : <p className="text-white/40">{t("admin.req.onSystemEmpty")}</p>}</div>
+          </div>
+          {byTable.map(([table, list]) => (
+            <div key={table} className={`rounded-xl border p-2 ${tablesOn ? "border-amber-400/30 bg-amber-400/10" : "border-white/10 bg-white/5 opacity-50"}`}>
+              <p className="flex items-center justify-between text-xs font-bold text-amber-200"><span className="truncate">{t("admin.req.table", { t: table })}</span><span>{list.length}</span></p>
+              <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{list.map((r) => <p key={r.id} className="truncate">{r.playing ? "🎤" : `${r.position ?? "?"}.`} {r.title}</p>)}</div>
+              {table !== t("admin.req.noTable") && <button type="button" onClick={() => cancelGroup.mutate({ table })} className="mt-1 text-[10px] text-white/50 underline">{t("admin.req.cancelTable", { t: table })}</button>}
+            </div>
+          ))}
+        </div>
       </Card>
       <p className="text-xs text-white/50 px-1">{qi?.mode === "table" ? t("admin.req.fairNoteTable", { n: qi?.perTurn ?? 1 }) : t("admin.req.fairNoteUser", { n: qi?.perTurn ?? 1 })}</p>
       {rows.length === 0 && <Empty text={t("admin.req.empty")} />}

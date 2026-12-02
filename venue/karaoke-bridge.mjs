@@ -271,6 +271,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   };
   // The songs waiting on the box itself, so staff and members can see them next to our queue.
   const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  let systemRule = null; // { on, perTurn } from the app's queue board, set each round
   async function reportBoxState(count, known = null) {
     lastStateAt = now(); lastStateCount = count;
     try {
@@ -278,7 +279,18 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
       // The song the app itself ordered is in the box's list too: leave it out so it is not shown twice (the box's own number xH lets the app remove or move a song).
       const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
-      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.filter((x, i) => i !== own && !ours.has(String(x.xH ?? ""))).map((x) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") })) });
+      let mine = list.filter((x, i) => i !== own && !ours.has(String(x.xH ?? "")));
+      // Admin › Requests › Song system songs: off = songs ordered on the box itself are taken off; on = the system is one more table, so at most `perTurn` of its songs stay (the one playing counts, it is never cut).
+      if (systemRule && !ahead.some((e) => !e.xH) && !(sent && own === -1)) { // not while one of our own songs is still unmatched on the box's list
+        const allowed = systemRule.on ? Math.max(1, Number(systemRule.perTurn) || 1) : 0;
+        const playingNow = mine.length && list[0] === mine[0] ? 1 : 0;
+        const removable = mine.slice(playingNow);
+        const keep = Math.max(0, allowed - playingNow);
+        const cut = removable.slice(keep).filter((x) => x.xH);
+        for (const x of cut.reverse()) { await boxDelete(x, false); log(`song system ${systemRule.on ? "limit" : "off"}: took "${x.sONGNAME}" off the box`); }
+        if (cut.length) mine = mine.filter((x) => !cut.includes(x));
+      }
+      await cloudCall("POST", "/api/karaoke/box-state", { songs: mine.map((x) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") })) });
     } catch (error) { log(`box list not sent: ${error.message}`); }
   }
   const finish = (finishedId, skip) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...(skip ? { skip: true } : {}) });
@@ -397,6 +409,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   async function tick({ controls = true } = {}) {
     if (controls) await pressControls();
     const board = await cloudCall("GET", "/api/karaoke/queue");
+    systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
     if (Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
     if (ahead.length) await leaveLookahead();
     const count = await boxCount();
