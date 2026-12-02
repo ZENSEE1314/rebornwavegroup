@@ -3,7 +3,7 @@ import { inEveryDataSpace } from "./tenantSpace";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { accrueEnergy } from "./petEnergy";
-import { and, asc, desc, eq, getTableColumns, gte, ne, sql, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, lt, ne, sql, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { db } from "./db";
 import { currentTenant, homeCompanySlug, DEFAULT_COMPANY_SLUG, IS_REBORN_DEPLOYMENT } from "./tenantContext";
 import { registerClientErrorRoute } from "./errorWatch";
@@ -70,6 +70,7 @@ import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
 import { searchSongCatalog, textPinyin } from "./songSearch";
 import { TOP_SONGS_500 } from "./topSongs500";
+import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
 import { pushEnabled, getVapidPublicKey, savePushSubscription, removePushSubscription, sendPushToUser, sendPushToUsers, type PushPayload } from "./push";
 import { createBooking, bookingHoursSummary, todayStr, parseAreas, enabledAreas, areaSlotsForDate, areaSlotLabelsForDate, areaHoursTextForDate, areaOpenHourForDate, isTableTaken, isAreaBlocked, takenTablesForDate, bookingWhen, tableCap, isDateFullyBooked, availableSlotsForDate, areasWithSpace, setBookingTimezone, setBookingRules, tableDayLockOn, getBookingTimezone, BLOCK_ALL, BOOKING_OCCASIONS, specialRequestText, mentionsBirthday, hasPaxLimit, releaseTableAfterPayment, atCustomerPlace, serviceAddressFrom } from "./booking";
@@ -8431,6 +8432,25 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     await logAdmin(req, { targetType: "pos_product", action: "happy_hour_items", entityType: "settings", description: `Happy hour edited item by item on ${changed} item(s)` });
     res.json({ changed });
+  }));
+  // Admin › Inventory › Stock out: what was sold and what was taken off the shelf, per item, for a From / To range of venue days (08:00 to 08:00).
+  app.get("/api/reborn/admin/inventory/stock-out", requireManager(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const dayStart = (ymd: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(ymd)) ? new Date(`${ymd}T08:00:00+07:00`) : null);
+    const from = dayStart(req.query.from);
+    const toDay = dayStart(req.query.to);
+    const to = toDay ? new Date(toDay.getTime() + 24 * 3_600_000) : null;
+    const moves = await db.select({ productId: stockMovements.productId, delta: stockMovements.delta, reason: stockMovements.reason, note: stockMovements.note, at: stockMovements.createdAt })
+      .from(stockMovements)
+      .innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
+      .where(and(eq(posProducts.companyId, cid), inArray(stockMovements.reason, ["sale", "refund_undo", "refund", "order_reject", "order_cancel", "adjustment"]), from ? gte(stockMovements.createdAt, from) : undefined, to ? lt(stockMovements.createdAt, to) : undefined))
+      .orderBy(desc(stockMovements.createdAt)).limit(50000);
+    const prods = await db.select({ id: posProducts.id, name: posProducts.name, category: posProducts.category, cost: posProducts.cost }).from(posProducts).where(eq(posProducts.companyId, cid));
+    const info = new Map(prods.map((p) => [p.id, { name: p.name, category: p.category || "", cost: Number(p.cost) || 0 }]));
+    const summary = summarizeOut(moves, info);
+    // The hand-made removals, newest first (damaged, expired, spilled ...), so each can be traced.
+    const removed = moves.filter((m) => m.reason === "adjustment" && m.delta < 0 && !/^(Edit item|Removed item) #/.test(String(m.note || ""))).slice(0, 200).map((m) => ({ at: m.at, name: info.get(m.productId)?.name || "", qty: -m.delta, note: String(m.note || "").slice(0, 200) }));
+    res.set("Cache-Control", "no-store").json({ ...summary, removed, from: req.query.from || null, to: req.query.to || null });
   }));
   app.get("/api/reborn/admin/inventory", requireManager(async (req, res) => {
     const lowAt = Math.max(0, Number(req.query.lowAt) || 5);
