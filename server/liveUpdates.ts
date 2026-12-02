@@ -32,10 +32,14 @@ export function emitLiveUpdate(resource = "all", payload: LivePayload = {}) {
   });
 }
 
+// These are sent as POST but change nothing on the screens. Announcing the bill quote made every app reload,
+// which asked for the quote again: an endless loop of hundreds of requests a second.
+const READ_ONLY_POSTS = new Set(["/api/reborn/pos/quote", "/api/client-error"]);
+
 // Install this before API routes so every successful mutation wakes connected apps.
 export function installLiveMutationBroadcast(app: Express) {
   app.use("/api", (req, res, next) => {
-    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !READ_ONLY_POSTS.has(req.originalUrl.split("?")[0])) {
       res.on("finish", () => {
         if (res.statusCode < 400) emitLiveUpdate(req.path, { action: req.method });
       });

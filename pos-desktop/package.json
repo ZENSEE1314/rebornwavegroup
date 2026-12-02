@@ -1,6 +1,6 @@
 {
   "name": "reborn-pos",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Reborn POS: the POS as a Windows app (silent receipts, instant cash drawer). Electron 22 is the last version that runs on Windows 7.",
   "main": "main.js",
   "private": true,
@@ -16,7 +16,7 @@
     "appId": "group.rebornwave.pos",
     "productName": "Reborn POS",
     "artifactName": "RebornPOS-Setup.${ext}",
-    "files": ["main.js", "preload.js", "escpos.js", "settings.html"],
+    "files": ["main.js", "preload.js", "escpos.js", "songBridge.js", "settings.html"],
     "win": { "target": "nsis" },
     "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true, "createDesktopShortcut": true }
   }

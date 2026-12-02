@@ -10,4 +10,6 @@ contextBridge.exposeInMainWorld("rebornDesktop", {
   printers: () => ipcRenderer.invoke("reborn:printers"),
   testDrawer: () => ipcRenderer.invoke("reborn:testDrawer"),
   testPrint: () => ipcRenderer.invoke("reborn:testPrint"),
+  songStatus: () => ipcRenderer.invoke("reborn:song:status"),
+  setSongLink: (link) => ipcRenderer.invoke("reborn:song:set", link),
 });

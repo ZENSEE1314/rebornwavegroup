@@ -10,6 +10,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useEffect, Component, lazy as reactLazy, Suspense, type ReactNode, type ComponentType } from "react";
 
+const LIVE_REFRESH_GAP_MS = 1000;
+
 // After a new version is deployed, page files get new names; a phone still running
 // the old version asks for files that no longer exist. When a page file fails to
 // load, reload once (fresh index.html → new file names) instead of showing an error.
@@ -312,11 +314,17 @@ function Router() {
     let source: EventSource | null = null;
     let reconnectTimer: number | undefined;
     const refresh = () => queryClient.invalidateQueries({ refetchType: "active" });
+    // Many changes close together (a busy night) become one reload, not one each.
+    let refreshTimer: number | undefined;
+    const refreshSoon = () => {
+      if (refreshTimer !== undefined) return;
+      refreshTimer = window.setTimeout(() => { refreshTimer = undefined; refresh(); }, LIVE_REFRESH_GAP_MS);
+    };
     const connect = () => {
       if (stopped) return;
       source?.close();
       source = new EventSource("/api/live");
-      source.addEventListener("change", refresh);
+      source.addEventListener("change", refreshSoon);
       source.onerror = () => {
         source?.close();
         if (!stopped) reconnectTimer = window.setTimeout(connect, 3000);
@@ -332,6 +340,7 @@ function Router() {
       stopped = true;
       source?.close();
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      window.clearTimeout(refreshTimer);
       window.clearInterval(fallback);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", refresh);

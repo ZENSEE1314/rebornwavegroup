@@ -710,9 +710,12 @@ async function isAdmin(userId: string | null): Promise<boolean> {
   const u = await storage.getUser(userId);
   return u?.role === "admin";
 }
+// A login that ran out is "sign in again" (401), not "you are not staff": the error log skips it.
+const signInAgain = (req: Request, res: Response) => res.status(401).json({ message: tr(req, { en: "Please sign in again", zh: "请重新登录", id: "Silakan masuk lagi" }) });
 function requireAdmin(handler: (req: Request, res: Response) => Promise<any>) {
   return async (req: Request, res: Response) => {
     const uid = getUserId(req);
+    if (!uid) return signInAgain(req, res);
     if (!(await isAdmin(uid))) return res.status(403).json({ message: tr(req, { en: "Admin only", zh: "仅限管理员", id: "Khusus admin" }) });
     return handler(req, res);
   };
@@ -726,6 +729,7 @@ async function isStaff(userId: string | null): Promise<boolean> {
 function requireStaff(handler: (req: Request, res: Response) => Promise<any>) {
   return async (req: Request, res: Response) => {
     const uid = getUserId(req);
+    if (!uid) return signInAgain(req, res);
     if (!(await isStaff(uid))) return res.status(403).json({ message: tr(req, { en: "Staff only", zh: "仅限员工", id: "Khusus staf" }) });
     return handler(req, res);
   };
@@ -3418,6 +3422,12 @@ export function registerRebornRoutes(app: Express) {
     const setup = { cloudUrl: publicBase(req), token, tenantSlug: currentTenant()?.slug || "" };
     await logAdmin(req, { targetType: "system", action: "karaoke_setup_file", entityType: "settings", description: `Downloaded the karaoke bridge setup file${isLegacy ? " (Windows 7)" : ""}` });
     res.set({ "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${isLegacy ? "Start-Karaoke-Bridge-Win7.bat" : "Start-Karaoke-Bridge.bat"}"`, "Cache-Control": "no-store" }).send(isLegacy ? karaokeSetupLegacyBat(setup) : karaokeSetupBat(setup));
+  }));
+  // The POS Windows app runs the song program itself (POS > Song system on this PC): it asks for the link instead of a setup file. POST: it carries the key.
+  app.post("/api/reborn/admin/karaoke/pos-link", requireAdmin(async (req, res) => {
+    const token = await venueBridgeToken();
+    await logAdmin(req, { targetType: "system", action: "karaoke_pos_link", entityType: "settings", description: "Linked the POS app to the song system" });
+    res.set("Cache-Control", "no-store").json({ token, tenantSlug: currentTenant()?.slug || "" });
   }));
   // The song-system box (the Android app on it) shows a 6-digit code; the admin types it here and the box receives this company's address and key by itself.
   app.post("/api/reborn/admin/karaoke/pair", requireAdmin(async (req, res) => {

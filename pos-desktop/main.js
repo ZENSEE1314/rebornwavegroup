@@ -1,10 +1,11 @@
 // Reborn POS for Windows (7 and newer): opens the POS full screen, prints receipts silently on the chosen printer and opens the cash drawer
 // straight over the network. Everything else is the normal web POS (rebornwave.group/pos): the same login, the same screens.
-const { app, BrowserWindow, Menu, ipcMain, screen, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, powerSaveBlocker, screen, shell } = require("electron");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
+const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
 const PRINTER_PORT = 9100; // raw printing port of a network receipt printer
@@ -22,6 +23,21 @@ const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recur
 
 let main = null;
 let settings = null;
+let songBridge = null;
+let sleepBlocker = null;
+
+const posOrigin = () => new URL(readConfig().url || DEFAULT_URL).origin;
+// Only the POS site itself may link or read the song system, not another page that ends up in a window.
+const isFromPos = (event) => { try { return new URL(event.senderFrame.url).origin === posOrigin(); } catch { return false; } };
+
+// On: the song program runs and the PC is kept awake (a sleeping PC stops the songs). The link is remembered, so it starts again with Windows.
+function runSongSystem() {
+  const { song } = readConfig();
+  if (sleepBlocker !== null) { powerSaveBlocker.stop(sleepBlocker); sleepBlocker = null; }
+  if (!song) { songBridge.stop(); return; }
+  sleepBlocker = powerSaveBlocker.start("prevent-app-suspension");
+  Promise.resolve().then(() => songBridge.start({ ...song, cloudUrl: posOrigin() })).catch((error) => console.error("song system", error));
+}
 
 function openMain() {
   const config = readConfig();
@@ -84,7 +100,17 @@ function openDrawer() {
 
 ipcMain.handle("reborn:print", (_event, html) => printHtml(String(html || "")));
 ipcMain.handle("reborn:drawer", () => openDrawer());
-ipcMain.handle("reborn:config:get", () => readConfig());
+// The song system key stays inside the app: pages get the settings without it.
+const publicConfig = () => { const { song, ...config } = readConfig(); return config; };
+ipcMain.handle("reborn:config:get", () => publicConfig());
+ipcMain.handle("reborn:song:status", (event) => (isFromPos(event) ? songBridge.status() : null));
+ipcMain.handle("reborn:song:set", (event, link) => {
+  if (!isFromPos(event)) return null;
+  const isLink = !!link && typeof link.token === "string" && !!link.token;
+  writeConfig({ song: isLink ? { token: link.token, tenantSlug: String(link.tenantSlug || "") } : null });
+  runSongSystem();
+  return songBridge.status();
+});
 ipcMain.handle("reborn:config:set", (_event, next) => {
   const clean = {};
   if (typeof next.url === "string" && /^https?:\/\//.test(next.url.trim())) clean.url = next.url.trim();
@@ -96,7 +122,7 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   if (Number(next.printLeftMm) >= 0 && Number(next.printLeftMm) <= 40) clean.printLeftMm = Number(next.printLeftMm);
   writeConfig(clean);
   if (main) { main.setFullScreen(readConfig().fullScreen); main.loadURL(readConfig().url); }
-  return readConfig();
+  return publicConfig();
 });
 ipcMain.handle("reborn:printers", async () => (main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []));
 ipcMain.handle("reborn:testDrawer", () => openDrawer());
@@ -121,8 +147,11 @@ else {
         { label: "Quit", accelerator: "CommandOrControl+Q", click: () => app.quit() },
       ] },
     ]));
+    songBridge = createSongBridge({ folder: path.join(app.getPath("userData"), "song") });
     openMain();
+    runSongSystem();
     if (!readConfig().printerName) setTimeout(openSettings, 1500); // first start: choose the printer
   });
   app.on("window-all-closed", () => app.quit());
+  app.on("will-quit", () => songBridge && songBridge.stop());
 }
