@@ -23,6 +23,7 @@ import StockSuppliers from "@/components/StockSuppliers";
 import { ItemBundles, CreditPackages, PieceRow } from "@/components/ItemBundles";
 import { HappyHourManager } from "@/components/HappyHourManager";
 import { HappyHourList } from "@/components/HappyHourList";
+import { StockOutReport } from "@/components/StockOutReport";
 import { StockAdjust } from "@/components/StockAdjust";
 import { VenueSyncCard } from "@/components/VenueSyncCard";
 import ProductPicture from "@/components/ProductPicture";
@@ -3321,6 +3322,7 @@ function Inventory() {
       {canChange && <MenuImageMaker />}
       {canChange && <HappyHourManager />}
       {canChange && <CreditPackages />}
+      {canChange && <StockOutReport />}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl bg-white/5 border border-white/10 p-3 text-center"><p className="text-[11px] text-white/50">{t("admin.inv.units")}</p><p className="text-base font-extrabold">{(totals.units || 0).toLocaleString()}</p></div>
         <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 p-3 text-center"><p className="text-[11px] text-white/50">{t("admin.inv.stockValue")}</p><p className="text-base font-extrabold text-amber-300">{money(totals.cost || 0)}</p></div>
