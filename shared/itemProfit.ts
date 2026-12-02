@@ -85,7 +85,7 @@ export interface WastageReport {
   rows: WasteRow[];
 }
 /** What the report route answers: the item report plus the wastage. */
-export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport }
+export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport; stockBought: { food: number; drink: number; other: number; total: number } }
 export interface ItemProfitReport {
   receipts: ReceiptRow[];
   sales: SaleRow[];

@@ -52,6 +52,7 @@ import { breakEvenSales, cleanFixedCosts, dailyCosts, daysInMonth, type MonthlyA
 import { COST_SECTIONS, classifyLine, monthlyReports, periodReport } from "@shared/accountingReport";
 import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
+import { stockBoughtByKind } from "../shared/profitShare";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
 import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leaveSummary, unpaidDeduction } from "@shared/payrollLeave";
@@ -7820,7 +7821,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       orderNo: row.orderNo, at: (row.addedAt ?? new Date(0)).toISOString(), productId: row.productId, name: row.name, category: row.category, station: row.station, isService: !!row.isService,
       isPackage: !!row.packageKind, qty: Number(row.qty) || 0, unitCost: Number(row.unitCost) || 0, reason: row.reason || "", by: row.by || "",
     }));
-    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines) });
+    // Stock bought in the same dates (by the day each delivery came in), to set beside what was sold.
+    const deliveredIn = range ? sql`${stockMovements.createdAt} >= ${range.from} AND ${stockMovements.createdAt} < ${range.to}` : since ? sql`${stockMovements.createdAt} >= ${since}` : sql`TRUE`;
+    const delivered = await db.select({ productId: stockMovements.productId, category: posProducts.category, station: posProducts.station, units: stockMovements.delta, unitCost: stockMovements.unitCost })
+      .from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
+      .where(and(eq(posProducts.companyId, cid), eq(stockMovements.reason, "stock_in"), deliveredIn));
+    const stockBought = stockBoughtByKind(delivered.map((row) => ({ ...row, unitCost: row.unitCost === null ? null : Number(row.unitCost) })));
+    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought });
   }));
 
   // The lines behind one number of a report, each with where it came from: the POS bill, the expense upload (who, when, receipt), the stock delivery or the payroll entry.

@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { money } from "@/lib/money";
 import { ImageUpload } from "@/components/ImageUpload";
 import { ReceiptPhotoViewer } from "@/components/ReceiptPhotoViewer";
+import { ProfitPercentTable, percentText } from "@/components/ProfitPercentTable";
 import { ReceiptItemsEditor } from "@/components/ReceiptItemsEditor";
 import { SALE_TIMES, type ItemProfitReport, type ItemProfitResponse, type MenuKind, type ReceiptRow, type SaleRow, type SaleTime, type Totals, type WastageReport } from "@shared/itemProfit";
 import { EXPENSE_GROUPS, sectionsOfGroup, type CostSection, type ExpenseGroup, type PeriodReport, type ReportGroup } from "@shared/accountingReport";
@@ -289,7 +290,7 @@ function TotalsRows({ totals }: { totals: Totals }) {
       {line(t("ip.cost"), money(totals.cost), "text-red-300")}
       {line(t("ip.promotion"), money(totals.promotion), "text-sky-300")}
       {line(t("ip.commission"), money(totals.commission), "text-red-300")}
-      <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-bold"><span>{t("ip.profit")}</span><span className={totals.profit >= 0 ? "text-amber-300" : "text-red-300"}>{money(totals.profit)}</span></div>
+      <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-bold"><span>{t("ip.profit")}</span><span className={totals.profit >= 0 ? "text-amber-300" : "text-red-300"}>{money(totals.profit)} · {percentText(totals.profit, totals.revenue)}</span></div>
     </div>
   );
 }
@@ -427,6 +428,7 @@ function ItemProfitView() {
       <p className="text-[11px] text-white/50">{t("ip.intro")}</p>
       {data && (
         <>
+          <ProfitPercentTable report={data} bought={data.stockBought} />
           <div className="rounded-xl border border-amber-400/30 bg-black/20 p-3 space-y-2">
             <p className="text-sm font-extrabold">{t("ip.all")}</p>
             <TotalsRows totals={data.total} />
