@@ -52,9 +52,11 @@ export default function RebornOrder() {
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const lines = Object.entries(cart).filter(([, q]) => q > 0);
-  const total = lines.reduce((s, [id, q]) => s + Number(byId.get(Number(id))?.price || 0) * q, 0);
+  // A happy hour deal (buy X get Y free): the free units are not charged.
+  const dealOf = (p: any) => (p?.happyNow && p?.deal ? (p.deal as { buy: number; free: number }) : null);
+  const total = lines.reduce((s, [id, q]) => { const p: any = byId.get(Number(id)); const d = dealOf(p); const free = d ? Math.floor(q / (d.buy + d.free)) * d.free : 0; return s + Number(p?.price || 0) * (q - free); }, 0);
 
-  const add = (id: number) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + 1 }));
+  const add = (id: number, count = 1) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + count }));
   const sub = (id: number) => setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) - 1) }));
 
   const place = useMutation({
@@ -120,6 +122,7 @@ export default function RebornOrder() {
                   <p className="font-semibold truncate">{p.recommended && cat !== RECOMMENDED_GROUP ? "⭐ " : ""}{p.name}</p>
                   {p.packageKind && <p className="text-[11px] text-white/50 line-clamp-2">{p.packageKind === "uses" ? t("vn.order.pkgUses", { n: p.packageUses || 1, items: (p.packageItems || []).join(", ") || t("vn.order.pkgAnyItem") }) : t("vn.order.pkgCredit", { v: rp(Number(p.packageCredit || 0)) })}{p.packageValidDays ? ` · ${t("vn.order.pkgDays", { n: p.packageValidDays })}` : ""}</p>}
                   <p className="text-sm text-amber-300">{rp(Number(p.price))}{(p as any).happyNow && <span className="ml-1 text-[11px] text-pink-300">🍹 {t("vn.happy.now")}{(p as any).deal ? ` ${(p as any).deal.buy}+${(p as any).deal.free}` : ""}</span>}{p.soldOut && <span className="text-red-400 ml-2">{t("vn.order.soldOut")}</span>}</p>
+                  {dealOf(p) && !p.soldOut && <p className="mt-0.5 inline-block rounded bg-pink-500/20 px-1.5 py-0.5 text-[11px] font-bold text-pink-200">{t("vn.happy.deal", { buy: dealOf(p)!.buy, free: dealOf(p)!.free, n: dealOf(p)!.buy + dealOf(p)!.free })}</p>}
                 </div>
                 {p.soldOut ? null : (cart[p.id] || 0) > 0 ? (
                   <div className="flex items-center gap-2 flex-shrink-0">
@@ -128,7 +131,7 @@ export default function RebornOrder() {
                     <button onClick={() => add(p.id)} aria-label={t("vn.order.increase")} className="w-11 h-11 rounded-full bg-amber-400 text-black flex items-center justify-center flex-shrink-0"><Plus className="w-5 h-5" /></button>
                   </div>
                 ) : (
-                  <button onClick={() => add(p.id)} className="px-4 py-2 rounded-xl bg-amber-400 text-black font-semibold text-sm flex-shrink-0">{t("vn.order.add")}</button>
+                  <button onClick={() => { const d = dealOf(p); add(p.id, d ? d.buy + d.free : 1); }} className="px-4 py-2 rounded-xl bg-amber-400 text-black font-semibold text-sm flex-shrink-0">{t("vn.order.add")}</button>
                 )}
               </div>
             ))}
