@@ -18,10 +18,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useFeatureState, featureForPath } from "@/lib/features";
 import { currentFestival } from "@/lib/festival-themes";
 import { FestivalParticles, FestivalLights } from "@/components/FestivalDecor";
+import { VenueScanner, useVenueCheckIn } from "@/components/VenueScan";
 import {
   Home, PawPrint, Disc3, Headphones, X, Gift, Coins,
   Calendar, Trophy, Users, User, Music, Mic2, LogOut, Sparkles, MessageCircle,
-  Utensils, Star, Megaphone,
+  Utensils, Star, Megaphone, Camera,
 } from "lucide-react";
 
 // Pages that wear the gaming skin (.gx in index.css), with their accent colour.
@@ -122,6 +123,21 @@ function PullToRefresh() {
   );
 }
 
+// Camera button in the top bar of every page: scan the table QR without scrolling down to a card.
+function HeaderScan() {
+  const { t } = useTranslation();
+  const [scanning, setScanning] = useState(false);
+  const checkIn = useVenueCheckIn();
+  return (
+    <>
+      <button type="button" onClick={() => setScanning(true)} aria-label={t("vn.kos.scanTableQr")} title={t("vn.kos.scanTableQr")} className="w-9 h-9 flex items-center justify-center rounded-full border border-amber-400/40 bg-amber-400/10 p-0">
+        <Camera className="w-4 h-4 text-amber-300" />
+      </button>
+      {scanning && <VenueScanner onClose={() => setScanning(false)} onDetect={(code) => { setScanning(false); checkIn(code); }} />}
+    </>
+  );
+}
+
 export function RebornLayout({ children, title, active, wide, hideNav }: { children: ReactNode; title?: string; active?: string; wide?: boolean; hideNav?: boolean }) {
   const [, navigate] = useLocation();
   const { user } = useAuth();
@@ -175,6 +191,7 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
           {title || brand.appName || "REBORN WAVE"}
         </button>
         <div className="flex items-center gap-2">
+          {!featuresOff.has("kos") && <HeaderScan />}
           <div className="rwg-token-chip flex items-center gap-1.5 px-3 py-1.5 rounded-full border">
             <Coins className="w-4 h-4 text-amber-400" />
             <span className="text-sm font-bold text-amber-300">{tokens}</span>

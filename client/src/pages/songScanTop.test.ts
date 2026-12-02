@@ -12,3 +12,9 @@ test("checked-in Songs page has the scan camera button at the top", () => {
 test("singers / songs ask again while the song system is still loading", () => {
   assert.equal((src.match(/refetchInterval: \(q: any\) => \(q\?\.state\?\.data\?\.loading/g) || []).length, 2);
 });
+
+test("every member page has the scan camera in the top bar", () => {
+  const layout = readFileSync(new URL("../components/RebornLayout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /function HeaderScan/);
+  assert.match(layout, /<HeaderScan \/>/);
+});
