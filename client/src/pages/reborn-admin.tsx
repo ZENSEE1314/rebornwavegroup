@@ -22,6 +22,7 @@ import DuplicatePurchases from "@/components/DuplicatePurchases";
 import StockSuppliers from "@/components/StockSuppliers";
 import { ItemBundles, CreditPackages, PieceRow } from "@/components/ItemBundles";
 import { HappyHourManager } from "@/components/HappyHourManager";
+import { HappyHourList } from "@/components/HappyHourList";
 import { StockAdjust } from "@/components/StockAdjust";
 import { VenueSyncCard } from "@/components/VenueSyncCard";
 import ProductPicture from "@/components/ProductPicture";
@@ -3270,7 +3271,6 @@ function Inventory() {
     <div className="space-y-3">
       {industries.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-xs text-white/50">{t("admin.c.industry")}</span>{["", ...industries].map((d) => <button key={d || "all"} onClick={() => setIndustry(d)} className={`rounded-full px-3 py-1 text-xs ${industry === d ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{d ? indLabel(d) : t("admin.c.all")}</button>)}</div>}
       <p className="text-xs text-white/50">{t("admin.inv.readOnlyHint")}</p>
-      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search.ph")} className={inp + " w-full"} />
       {canChange && <ReceiptScan />}
       {role === "admin" && <SupplierReorderPanel />}
       {canChange && <MenuImageMaker />}
@@ -3290,6 +3290,7 @@ function Inventory() {
         {(data?.totals?.low || 0) > 0 && <span className="inline-flex items-center gap-1 text-xs text-red-300 bg-red-500/10 border border-red-400/30 rounded-lg px-2.5 py-1.5"><AlertTriangle className="w-3.5 h-3.5" /> {t("admin.inv.lowItems", { n: data.totals.low })}</span>}
         <button onClick={exportCsv} className="ml-auto px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-white/70 inline-flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> {t("admin.c.exportCsv")}</button>
       </div>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search.ph")} className={inp + " w-full"} />
       {/* Desktop: spreadsheet view */}
       {items.length > 0 && <div className="hidden lg:block"><InventoryTable canChange={canChange} items={items} money={money} openId={openId} onToggle={toggleEditor} renderEditor={renderEditor} /></div>}
       {/* Mobile / tablet: grouped cards */}
@@ -3326,6 +3327,7 @@ function Inventory() {
           ))}</div>
         </Card>
       )}
+      {canChange && <HappyHourList />}
     </div>
   );
 }

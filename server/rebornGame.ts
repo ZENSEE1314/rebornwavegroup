@@ -1417,7 +1417,9 @@ const BOX_PHOTO_MAX_CHARS = 600_000;
 const BOX_PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
 // The box lists groups such as "女歌手" (female singers) beside real artists; they hold thousands of songs, so they led the gallery. Members pick a real artist first.
 export const GENERIC_SINGER_GROUPS = new Set(["女歌手", "男歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它", "未知", "港台女歌手", "港台男歌手", "内地女歌手", "内地男歌手", "欧美女歌手", "欧美男歌手", "日韩女歌手", "日韩男歌手", "女歌星", "男歌星", "对唱", "歌手组合", "多人组合", "various artists", "various", "unknown", "others", "other"]);
-export const isGenericSinger = (name: unknown) => GENERIC_SINGER_GROUPS.has(String(name ?? "").trim().toLowerCase());
+// Also the box's list categories ("Korean Songs", "Cantonese hits", "经典老歌"...): they are not artists.
+export const SINGER_CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i;
+export const isGenericSinger = (name: unknown) => { const n = String(name ?? "").trim(); return GENERIC_SINGER_GROUPS.has(n.toLowerCase()) || SINGER_CATEGORY_RE.test(n); };
 const clean = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
 const cleanBoxSongs = (list: unknown): BoxSong[] => (Array.isArray(list) ? list : []).slice(0, BOX_PAGE_LIMIT).map((x: any) => ({ code: clean(x?.code, 40), title: clean(x?.title), artist: clean(x?.artist), photo: BOX_PHOTO_FILE.test(clean(x?.photo, 60)) ? clean(x?.photo, 60) : "" })).filter((x) => x.code && x.title);
 // What the bridge may send back, shaped per question so a wrong or huge answer cannot reach the members.

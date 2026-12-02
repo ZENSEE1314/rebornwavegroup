@@ -18,3 +18,9 @@ test("menu has male, female, top songs and new songs", () => {
   assert.match(page, /top-songs|new-songs/);
   assert.match(bridge, /kind === "new" \? newSongsPage/);
 });
+test("categories like Korean Songs are not artists; artists show three across", () => {
+  assert.match(bridge, /!CATEGORY_RE\.test\(x\.name\)/);
+  assert.match(page, /repeat\(3, minmax\(0, 1fr\)\)/);
+  const re = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i;
+  assert.ok(re.test("Korean Songs") && re.test("经典老歌") && !re.test("周杰伦") && !re.test("Jay Chou"));
+});

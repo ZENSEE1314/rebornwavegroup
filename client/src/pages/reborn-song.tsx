@@ -321,7 +321,7 @@ function SongSystem() {
             </>
           )}
           {singerAnswer?.loading && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.loadingList")}</p>}
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid gap-2.5" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
             {(gender ? singerRows : []).map((x) => (
               <button key={x.name} onClick={() => openSinger(x)} className="min-h-0 p-0 text-left">
                 <span className="block overflow-hidden rounded-2xl border border-white/10 bg-white/5">
