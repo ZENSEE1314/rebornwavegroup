@@ -1300,11 +1300,24 @@ async function setSongQueuePaused(paused: boolean) {
   const value = paused ? "true" : "false";
   await db.insert(appSettings).values({ key: SONG_PAUSE_KEY, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
 }
+// Admin › Requests › the two switches: "Table songs" (members' requests join the queue) and "Song system songs" (songs ordered on the box itself stay,
+// at most `songsPerTurn` of them, like one more table). Own app_settings keys, so saving Settings never resets them. Off = "false".
+const SONG_TABLES_KEY = "songTablesOn";
+const SONG_SYSTEM_KEY = "songSystemOn";
+export async function songSwitches(): Promise<{ tablesOn: boolean; systemOn: boolean }> {
+  const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [SONG_TABLES_KEY, SONG_SYSTEM_KEY]));
+  const off = (key: string) => rows.find((r) => r.key === key)?.value === "false";
+  return { tablesOn: !off(SONG_TABLES_KEY), systemOn: !off(SONG_SYSTEM_KEY) };
+}
+async function setSongSwitch(key: string, on: boolean) {
+  const value = on ? "true" : "false";
+  await db.insert(appSettings).values({ key, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+}
 async function advanceSongQueue(cid: number | null, how: "done" | "skip", by?: string | null) {
   const current = await songNowPlaying(cid);
   if (current) await db.update(songRequests).set({ status: how === "skip" ? "skipped" : "confirmed", adminId: by || current.adminId }).where(eq(songRequests.id, current.id));
   // Paused: the song on now may finish, but the next one waits for Resume.
-  const queue = (await songQueuePaused()) ? [] : await fairSongQueue(cid);
+  const queue = (await songQueuePaused()) || !(await songSwitches()).tablesOn ? [] : await fairSongQueue(cid);
   const next = queue[0];
   let playing: any = null;
   if (next) {
@@ -1334,7 +1347,8 @@ export async function songQueuePosition(cid: number | null, requestId: number): 
 }
 // The queue everyone can see: now singing + every waiting song (first name + table only).
 async function songQueueBoard(cid: number | null, viewerId?: string | null) {
-  const [now, queue, paused] = await Promise.all([songNowPlaying(cid), fairSongQueue(cid), songQueuePaused()]);
+  const [now, fairQueue, paused, switches] = await Promise.all([songNowPlaying(cid), fairSongQueue(cid), songQueuePaused(), songSwitches()]);
+  const queue = switches.tablesOn ? fairQueue : []; // table songs off: the waiting songs are kept but not shown or loaded
   const ids = Array.from(new Set([...(now ? [now.userId] : []), ...queue.map((r) => r.userId)]));
   const people = ids.length ? await db.select({ id: users.id, firstName: users.firstName, username: users.username }).from(users).where(inArray(users.id, ids)) : [];
   const nameOf = new Map(people.map((u) => [u.id, (u.firstName || u.username || "").trim()]));
@@ -1342,7 +1356,7 @@ async function songQueueBoard(cid: number | null, viewerId?: string | null) {
   const view = (r: any) => ({ id: r.id, title: r.title, vocal: r.vocal || "karaoke", repeat: r.repeatCount || 0, boxQueries: boxQueries(r.title), artist: r.artist || "", performanceMode: r.performanceMode, table: r.table || r.tableLabel || null, name: nameOf.get(r.userId) || "", mine: !!viewerId && r.userId === viewerId, karaokeCode: r.songId ? codes.get(r.songId) || null : null });
   const s = await getSettings();
   return {
-    mode: s.songQueueMode, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused,
+    mode: s.songQueueMode, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused, tablesOn: switches.tablesOn, systemOn: switches.systemOn, waiting: fairQueue.length,
     nowPlaying: now ? { ...view(now), startedAt: now.confirmedAt } : null,
     queue: queue.map((r) => ({ ...view(r), position: r.position, round: r.round + 1, playNext: !!r.bumpedAt })),
   };
@@ -2812,6 +2826,7 @@ export function registerRebornRoutes(app: Express) {
   app.post("/api/reborn/songs/request", requireAuth, async (req, res) => {
     try {
       const userId = getUserId(req)!;
+      if (!(await songSwitches()).tablesOn) return res.status(400).json({ message: tr(req, { en: "Table song requests are switched off right now. You can still sing songs from the song system on the box.", zh: "点歌暂时关闭。你仍然可以在包厢的点歌系统上点歌。", id: "Permintaan lagu dari meja sedang dimatikan. Kamu tetap bisa memilih lagu di sistem lagu di box." }) });
       if (await songNeedsTableScan(userId)) return res.status(400).json({ needTable: true, message: tr(req, { en: "Song requests go by table. Scan the QR code on your table first (KOS → camera), then request your song.", zh: "点歌按桌排队。请先扫描桌上的二维码（歌王之王 → 相机），再点歌。", id: "Permintaan lagu berdasarkan meja. Pindai dulu QR di mejamu (KOS → kamera), lalu minta lagumu." }) });
       let { songId, title, titlePinyin, artist, artistPinyin, spotifyUrl, artistPhoto, performanceMode } = req.body || {};
       const boxCode = String(req.body?.karaokeCode || "").trim().slice(0, 40); // the song's number in the karaoke box (picked from the box's own search)
@@ -3702,6 +3717,17 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/admin/settings", requireAdmin(async (_req, res) => {
     const { mainAdminPassword, ...settings } = await getSettings();
     res.json({ ...settings, mainAdminPassword: "", mainAdminPasswordSet: !!mainAdminPassword });
+  }));
+  // Every table of the venue (booking areas + the extra tables of Admin › QR codes), so the "Songs by table" board lists them all, with or without songs.
+  app.get("/api/reborn/admin/song-tables", requireStaff(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json({ tables: (await venueTables()).map((t) => ({ label: t.label, area: t.area })) });
+  }));
+  app.post("/api/reborn/admin/song-queue/switches", requireStaff(async (req, res) => {
+    if (typeof req.body?.tables === "boolean") await setSongSwitch(SONG_TABLES_KEY, req.body.tables);
+    if (typeof req.body?.system === "boolean") await setSongSwitch(SONG_SYSTEM_KEY, req.body.system);
+    emitLiveUpdate("/api/reborn/song-queue", { action: "SWITCHES" });
+    emitLiveUpdate("/api/reborn/admin/song-requests", { action: "SWITCHES" });
+    res.json({ ...(await songSwitches()), message: tr(req, { en: "Saved", zh: "已保存", id: "Tersimpan" }) });
   }));
   app.post("/api/reborn/admin/settings", requireAdmin(async (req, res) => {
     const allowed = ["referralOn", "referralPercent", "referralHoldHours", "appDiscountOn", "appDiscountPercent", "receiptQrKind", "receiptQrLink", "receiptQrCaption", "wifiName", "wifiPassword", "wifiSecurity", "appOrdersAutoAccept", "petName", "petImageUrl", "petEggImageUrl", "giftFeePercent", "kgoldPerRp", "minBuyKgold", "minCashoutRp", "taxPercent", "serviceFeePercent", "clubName", "receiptLogoUrl", "receiptFooter", "posAutoPrint", "bookingImageUrl", "bookingNote", "bookingTables", "bookingAreas", "googleReviewUrl", "businessAddress", "businessMapUrl", "houseReferralUserId", "spinPoolPercent", "spinPoolMin", "spinTokenCost", "spinAssumedBill", "mainAdminPassword", "songRequestModeEnabled", "songQueueMode", "songsPerTurn", "songLookahead", "timezone", "bottleExpiryDays", "payrollDay", "payrollStartDay", "overtimeHourlyRate", "allowNegativeStock", "bookingTableDayLock", "bookingAskHours", "bookingAskSpecial", "bookingLastTime", "appAndroidUrl", "appIosUrl", "giftLevelSenderBase", "giftLevelSenderGrowth", "giftLevelSenderList", "giftLevelReceiverBase", "giftLevelReceiverGrowth", "giftLevelReceiverList"];

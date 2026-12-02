@@ -376,6 +376,7 @@
       return null;
     };
     const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+    let systemRule = null;
     async function reportBoxState(count, known = null) {
       lastStateAt = now();
       lastStateCount = count;
@@ -383,10 +384,23 @@
         const list = known != null ? known : count > 0 ? await boxPlaylist() : [];
         const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
         const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
-        await cloudCall("POST", "/api/karaoke/box-state", { songs: list.filter((x, i) => {
+        let mine = list.filter((x, i) => {
           var _a;
           return i !== own && !ours.has(String((_a = x.xH) != null ? _a : ""));
-        }).map((x) => {
+        });
+        if (systemRule && !ahead.some((e) => !e.xH) && !(sent && own === -1)) {
+          const allowed = systemRule.on ? Math.max(1, Number(systemRule.perTurn) || 1) : 0;
+          const playingNow = mine.length && list[0] === mine[0] ? 1 : 0;
+          const removable = mine.slice(playingNow);
+          const keep = Math.max(0, allowed - playingNow);
+          const cut = removable.slice(keep).filter((x) => x.xH);
+          for (const x of cut.reverse()) {
+            await boxDelete(x, false);
+            log(`song system ${systemRule.on ? "limit" : "off"}: took "${x.sONGNAME}" off the box`);
+          }
+          if (cut.length) mine = mine.filter((x) => !cut.includes(x));
+        }
+        await cloudCall("POST", "/api/karaoke/box-state", { songs: mine.map((x) => {
           var _a;
           return { id: String((_a = x.xH) != null ? _a : ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", ") };
         }) });
@@ -526,6 +540,7 @@
       var _a;
       if (controls) await pressControls();
       const board = await cloudCall("GET", "/api/karaoke/queue");
+      systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
       if (Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
       if (ahead.length) await leaveLookahead();
       const count = await boxCount();
