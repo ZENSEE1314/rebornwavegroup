@@ -1,4 +1,4 @@
-import { ScanFirstCard } from "@/components/VenueScan";
+import { ScanFirstCard, VenueScanner, useVenueCheckIn } from "@/components/VenueScan";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -47,8 +47,23 @@ function useSongQueueInfo() {
 function TableScanNotice({ qi }: { qi: any }) {
   const { t } = useTranslation();
   if (qi?.needTable) return <ScanFirstCard show what="song" />;
-  if (qi?.mode === "table" && qi?.table) return <p className="mb-3 text-xs font-bold text-emerald-300">✓ {t("vn.kos.checkedInTable", { t: qi.table })}</p>;
+  if (qi?.mode === "table" && qi?.table) return <ScanAgainRow label={t("vn.kos.checkedInTable", { t: qi.table })} />;
   return null;
+}
+// Checked in: the table is shown with a camera button right at the top, to scan another table QR without scrolling.
+function ScanAgainRow({ label }: { label: string }) {
+  const { t } = useTranslation();
+  const [scanning, setScanning] = useState(false);
+  const checkIn = useVenueCheckIn();
+  return (
+    <>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <p className="text-xs font-bold text-emerald-300">✓ {label}</p>
+        <button type="button" onClick={() => setScanning(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-300 px-3 py-2 text-xs font-bold text-black">📷 {t("vn.kos.scanTableQr")}</button>
+      </div>
+      {scanning && <VenueScanner onClose={() => setScanning(false)} onDetect={(code) => { setScanning(false); checkIn(code); }} />}
+    </>
+  );
 }
 
 // The live song queue (no staff approval): who's singing now and everyone waiting.
@@ -209,6 +224,8 @@ function SongSystem() {
     queryKey: ["/api/reborn/karaoke/singers", singerPage],
     queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?page=${singerPage}`).then((r) => r.json()),
     enabled: status?.online !== false && !search && !singer,
+    // The song system is still reading its list: ask again until it is ready, so the singers fill in by themselves.
+    refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
   });
   useEffect(() => { if (singerAnswer?.singers) setSingerRows((rows) => (singerPage === 1 ? singerAnswer.singers : [...rows, ...singerAnswer.singers.filter((x: any) => !rows.some((r) => r.name === x.name))])); }, [singerAnswer, singerPage]);
   const [singerSongs, setSingerSongs] = useState<any[]>([]);
@@ -216,6 +233,7 @@ function SongSystem() {
     queryKey: ["/api/reborn/karaoke/singer-songs", singer?.name, songPage],
     queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singer-songs?name=${encodeURIComponent(singer.name)}&page=${songPage}`).then((r) => r.json()),
     enabled: !!singer && status?.online !== false,
+    refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
   });
   useEffect(() => { if (songsAnswer?.songs) setSingerSongs((rows) => (songPage === 1 ? songsAnswer.songs : [...rows, ...songsAnswer.songs.filter((x: any) => !rows.some((r) => r.code === x.code))])); }, [songsAnswer, songPage]);
   const openSinger = (x: any) => { setSinger(x); setSongPage(1); setSingerSongs([]); };
