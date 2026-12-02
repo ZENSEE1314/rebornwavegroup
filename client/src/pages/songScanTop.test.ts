@@ -18,3 +18,8 @@ test("every member page has the scan camera in the top bar", () => {
   assert.match(layout, /function HeaderScan/);
   assert.match(layout, /<HeaderScan \/>/);
 });
+
+test("Male / Female singer tiles sit above the singers gallery", () => {
+  assert.match(src, /vn\.song\.maleSingers/);
+  assert.match(src, /vn\.song\.femaleSingers/);
+});

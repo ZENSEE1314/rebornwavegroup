@@ -280,6 +280,11 @@ function SongSystem() {
       ) : (
         <>
           <p className="mb-3 text-xs text-white/40">{t("vn.song.singersHint")}</p>
+          <div className="mb-3 grid grid-cols-2 gap-2.5">
+            {[{ name: "男歌手", label: t("vn.song.maleSingers"), icon: "👨‍🎤" }, { name: "女歌手", label: t("vn.song.femaleSingers"), icon: "👩‍🎤" }].map((g) => (
+              <button key={g.name} type="button" onClick={() => openSinger({ name: g.name, photo: "", songs: "" })} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-3 text-sm font-bold text-amber-100">{g.icon} {g.label}</button>
+            ))}
+          </div>
           {singerAnswer?.loading && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.loadingList")}</p>}
           <div className="grid grid-cols-3 gap-2.5">
             {singerRows.map((x) => (
