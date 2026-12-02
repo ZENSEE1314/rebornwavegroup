@@ -3221,7 +3221,7 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/karaoke/status", requireAuth, async (req, res) => { res.set("Cache-Control", "no-store").json({ online: isBoxOnline(String(await rebornCompanyId(req))) }); });
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: req.query.gender === "m" || req.query.gender === "f" ? req.query.gender : "", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
   });
   app.get("/api/reborn/karaoke/singer-songs", requireAuth, async (req, res) => {
