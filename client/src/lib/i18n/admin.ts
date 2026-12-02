@@ -2002,6 +2002,7 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.inv.stockValue': { en: "Stock value", zh: "库存价值", id: "Nilai stok" },
   'admin.inv.retailValue': { en: "Retail value", zh: "零售价值", id: "Nilai jual" },
   'admin.inv.units': { en: "Units", zh: "件数", id: "Unit" },
+  'admin.inv.outOfStock': { en: "Out of stock: {n}", zh: "缺货：{n}", id: "Stok habis: {n}" },
   'admin.inv.lowItems': { en: "{n} low-stock item(s)", zh: "{n} 件商品库存不足", id: "{n} item stok menipis" },
   'admin.inv.low': { en: "LOW", zh: "不足", id: "MENIPIS" },
   'admin.inv.notInPos': { en: "NOT IN POS", zh: "不在收银台", id: "TIDAK DI KASIR" },

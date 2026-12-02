@@ -3292,7 +3292,10 @@ function Inventory() {
   const [query, setQuery] = useState("");
   const [stockKind, setStockKind] = useState<MenuKind | "">(""); // food, drinks or other: what the list shows and prints
   const byIndustry = industry ? allItems.filter((i) => deptHas(i.department, industry)) : allItems;
-  const items = stockListOf(byIndustry.filter((i) => matchesSearch(`${i.name} ${i.category} ${(i.suppliers || []).join(" ")}`, query)), stockKind);
+  const [onlyOut, setOnlyOut] = useState(false); // only the items that are out of stock (0 or less)
+  const listed = stockListOf(byIndustry.filter((i) => matchesSearch(`${i.name} ${i.category} ${(i.suppliers || []).join(" ")}`, query)), stockKind);
+  const outCount = listed.filter((i) => Number(i.stock) <= 0).length; // out of stock among what the industry / search / kind chips show
+  const items = onlyOut ? listed.filter((i) => Number(i.stock) <= 0) : listed;
   const cats = Array.from(new Set(items.map((i) => i.category)));
   const totals = industry
     ? items.reduce((a, it) => ({ units: a.units + it.stock, cost: a.cost + it.stockValue, retail: a.retail + it.retailValue, low: a.low + (it.low ? 1 : 0) }), { units: 0, cost: 0, retail: 0, low: 0 })
@@ -3326,6 +3329,7 @@ function Inventory() {
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs text-white/50">{t("admin.inv.show")}</span>
         {(["", "food", "drink", "other"] as const).map((kind) => <button key={kind || "all"} type="button" onClick={() => setStockKind(kind)} aria-pressed={stockKind === kind} className={`rounded-full px-3 py-1 text-xs ${stockKind === kind ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{kind ? t(`ip.kind.${kind}`) : t("admin.c.all")}</button>)}
+        <button type="button" onClick={() => setOnlyOut(!onlyOut)} aria-pressed={onlyOut} className={`rounded-full px-3 py-1 text-xs ${onlyOut ? "bg-red-500 text-white font-bold" : "bg-red-500/10 text-red-200 border border-red-400/30"}`}>🚫 {t("admin.inv.outOfStock", { n: String(outCount) })}</button>
         <button type="button" onClick={printList} disabled={items.length === 0} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-black disabled:opacity-40">{t("admin.inv.print", { n: String(items.length) })}</button>
       </div>
       <div className="flex items-center gap-2">
