@@ -36,6 +36,7 @@ const CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000; // the box's song list rarely c
 const SINGERS_PAGE = 24;
 const NEW_SONGS_MAX = 150; // how far back from the end of the box's list "New songs" goes
 // Groups the box files songs under (not artists): never listed as a singer.
+const CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i; // list categories such as "Korean Songs"
 const GROUP_SINGERS = new Set(["男歌手", "女歌手", "男女对唱", "组合", "乐队", "合唱", "群星", "其他", "其它"]);
 const SINGER_SONGS_PAGE = 30;
 const NO_PHOTO = "singer_photo.png";
@@ -139,7 +140,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       for (const key of song.keys) { if (isMale) male.add(key); if (isFemale) female.add(key); }
     }
     for (const x of singers) x.gender = male.has(x.name) && !female.has(x.name) ? "m" : female.has(x.name) && !male.has(x.name) ? "f" : "";
-    popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
+    popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name) && !CATEGORY_RE.test(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
   };
   buildSingerIndex();
   const photoFor = (song) => { for (const key of song.keys) { const file = photoOf.get(key); if (file) return file; } return ""; };

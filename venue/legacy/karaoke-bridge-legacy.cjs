@@ -120,6 +120,7 @@ var SINGERS_FILE = import_node_path.default.join(import_node_path.default.dirnam
 var CATALOG_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
 var SINGERS_PAGE = 24;
 var NEW_SONGS_MAX = 150;
+var CATEGORY_RE = /(songs?|music|hits?|oldies|karaoke|歌曲|金曲|老歌|经典|热门|新歌|排行)\s*$|^(korean|japanese|english|chinese|cantonese|hokkien|indonesian|malay|thai|vietnamese)\b/i;
 var GROUP_SINGERS = /* @__PURE__ */ new Set(["\u7537\u6B4C\u624B", "\u5973\u6B4C\u624B", "\u7537\u5973\u5BF9\u5531", "\u7EC4\u5408", "\u4E50\u961F", "\u5408\u5531", "\u7FA4\u661F", "\u5176\u4ED6", "\u5176\u5B83"]);
 var SINGER_SONGS_PAGE = 30;
 var NO_PHOTO = "singer_photo.png";
@@ -216,7 +217,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
     }
     for (const x of singers) x.gender = male.has(x.name) && !female.has(x.name) ? "m" : female.has(x.name) && !male.has(x.name) ? "f" : "";
-    popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
+    popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name) && !CATEGORY_RE.test(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
   };
   buildSingerIndex();
   const photoFor = (song) => {
