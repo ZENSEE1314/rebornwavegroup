@@ -56,6 +56,7 @@ interface PayableEdit { supplier: string; invoiceNo: string; dueDate: string; am
 function PayableEditor({ bill, hideDueDate, itemNames, supplierNames, isSaving, onSave, onCancel }: { bill: Payable; hideDueDate?: boolean; itemNames: string[]; supplierNames: string[]; isSaving: boolean; onSave: (body: any) => void; onCancel: () => void }) {
   const { t } = useTranslation();
   const hasLines = bill.kind === "stock";
+  const [photoUrl, setPhotoUrl] = useState(""); // a new receipt photo: added, or replacing the one the bill has
   const [form, setForm] = useState<PayableEdit>({
     supplier: bill.supplier || "", invoiceNo: bill.invoiceNo || "", dueDate: bill.dueDate || "", amount: String(Number(bill.amount)),
     items: bill.items.map((item) => ({ name: item.name, qty: String(item.qty) })),
@@ -63,7 +64,7 @@ function PayableEditor({ bill, hideDueDate, itemNames, supplierNames, isSaving, 
   const sameName = (typed: string, known: string[]) => known.find((name) => name.trim().toLowerCase() === typed.trim().toLowerCase()); // a name typed with other capitals is the same thing: use the saved spelling
   const setItem = (index: number, patch: Partial<{ name: string; qty: string }>) => setForm({ ...form, items: form.items.map((item, i) => (i === index ? { ...item, ...patch } : item)) });
   const save = () => onSave({
-    supplier: form.supplier, invoiceNo: form.invoiceNo, dueDate: form.dueDate, amount: Number(form.amount),
+    supplier: form.supplier, invoiceNo: form.invoiceNo, dueDate: form.dueDate, amount: Number(form.amount), photoUrl: photoUrl || undefined,
     ...(hasLines ? { items: form.items.filter((item) => item.name.trim()).map((item) => ({ name: item.name, qty: Number(item.qty) })) } : {}),
   });
   return (
@@ -88,6 +89,7 @@ function PayableEditor({ bill, hideDueDate, itemNames, supplierNames, isSaving, 
           <p className="text-[10px] text-white/40">{t("ex.pay.stockNote")}</p>
         </div>
       )}
+      <ImageUpload value={photoUrl} onChange={setPhotoUrl} label={t(bill.hasPhoto ? "ar.replacePhoto" : "ar.addPhoto")} output="jpeg" maxDim={PHOTO_MAX_DIM} quality={PHOTO_QUALITY} />
       <div className="flex gap-2">
         <button type="button" onClick={save} disabled={isSaving} className="min-h-[40px] rounded-lg bg-amber-400 px-4 text-xs font-bold text-black disabled:opacity-40">{t("ex.pay.save")}</button>
         <button type="button" onClick={onCancel} className="min-h-[40px] rounded-lg bg-white/10 px-4 text-xs">{t("ex.cancelEdit")}</button>
@@ -554,7 +556,7 @@ export default function ExpensesPanel({ startWith = "" }: { startWith?: string }
                   )}
                   {editingReceipt === delivery.id && (
                     <PayableEditor hideDueDate itemNames={knownItemNames} supplierNames={knownSupplierNames} isSaving={editReceipt.isPending} onCancel={() => setEditingReceipt(null)} onSave={(body) => editReceipt.mutate({ id: delivery.id, body })}
-                      bill={{ id: delivery.id, kind: "stock", supplier: delivery.supplier || "", invoiceNo: delivery.invoiceNo || "", amount: delivery.amount, dueDate: null, isOverdue: false, dupKey: "", items: (delivery.items || []).map((line) => ({ name: line.name, qty: line.qty, unitCost: null })) }} />
+                      bill={{ id: delivery.id, hasPhoto: delivery.hasPhoto, kind: "stock", supplier: delivery.supplier || "", invoiceNo: delivery.invoiceNo || "", amount: delivery.amount, dueDate: null, isOverdue: false, dupKey: "", items: (delivery.items || []).map((line) => ({ name: line.name, qty: line.qty, unitCost: null })) }} />
                   )}
                 </div>
               ))}

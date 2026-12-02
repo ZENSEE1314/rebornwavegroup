@@ -37,7 +37,7 @@ function Detail({ group, scope }: { group: ReportGroup; scope: string }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [photo, setPhoto] = useState<{ id: number; url: string | null } | null>(null);
-  const [editing, setEditing] = useState<{ id: number; amount: string; note: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: number; amount: string; note: string; photoUrl?: string } | null>(null);
   const [search, setSearch] = useState("");
   const [searched, setSearched] = useState("");
   const [payFilter, setPayFilter] = useState<"all" | "paid" | "unpaid">("all");
@@ -46,8 +46,8 @@ function Detail({ group, scope }: { group: ReportGroup; scope: string }) {
   const url = `/api/reborn/admin/accounting/report-lines?group=${group}${scope ? `&${scope}` : ""}${searched ? `&q=${encodeURIComponent(searched)}` : ""}${payFilter !== "all" ? `&pay=${payFilter}` : ""}${noPhotoOnly ? "&photo=none" : ""}`;
   const { data } = useQuery<Drill>({ queryKey: [url], queryFn: () => apiRequest("GET", url).then((r) => r.json()) });
   const saveEdit = useMutation({
-    mutationFn: (v: { id: number; amount: number; note: string }) => apiRequest("PATCH", `/api/reborn/admin/accounting/ledger/${v.id}`, { amount: v.amount, note: v.note }).then(async (r) => { const body = await r.json().catch(() => ({})); if (!r.ok) throw new Error(body.message || "Failed"); return body; }),
-    onSuccess: () => { toast({ title: t("ar.edited") }); setEditing(null); qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/reborn/admin/accounting") }); },
+    mutationFn: (v: { id: number; amount: number; note: string; photoUrl?: string }) => apiRequest("PATCH", `/api/reborn/admin/accounting/ledger/${v.id}`, { amount: v.amount, note: v.note, photoUrl: v.photoUrl }).then(async (r) => { const body = await r.json().catch(() => ({})); if (!r.ok) throw new Error(body.message || "Failed"); return body; }),
+    onSuccess: () => { toast({ title: t("ar.edited") }); setEditing(null); setPhoto(null); qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/reborn/admin/accounting") }); },
     onError: (e: any) => toast({ title: t("admin.c.failed"), description: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
   });
   const receiptIds = new Set((data?.lines ?? []).filter((line) => line.refType === "receipt").map((line) => line.id));
@@ -174,9 +174,10 @@ function Detail({ group, scope }: { group: ReportGroup; scope: string }) {
             <div className="mt-1.5 space-y-1.5 rounded-lg border border-sky-400/30 bg-black/30 p-2">
               <label className="block text-[10px] text-white/50">{t("admin.acc.amount")}<input type="number" inputMode="decimal" min={0} value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} className={field + " mt-0.5 w-full"} /></label>
               <label className="block text-[10px] text-white/50">{t("admin.acc.note")}<input value={editing.note} onChange={(e) => setEditing({ ...editing, note: e.target.value })} className={field + " mt-0.5 w-full"} /></label>
+              <ImageUpload value={editing.photoUrl || ""} onChange={(photoUrl) => setEditing({ ...editing, photoUrl })} label={t(line.hasPhoto ? "ar.replacePhoto" : "ar.addPhoto")} output="jpeg" maxDim={1600} quality={0.85} />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setEditing(null)} className="min-h-[40px] rounded-lg bg-white/10 px-3 text-xs">{t("admin.c.cancel")}</button>
-                <button type="button" disabled={saveEdit.isPending || !(Number(editing.amount) > 0)} onClick={() => saveEdit.mutate({ id: line.id, amount: Number(editing.amount), note: editing.note })} className="min-h-[40px] rounded-lg bg-amber-400 px-4 text-xs font-bold text-black disabled:opacity-40">{t("admin.c.save")}</button>
+                <button type="button" disabled={saveEdit.isPending || !(Number(editing.amount) > 0)} onClick={() => saveEdit.mutate({ id: line.id, amount: Number(editing.amount), note: editing.note, photoUrl: editing.photoUrl || undefined })} className="min-h-[40px] rounded-lg bg-amber-400 px-4 text-xs font-bold text-black disabled:opacity-40">{t("admin.c.save")}</button>
               </div>
             </div>
           )}

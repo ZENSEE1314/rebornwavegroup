@@ -7314,6 +7314,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     return receiptNote({ supplier: p.supplier, invoiceNo: p.invoiceNo, date: p.date }, saved);
   };
+  // A receipt photo sent with an edit: it is added to a line that has none, or replaces the old one. "" = no photo sent.
+  const receiptPhotoOf = (value: unknown) => (typeof value === "string" && value.startsWith("data:image/") && value.length <= MAX_EXPENSE_PHOTO_LENGTH ? value : "");
+  // The Expenses list shows an upload's own copy of the photo, so both are changed together.
+  const setLinePhoto = async (tx: any, cid: number, line: typeof ledgerEntries.$inferSelect, photoUrl: string) => {
+    await tx.update(ledgerEntries).set({ photoUrl }).where(eq(ledgerEntries.id, line.id));
+    if (line.refType === "expense_upload" && Number(line.refId) > 0) await tx.update(expenseUploads).set({ photoUrl }).where(and(eq(expenseUploads.id, Number(line.refId)), eq(expenseUploads.companyId, cid)));
+  };
   app.post("/api/reborn/expenses/payables/:id/edit", requireExpenses(async (req, res) => {
     const userId = getUserId(req)!;
     const role = await adminRole(userId);
@@ -7340,6 +7347,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       } else if (ledger) {
         await tx.update(ledgerEntries).set({ amount: String(amount) }).where(eq(ledgerEntries.id, ledger.id));
       }
+      const photoUrl = receiptPhotoOf(req.body?.photoUrl);
+      if (ledger && photoUrl) await setLinePhoto(tx, cid, ledger, photoUrl);
       await tx.update(supplierPayables).set({ supplier: supplier || null, invoiceNo: invoiceNo || null, amount: String(amount), dueDate, note }).where(eq(supplierPayables.id, bill.id));
     });
     await logAdmin(req, { targetType: "payable", targetId: String(bill.id), action: "payable_edit", entityType: "accounting", oldValues: { supplier: bill.supplier, invoiceNo: bill.invoiceNo, amount: bill.amount, dueDate: bill.dueDate }, newValues: { supplier, invoiceNo, amount, dueDate }, description: `Unpaid bill #${bill.id} edited${wantsLines ? ` (${lines.size} item lines)` : ""}` });
@@ -7505,7 +7514,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const userId = getUserId(req)!;
     await db.transaction(async (tx) => {
       const note = parsed && "lines" in parsed ? await rewriteReceiptLines(tx, { cid, userId, ledgerNote: row.note, supplier, invoiceNo, date: head.date, lines: parsed.lines, label: `Receipt #${row.id} edited` }) : row.note;
-      await tx.update(ledgerEntries).set({ amount: String(amount), note }).where(eq(ledgerEntries.id, row.id));
+      const photoUrl = receiptPhotoOf(req.body?.photoUrl);
+      await tx.update(ledgerEntries).set({ amount: String(amount), note, ...(photoUrl ? { photoUrl } : {}) }).where(eq(ledgerEntries.id, row.id));
       await tx.update(supplierPayables).set({ amount: String(amount) }).where(and(eq(supplierPayables.ledgerEntryId, row.id), eq(supplierPayables.status, "unpaid")));
       if (parsed) await tx.update(supplierPayables).set({ supplier: supplier || null, invoiceNo: invoiceNo || null, note }).where(and(eq(supplierPayables.ledgerEntryId, row.id), inArray(supplierPayables.status, ["unpaid", "paid"])));
     });
@@ -7803,10 +7813,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       patch.amount = String(amount);
     }
     if (typeof req.body?.note === "string") patch.note = req.body.note.trim().slice(0, 500) || null;
-    if (typeof req.body?.photoUrl === "string" && req.body.photoUrl.startsWith("data:image/") && req.body.photoUrl.length <= MAX_EXPENSE_PHOTO_LENGTH) patch.photoUrl = req.body.photoUrl; // the invoice / receipt of a line that has none
+    if (receiptPhotoOf(req.body?.photoUrl)) patch.photoUrl = req.body.photoUrl; // the invoice / receipt photo: added, or replacing the old one
     if (Object.keys(patch).length === 0) return res.status(400).json({ message: tr(req, { en: "Nothing to change", zh: "没有可修改的内容", id: "Tidak ada yang diubah" }) });
     await db.transaction(async (tx) => {
       await tx.update(ledgerEntries).set(patch).where(eq(ledgerEntries.id, row.id));
+      if (patch.photoUrl) await setLinePhoto(tx, cid, row, patch.photoUrl);
       // An expense upload keeps the same amount as its line, so Expenses and the reports agree.
       if (row.refType === "expense_upload" && patch.amount !== undefined && Number(row.refId) > 0) await tx.update(expenseUploads).set({ amount: patch.amount }).where(and(eq(expenseUploads.id, Number(row.refId)), eq(expenseUploads.companyId, cid)));
     });
