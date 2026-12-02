@@ -3718,6 +3718,10 @@ export function registerRebornRoutes(app: Express) {
     const { mainAdminPassword, ...settings } = await getSettings();
     res.json({ ...settings, mainAdminPassword: "", mainAdminPasswordSet: !!mainAdminPassword });
   }));
+  // Every table of the venue (booking areas + the extra tables of Admin › QR codes), so the "Songs by table" board lists them all, with or without songs.
+  app.get("/api/reborn/admin/song-tables", requireStaff(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json({ tables: (await venueTables()).map((t) => ({ label: t.label, area: t.area })) });
+  }));
   app.post("/api/reborn/admin/song-queue/switches", requireStaff(async (req, res) => {
     if (typeof req.body?.tables === "boolean") await setSongSwitch(SONG_TABLES_KEY, req.body.tables);
     if (typeof req.body?.system === "boolean") await setSongSwitch(SONG_SYSTEM_KEY, req.body.system);

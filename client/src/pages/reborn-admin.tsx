@@ -1424,11 +1424,14 @@ function SongRequests() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/song-requests"] }); },
     onError: fail,
   });
+  const { data: venueTables } = useQuery<{ tables: Array<{ label: string; area: string }> }>({ queryKey: ["/api/reborn/admin/song-tables"], queryFn: () => apiRequest("GET", "/api/reborn/admin/song-tables").then((r) => r.json()), staleTime: 60000 });
+  // Every table of the venue first (empty ones too), then any other table label that has songs.
   const byTable = useMemo(() => {
     const groups = new Map<string, any[]>();
-    for (const r of all) groups.set(r.table || t("admin.req.noTable"), [...(groups.get(r.table || t("admin.req.noTable")) || []), r]);
+    for (const x of venueTables?.tables || []) groups.set(x.label, []);
+    for (const r of all) { const key = r.table || t("admin.req.noTable"); groups.set(key, [...(groups.get(key) || []), r]); }
     return Array.from(groups.entries());
-  }, [all, t]);
+  }, [all, venueTables, t]);
   const voiceTag = (r: any) => (r.vocal === "original" ? `🎤 ${t("vn.song.vocalOriginal")}` : `🎶 ${t("vn.song.vocalKaraoke")}`);
   const playing = all.find((r) => r.playing);
   const rows = all.filter((r) => !r.playing);
@@ -1492,8 +1495,8 @@ function SongRequests() {
           {byTable.map(([table, list]) => (
             <div key={table} className={`rounded-xl border p-2 ${tablesOn ? "border-amber-400/30 bg-amber-400/10" : "border-white/10 bg-white/5 opacity-50"}`}>
               <p className="flex items-center justify-between text-xs font-bold text-amber-200"><span className="truncate">{t("admin.req.table", { t: table })}</span><span>{list.length}</span></p>
-              <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{list.map((r) => <p key={r.id} className="truncate">{r.playing ? "🎤" : `${r.position ?? "?"}.`} {r.title}</p>)}</div>
-              {table !== t("admin.req.noTable") && <button type="button" onClick={() => cancelGroup.mutate({ table })} className="mt-1 text-[10px] text-white/50 underline">{t("admin.req.cancelTable", { t: table })}</button>}
+              <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px] text-white/80">{list.length ? list.map((r) => <p key={r.id} className="truncate">{r.playing ? "🎤" : `${r.position ?? "?"}.`} {r.title}</p>) : <p className="text-white/40">{t("admin.req.tableEmpty")}</p>}</div>
+              {list.length > 0 && table !== t("admin.req.noTable") && <button type="button" onClick={() => cancelGroup.mutate({ table })} className="mt-1 text-[10px] text-white/50 underline">{t("admin.req.cancelTable", { t: table })}</button>}
             </div>
           ))}
         </div>

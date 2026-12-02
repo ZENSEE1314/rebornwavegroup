@@ -1678,6 +1678,7 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.req.switchesNote': { en: "Table songs ON = every table's songs join the queue. Song system songs ON = songs ordered on the box itself count as one more table: at most {n} stay, the rest are taken off the box. OFF = those songs are not allowed (table songs OFF also refuses new requests).", zh: "桌台点歌开 = 所有桌台的歌曲加入队列。点歌系统点歌开 = 在包厢上点的歌算作一桌：最多保留 {n} 首，其余会从包厢删除。关 = 不允许这类歌曲（桌台点歌关也会拒绝新的点歌）。", id: "Lagu meja ON = lagu semua meja masuk antrean. Lagu sistem ON = lagu yang dipesan di box dihitung seperti satu meja: maksimal {n} tersisa, sisanya dihapus dari box. OFF = lagu itu tidak diizinkan (lagu meja OFF juga menolak permintaan baru)." },
   'admin.req.byTable': { en: "Songs by table", zh: "按桌台查看歌曲", id: "Lagu per meja" },
   'admin.req.songSystem': { en: "Song system", zh: "点歌系统", id: "Sistem lagu" },
+  'admin.req.tableEmpty': { en: "No songs", zh: "没有歌曲", id: "Tidak ada lagu" },
   'admin.req.noTable': { en: "No table", zh: "无桌台", id: "Tanpa meja" },
   'admin.req.onSystemEmpty': { en: "Nothing waiting on the system (songs ordered there by hand show here).", zh: "系统上没有等待的歌曲（在系统上手动点的歌会显示在这里）。", id: "Tidak ada yang menunggu di sistem (lagu yang dipesan manual di sana tampil di sini)." },
   'admin.rqr.title': { en: "QR code on the customer receipt", zh: "顾客小票上的二维码", id: "Kode QR di struk pelanggan" },

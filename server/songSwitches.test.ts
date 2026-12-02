@@ -14,3 +14,8 @@ test("Admin › Requests has the two switches and a box per table plus the song 
   assert.match(admin, /admin\.req\.systemSongs/);
   assert.match(admin, /admin\.req\.byTable/);
 });
+test("the by-table board lists every venue table, even with no songs", () => {
+  assert.match(server, /\/api\/reborn\/admin\/song-tables/);
+  assert.match(admin, /for \(const x of venueTables\?\.tables \|\| \[\]\) groups\.set\(x\.label, \[\]\)/);
+  assert.match(admin, /admin\.req\.tableEmpty/);
+});
