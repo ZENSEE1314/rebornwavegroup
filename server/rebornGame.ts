@@ -54,6 +54,7 @@ import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
+import { toUnits, unitsOfPack } from "../shared/boxUnits";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
@@ -5416,11 +5417,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const reason = String(req.body?.reason || "").trim();
     const [it] = await db.select().from(posTicketItems).where(eq(posTicketItems.id, id));
     if (!it) return res.status(404).json({ message: tr(req, { en: "Item not found", zh: "找不到该品项", id: "Item tidak ditemukan" }) });
-    if (!GONE_ITEM.includes(it.status) && it.productId) {
+    // The line is taken off first: only the request that really took it off gives the stock back.
+    const taken = it.source === "app"
+      ? await db.update(posTicketItems).set({ status: "rejected", rejectReason: reason || "Removed by staff" }).where(and(eq(posTicketItems.id, id), eq(posTicketItems.status, it.status), ne(posTicketItems.status, "rejected"))).returning()
+      : await db.delete(posTicketItems).where(eq(posTicketItems.id, id)).returning();
+    if (taken.length && !GONE_ITEM.includes(it.status) && it.productId) {
       await moveStock(it.productId, it.qty, "adjustment", `Removed item #${id}`, getUserId(req)!);
     }
-    if (it.source === "app") await db.update(posTicketItems).set({ status: "rejected", rejectReason: reason || "Removed by staff" }).where(eq(posTicketItems.id, id));
-    else await db.delete(posTicketItems).where(eq(posTicketItems.id, id));
     await recalcTicket(it.orderId);
     await logAdmin(req, { targetType: "pos_item", targetId: id, action: "remove", entityType: "order", description: `Removed ${it.qty}× "${it.name}" (ordered by ${it.addedByName || "?"})${reason ? ` (${reason})` : ""}` });
     res.json({ message: reason ? tr(req, { en: "Removed: {r}", zh: "已移除：{r}", id: "Dihapus: {r}" }, { r: reason }) : tr(req, { en: "Item removed", zh: "品项已移除", id: "Item dihapus" }) });
@@ -5656,11 +5659,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const id = Number(req.params.id);
     const [o] = await db.select().from(posTickets).where(eq(posTickets.id, id));
     if (!o || o.status !== "open") return res.status(400).json({ message: tr(req, { en: "Order not open", zh: "该订单未开启", id: "Pesanan tidak terbuka" }) });
+    // The bill is closed first: only the request that really cancelled it gives the stock back.
+    const [claimed] = await db.update(posTickets).set({ status: "cancelled" }).where(and(eq(posTickets.id, id), eq(posTickets.status, "open"))).returning();
+    if (!claimed) return res.status(400).json({ message: tr(req, { en: "Order not open", zh: "该订单未开启", id: "Pesanan tidak terbuka" }) });
     const items = await db.select().from(posTicketItems).where(eq(posTicketItems.orderId, id));
     for (const it of items) if (it.productId && !GONE_ITEM.includes(it.status)) { // rejected items were already returned; lost ones are gone for good
       await moveStock(it.productId, it.qty, "order_cancel", `Cancelled ${o.orderNo}`, getUserId(req)!);
     }
-    await db.update(posTickets).set({ status: "cancelled" }).where(eq(posTickets.id, id));
     await logAdmin(req, { targetType: "pos_order", targetId: id, action: "cancel", entityType: "order", description: `Cancelled ${o.orderNo}, stock restored` });
     res.json({ message: tr(req, { en: "Order cancelled, stock restored", zh: "订单已取消，库存已恢复", id: "Pesanan dibatalkan, stok dikembalikan" }) });
   }));
@@ -6286,6 +6291,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
           if (line.productId) {
             [product] = await tx.select().from(posProducts).where(and(eq(posProducts.id, line.productId), eq(posProducts.companyId, cid)));
             if (!product) throw new Error("missing");
+            if (unitsOfPack(product)) {
+              if (line.packSize <= 1) line.packSize = unitsOfPack(product);
+              [product] = await tx.select().from(posProducts).where(and(eq(posProducts.id, product.bundleItemId), eq(posProducts.companyId, cid)));
+              if (!product) throw new Error("missing");
+            }
           } else {
             // A new item: kept in the inventory with its supplier, phone, pack size and cost, hidden from the POS until the admin gives it a selling price.
             [product] = await tx.insert(posProducts).values({ companyId: cid, name: line.name, category: "General", price: "0", cost: String(eachCost(line)), stock: 0,
@@ -7264,7 +7274,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const PAYABLE_MAX_LINES = 100;
   const PAYABLE_MAX_UNITS = 100000;
   const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/;
-  type ReceiptLines = Map<string, { name: string; qty: number; unitCost?: number }>; // unitCost: only when the price of one was corrected
+  type ReceiptLines = Map<string, { name: string; qty: number; unitCost?: number; isInUnits?: boolean }>; // unitCost: only when the price of one was corrected; isInUnits: the quantity was already worked out from boxes
   const readReceiptLines = (req: Request, raw: unknown[]): { lines: ReceiptLines } | { error: string } => {
     const lines: ReceiptLines = new Map();
     for (const item of raw.slice(0, PAYABLE_MAX_LINES) as any[]) {
@@ -7275,7 +7285,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       const key = name.toLowerCase();
       const price = Number(item?.unitCost);
       const unitCost = Number.isFinite(price) && price > 0 && price <= MAX_EXPENSE_AMOUNT ? price : lines.get(key)?.unitCost;
-      lines.set(key, { name, qty: (lines.get(key)?.qty || 0) + qty, ...(unitCost ? { unitCost } : {}) });
+      lines.set(key, { name, qty: (lines.get(key)?.qty || 0) + qty, ...(unitCost ? { unitCost } : {}), isInUnits: item?.isInUnits === true });
     }
     if (!lines.size) return { error: tr(req, { en: "A stock bill needs at least one item", zh: "进货账单至少需要一个品项", id: "Tagihan stok butuh minimal satu item" }) };
     return { lines };
@@ -7287,6 +7297,20 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const movesOfReceipt = (head: string) => sql`(${stockMovements.note} = ${head} OR ${stockMovements.note} LIKE ${`${escapeLike(head)} · %`})`;
   // Two receipts with the same heading share their stock records: then neither can be told apart.
   const receiptsHeaded = async (tx: any, head: string): Promise<number> => (head ? (await tx.select({ id: ledgerEntries.id }).from(ledgerEntries).where(and(eq(ledgerEntries.refType, "receipt"), sql`${ledgerEntries.note} LIKE ${`${escapeLike(head)}:%`}`))).length : 0);
+  // A line put on a pack item ("24 x Beer") is moved to the single item it is made of: only that holds stock.
+  const inSingleItems = (lines: ReceiptLines, products: { id: number; name: string; bundleItemId: number | null; bundleQty: number | null }[]): ReceiptLines => {
+    const result: ReceiptLines = new Map();
+    for (const [key, line] of Array.from(lines.entries())) {
+      const pack = products.find((product) => product.name.trim().toLowerCase() === key);
+      const units = unitsOfPack(pack);
+      const single = units ? products.find((product) => product.id === pack!.bundleItemId) : undefined;
+      const moved = single ? { ...line, name: single.name, ...(line.isInUnits ? {} : toUnits(line.qty, units, line.unitCost)) } : line;
+      const target = single ? single.name.trim().toLowerCase() : key;
+      const already = result.get(target);
+      result.set(target, already ? { ...moved, qty: already.qty + moved.qty, unitCost: moved.unitCost ?? already.unitCost } : moved);
+    }
+    return result;
+  };
   const rewriteReceiptLines = async (tx: any, p: { cid: number; userId: string; ledgerNote: string | null; supplier: string; invoiceNo: string; date: string; lines: ReceiptLines; label: string }): Promise<string> => {
     const { body: oldNote, suffix: paidSuffix } = splitPaidSuffix(p.ledgerNote);
     const oldHead = oldNote.split(": ")[0];
@@ -7295,8 +7319,9 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       const key = line.name.trim().toLowerCase();
       before.set(key, (before.get(key) || 0) + Math.round(line.qty));
     }
-    const products = await tx.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock, cost: posProducts.cost }).from(posProducts).where(eq(posProducts.companyId, p.cid));
+    const products = await tx.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock, cost: posProducts.cost, bundleItemId: posProducts.bundleItemId, bundleQty: posProducts.bundleQty }).from(posProducts).where(eq(posProducts.companyId, p.cid));
     const productByName = new Map<string, { id: number; name: string; stock: number }>(products.map((product: any) => [product.name.trim().toLowerCase(), product]));
+    const wanted = inSingleItems(p.lines, products);
     const newHead = `Receipt${p.invoiceNo ? ` ${p.invoiceNo}` : ""}${p.supplier ? ` from ${p.supplier}` : ""}${p.date ? ` (${p.date})` : ""}`;
     const copies = await receiptsHeaded(tx, oldHead);
     const oldMoves = oldHead && copies <= 1 ? await tx.select().from(stockMovements).where(and(eq(stockMovements.companyId, p.cid), eq(stockMovements.reason, "stock_in"), movesOfReceipt(oldHead))) : [];
@@ -7308,7 +7333,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     if (hasMoves) await tx.delete(stockMovements).where(inArray(stockMovements.id, oldMoves.map((move: any) => move.id)));
     const saved: { name: string; qty: number }[] = [];
-    for (const [key, line] of Array.from(p.lines.entries())) {
+    for (const [key, line] of Array.from(wanted.entries())) {
       let product = productByName.get(key);
       if (!product) {
         const [made] = await tx.insert(posProducts).values({ companyId: p.cid, name: line.name, category: "General", price: "0", cost: "0", stock: 0, supplierName: p.supplier || null, active: true, posVisible: false }).returning();
@@ -7326,7 +7351,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       saved.push({ name: product.name, qty: line.qty });
     }
     for (const [key, units] of Array.from(before.entries())) { // an item taken off the receipt: its units go back out of the stock
-      if (p.lines.has(key)) continue;
+      if (wanted.has(key)) continue;
       const product = productByName.get(key);
       if (!product) continue;
       await tx.update(posProducts).set({ stock: sql`GREATEST(0, ${posProducts.stock} - ${units})` }).where(eq(posProducts.id, product.id));

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { toUnits } from "@shared/boxUnits";
 
 import { ImageUpload } from "@/components/ImageUpload";
 import { useToast } from "@/hooks/use-toast";
@@ -16,14 +17,18 @@ const LABEL = "block text-[10px] text-white/50";
 
 interface SavedItem { name: string; qty: number; unitCost: number | null }
 interface Receipt { supplier: string; invoiceNo: string; items: SavedItem[] }
-interface Row { name: string; qty: string; unitCost: string; savedCost: string }
+// `unitsInOne`: how many single units one of `qty` holds (24 for a box); the price is then the price of one box.
+interface Row { name: string; qty: string; unitsInOne: string; unitCost: string; savedCost: string }
 
 interface Props { id: number; amount: number; hasPhoto: boolean; onSaved: () => void; onCancel: () => void }
 
 const toRow = (item: SavedItem): Row => {
   const cost = item.unitCost === null ? "" : String(item.unitCost);
-  return { name: item.name, qty: String(item.qty), unitCost: cost, savedCost: cost };
+  return { name: item.name, qty: String(item.qty), unitsInOne: "1", unitCost: cost, savedCost: cost };
 };
+
+const inUnits = (row: Row) => toUnits(Number(row.qty) || 0, Number(row.unitsInOne) || 1, Number(row.unitCost) || undefined);
+const isBoxed = (row: Row) => Number(row.unitsInOne) > 1;
 
 // A stock receipt edited item by item: what was bought, how many and the price of one. The stock moves by the difference.
 export function ReceiptItemsEditor(props: Props) {
@@ -53,7 +58,7 @@ function ReceiptForm({ id, amount, hasPhoto, onSaved, onCancel, receipt, label }
     mutationFn: () => apiRequest("POST", `${RECEIPTS}/${id}/edit`, {
       supplier, invoiceNo, amount: Number(total), photoUrl: photoUrl || undefined,
       // A price is sent only when it was changed, so an untouched delivery keeps exactly what it cost.
-      items: filled.map((row) => ({ name: row.name.trim(), qty: Number(row.qty), unitCost: row.unitCost !== row.savedCost ? Number(row.unitCost) : undefined })),
+      items: filled.map((row) => ({ name: row.name.trim(), qty: inUnits(row).qty, isInUnits: isBoxed(row), unitCost: isBoxed(row) || row.unitCost !== row.savedCost ? inUnits(row).unitCost : undefined })),
     }).then((r) => r.json()),
     onSuccess: (d: { message: string }) => { toast({ title: d.message }); onSaved(); },
     onError: (e: Error) => { toast({ title: t("admin.c.failed"), description: e.message.replace(/^\d{3}:\s*/, ""), variant: "destructive" }); },
@@ -70,13 +75,15 @@ function ReceiptForm({ id, amount, hasPhoto, onSaved, onCancel, receipt, label }
         <div key={index} className="flex flex-wrap items-end gap-1.5 border-b border-white/5 pb-1.5">
           <label className={LABEL + " min-w-[12rem] flex-1"}>{t("ex.pay.itemName")}<input list={ITEM_NAMES_ID} value={row.name} onChange={(e) => setRow(index, { name: e.target.value })} className={FIELD} /></label>
           <label className={LABEL + " w-20"}>{t("ex.pay.qty")}<input type="number" inputMode="numeric" min={1} value={row.qty} onChange={(e) => setRow(index, { qty: e.target.value })} className={FIELD} /></label>
+          <label className={LABEL + " w-24"}>{t("ar.items.unitsInOne")}<input type="number" inputMode="numeric" min={1} value={row.unitsInOne} onChange={(e) => setRow(index, { unitsInOne: e.target.value })} className={FIELD} /></label>
           <label className={LABEL + " w-32"}>{t("ar.items.each")}<input type="number" inputMode="decimal" min={0} value={row.unitCost} onChange={(e) => setRow(index, { unitCost: e.target.value })} className={FIELD} /></label>
           <span className="w-28 pb-2 text-right text-xs tabular-nums text-amber-200">{money((Number(row.qty) || 0) * (Number(row.unitCost) || 0))}</span>
           <button type="button" aria-label={t("ex.pay.removeItem")} onClick={() => setRows(rows.filter((_, i) => i !== index))} className="min-h-[40px] rounded-lg bg-white/10 px-3 text-red-200">✕</button>
+          {isBoxed(row) && <p className="w-full text-[11px] font-bold text-emerald-300">{t("ar.items.units", { units: inUnits(row).qty, price: money(inUnits(row).unitCost ?? 0) })}</p>}
           {!!row.name.trim() && products.length > 0 && !known.has(row.name.trim().toLowerCase()) && <p className="w-full text-[10px] text-amber-300">{t("ar.items.new")}</p>}
         </div>
       ))}
-      <button type="button" onClick={() => setRows([...rows, { name: "", qty: "1", unitCost: "", savedCost: "" }])} className="min-h-[40px] rounded-lg bg-white/10 px-3 text-xs font-bold text-cyan-200">+ {t("ex.pay.addItem")}</button>
+      <button type="button" onClick={() => setRows([...rows, { name: "", qty: "1", unitsInOne: "1", unitCost: "", savedCost: "" }])} className="min-h-[40px] rounded-lg bg-white/10 px-3 text-xs font-bold text-cyan-200">+ {t("ex.pay.addItem")}</button>
       <div className="flex flex-wrap items-end gap-2">
         <label className={LABEL + " w-44"}>{t("admin.acc.amount")}<input type="number" inputMode="decimal" min={0} value={total} onChange={(e) => setTotal(e.target.value)} className={FIELD} /></label>
         {isPriced && Math.round(itemsTotal) !== Math.round(Number(total)) && <button type="button" onClick={() => setTotal(String(Math.round(itemsTotal)))} className="min-h-[40px] rounded-lg bg-amber-400/20 px-3 text-xs font-bold text-amber-200">{t("ar.items.useTotal", { total: money(itemsTotal) })}</button>}
