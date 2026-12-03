@@ -1336,3 +1336,4 @@ eborn-venue-pack.
 - Signed out, staff pages (`STAFF_PAGES` in client/src/App.tsx: /pos, /kitchen, /reborn-admin ...) redirect to the login and come back after it; a new signed-in-only page belongs in that list or the signed-out member list.
 - WhatsApp sign-up email step: any wording that says there is no email (`shared/noEmail.ts`) skips it and makes the account on the member's WhatsApp number.
 - Stock is counted in single units: the receipt editor has "Units in 1 qty" (box price → unit price), and a receipt line put on a pack item (`bundleItemId`) is booked into the single item (`shared/boxUnits.ts`). Removing a bill line or cancelling a bill claims it first, so stock is given back only once.
+- Male / female singers: the song system's two groups are the wrong way round, so the server swaps the asked gender before the bridge gets it (`shared/singerGender.ts`). Do not swap it again in the app or the bridge.

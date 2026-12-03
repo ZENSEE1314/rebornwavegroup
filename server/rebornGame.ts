@@ -55,6 +55,7 @@ import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
 import { toUnits, unitsOfPack } from "../shared/boxUnits";
+import { toBoxGender } from "../shared/singerGender";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
@@ -3244,7 +3245,7 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/karaoke/status", requireAuth, async (req, res) => { res.set("Cache-Control", "no-store").json({ online: isBoxOnline(String(await rebornCompanyId(req))) }); });
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: req.query.gender === "m" || req.query.gender === "f" ? req.query.gender : "", page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: toBoxGender(req.query.gender), page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
   });
   // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
