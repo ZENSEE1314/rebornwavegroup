@@ -27,6 +27,7 @@ import { defaultCompanyId } from "./tenant";
 import { currentTenant, homeCompanySlug, runInTenant } from "./tenantContext";
 import { inEveryDataSpace, listTenantSpaces } from "./tenantSpace";
 import { bridgeBranches, bridgeCompanies } from "@shared/schema";
+import { saysNoEmail } from "@shared/noEmail";
 import { randomInt, randomUUID } from "node:crypto";
 import { localeOf, asLang, faqIn, pick } from "./i18n";
 import { parseDateInput, yesNo, weekdayInWeek, weekdayOfIso } from "./dateParse";
@@ -1464,7 +1465,7 @@ async function handleInbound(from: string, text: string, profileName?: string) {
   if (social && (c.stage === "await_phone" || c.stage === "await_code")) return socialSignupStep(c, lang, from, body, wa, net, say);
   if (c.stage === "await_email") {
     const m = body.match(EMAIL_RE);
-    if (!m && NO_EMAIL_RE.test(body)) {
+    if (!m && (NO_EMAIL_RE.test(body) || saysNoEmail(body))) {
       // No email → sign up with the phone number; they log in with it.
       const { created } = await createMemberFromContact({ ...c, email: null } as Contact);
       const phone = localPhone(c.phone);
