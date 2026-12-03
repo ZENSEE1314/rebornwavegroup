@@ -248,6 +248,9 @@ function HomeRedirect() {
 // Member pages opened while logged out (e.g. a table QR scanned with the phone
 // camera): send them to login / sign-up and come back to the same link after.
 const AFTER_LOGIN_KEY = "reborn.afterLogin";
+// Pages the venue computers open by themselves (the POS app starts on /pos): signed out, they must ask for a login, never show "not found".
+const STAFF_PAGES = ["/pos", "/kitchen", "/reborn-admin", "/staff-feedback", "/support", "/referrals", "/my-referral", "/loyalty-program"];
+
 function LoginFirst() {
   const to = window.location.pathname + window.location.search;
   try { localStorage.setItem(AFTER_LOGIN_KEY, JSON.stringify({ to, at: Date.now() })); } catch {}
@@ -430,7 +433,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment"].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
