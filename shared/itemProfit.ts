@@ -1,5 +1,6 @@
 // Admin › Accounting › Reports › Food & drinks: what each item sold for, cost, gave away as promotion and paid as commission, split into food and drinks,
 // and each of those split again into happy hour sales and normal sales.
+import type { RunningExpenses } from "./runningExpenses";
 import { stationFor } from "./station";
 
 export const MENU_KINDS = ["food", "drink", "other"] as const;
@@ -87,7 +88,7 @@ export interface WastageReport {
 /** What the report route answers: the item report plus the wastage. */
 type ByKind = { food: number; drink: number; other: number; total: number };
 /** `deductions`: the bill discounts already taken off revenue, and the staff's daily commission already inside the commission. */
-export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport; stockBought: ByKind; deductions: { discount: ByKind; staff: ByKind } }
+export interface ItemProfitResponse extends ItemProfitReport { wastage: WastageReport; stockBought: ByKind; deductions: { discount: ByKind; staff: ByKind }; expenses: RunningExpenses }
 export interface ItemProfitReport {
   receipts: ReceiptRow[];
   sales: SaleRow[];

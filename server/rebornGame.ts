@@ -54,6 +54,7 @@ import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
+import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
 import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leaveSummary, unpaidDeduction } from "@shared/payrollLeave";
@@ -7771,6 +7772,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     res.json({ total: periodReport(lines, uploads), months: monthlyReports(lines, uploads), prizePool: await getSpinPool() });
   }));
 
+  const payrollCommissions = async (cid: number): Promise<Map<string, number>> => {
+    const result = await db.execute(sql`SELECT user_id, month, data FROM payslips WHERE company_id = ${cid}`);
+    return new Map((((result as any).rows || result) as any[]).map((slip) => [`${slip.user_id}:${slip.month}`, Number(JSON.parse(slip.data || "{}").commission) || 0]));
+  };
+
   // Food and drinks, item by item: sales, cost, promotion given and item commission paid, for a month, the last N days or everything (Reports › Food & drinks).
   const OFF_THE_BILL = ["rejected", "lost", "cancelled"];
   app.get("/api/reborn/admin/accounting/item-profit", requireAdmin(async (req, res) => {
@@ -7844,7 +7850,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       .from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
       .where(and(eq(posProducts.companyId, cid), eq(stockMovements.reason, "stock_in"), deliveredIn));
     const stockBought = stockBoughtByKind(delivered.map((row) => ({ ...row, unitCost: row.unitCost === null ? null : Number(row.unitCost) })));
-    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought, deductions });
+    const bookedIn = range ? sql`${ledgerEntries.createdAt} >= ${range.from} AND ${ledgerEntries.createdAt} < ${range.to}` : since ? sql`${ledgerEntries.createdAt} >= ${since}` : sql`TRUE`;
+    const booked = await db.select(LEDGER_LIGHT).from(ledgerEntries).where(and(bookedIn, sql`${ledgerEntries.refType} IS DISTINCT FROM 'pos_closing'`));
+    const expenses = runningExpenses(booked, await reportUploads(cid), await payrollCommissions(cid));
+    res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought, deductions, expenses });
   }));
 
   // The lines behind one number of a report, each with where it came from: the POS bill, the expense upload (who, when, receipt), the stock delivery or the payroll entry.

@@ -6,7 +6,7 @@ const server = readFileSync(new URL("./rebornGame.ts", import.meta.url), "utf8")
 
 describe("reports and lists never read receipt photos", () => {
   it("should read the ledger of a report without its photo column", () => {
-    assert.equal((server.match(/db\.select\(LEDGER_LIGHT\)\.from\(ledgerEntries\)/g) || []).length, 5);
+    assert.equal((server.match(/db\.select\(LEDGER_LIGHT\)\.from\(ledgerEntries\)/g) || []).length, 6);
   });
 
   it("should read the expense uploads of a list without their photo column", () => {

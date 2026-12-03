@@ -428,7 +428,7 @@ function ItemProfitView() {
       <p className="text-[11px] text-white/50">{t("ip.intro")}</p>
       {data && (
         <>
-          <ProfitPercentTable report={data} bought={data.stockBought} deductions={data.deductions} />
+          <ProfitPercentTable report={data} bought={data.stockBought} deductions={data.deductions} expenses={data.expenses} />
           <div className="rounded-xl border border-amber-400/30 bg-black/20 p-3 space-y-2">
             <p className="text-sm font-extrabold">{t("ip.all")}</p>
             <TotalsRows totals={data.total} />
