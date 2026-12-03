@@ -56,6 +56,7 @@ import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
 import { toUnits, unitsOfPack } from "../shared/boxUnits";
 import { toBoxGender } from "../shared/singerGender";
+import { isSameSong } from "../shared/sameSong";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { cleanRate } from "@shared/taxFees";
@@ -1232,6 +1233,24 @@ const FEATURE_API: Array<[string, RegExp]> = [
   ["chat", /^\/api\/reborn\/chat\/(request|send)/],
   ["support", /^\/api\/reborn\/support\/ask/],
 ];
+
+// A person has each song in the queue once: a second tap (slow network) gets the request that is already there.
+export async function queueSongOnce(values: typeof songRequests.$inferInsert) {
+  const since = venueDayStart((await ensureVenueSession()).day);
+  return db.transaction(async (tx: any) => {
+    // Two taps can arrive together: the second waits here until the first is saved, then sees it.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`song:${values.companyId}:${values.userId}`}))`);
+    const waiting: (typeof songRequests.$inferSelect)[] = await tx.select().from(songRequests).where(and(
+      eq(songRequests.userId, values.userId),
+      or(eq(songRequests.status, "playing"), and(eq(songRequests.status, "pending"), sql`${songRequests.createdAt} >= ${since}`)),
+      ...(values.companyId == null ? [] : [eq(songRequests.companyId, values.companyId)]),
+    ));
+    const already = waiting.find((row) => isSameSong(row, values));
+    if (already) return { request: already, isRepeat: true };
+    const [request]: (typeof songRequests.$inferSelect)[] = await tx.insert(songRequests).values(values).returning();
+    return { request, isRepeat: false };
+  });
+}
 
 // Fair song queue. The admin picks who takes turns — each member ("user") or
 // each table ("table", from the table QR / booking check-in) — and how many
@@ -2882,11 +2901,12 @@ export function registerRebornRoutes(app: Express) {
         }
       }
       const seat = await activeCheckin(userId).catch(() => null);
-      const [reqRow] = await db.insert(songRequests).values({ companyId: await rebornCompanyId(req), userId, songId: Number(songId), title: song.title, artist: song.artist || "", performanceMode, tableLabel: seat?.tableLabel || null, vocal: req.body?.vocal === "original" ? "original" : "karaoke", status: "pending" }).returning();
+      const { request: reqRow, isRepeat } = await queueSongOnce({ companyId: await rebornCompanyId(req), userId, songId: Number(songId), title: song.title, artist: song.artist || "", performanceMode, tableLabel: seat?.tableLabel || null, vocal: req.body?.vocal === "original" ? "original" : "karaoke", status: "pending" });
       // No staff approval: the song joins the fair queue straight away.
       emitLiveUpdate("/api/reborn/song-queue", { action: "QUEUED" });
       emitLiveUpdate("/api/reborn/admin/song-requests", { action: "QUEUED" });
       const position = (await fairSongQueue(reqRow.companyId)).find((r) => r.id === reqRow.id)?.position || null;
+      if (isRepeat) return res.json({ message: tr(req, { en: "You already chose this song. It is in the queue once.", zh: "你已经点过这首歌了，队列里只保留一次。", id: "Kamu sudah memilih lagu ini. Lagunya hanya sekali di antrean." }), request: reqRow, position });
       res.json({ message: position ? tr(req, { en: "Added to the queue — you're #{n}. Watch the Queue tab for your turn.", zh: "已加入队列——你排第 {n} 位。请在「队列」页查看何时轮到你。", id: "Masuk antrean — kamu nomor {n}. Pantau tab Antrean untuk giliranmu." }, { n: position }) : tr(req, { en: "Added to the queue!", zh: "已加入队列！", id: "Masuk antrean!" }), request: reqRow, position });
     } catch (e) { console.error("song request", e); res.status(500).json({ message: tr(req, { en: "Request failed", zh: "请求失败", id: "Permintaan gagal" }) }); }
   });

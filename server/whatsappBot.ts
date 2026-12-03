@@ -1015,6 +1015,11 @@ function L(lang: Lang, key: string, vars: Record<string, string> = {}): string {
       zh: "🎤 已加入点歌队列：{title}{artist}{pos}。轮到你时我们会通知你——完整队列请在应用查看（点歌 › 队列）。💜",
       id: "🎤 Masuk antrean: {title}{artist}{pos}. Kami kabari saat giliranmu — lihat antrean lengkap di aplikasi (Lagu › Antrean). 💜",
     },
+    songAlready: {
+      en: "🎤 You already chose {title}{artist}. It is in the queue once{pos}. 💜",
+      zh: "🎤 你已经点过 {title}{artist} 了，队列里只保留一次{pos}。💜",
+      id: "🎤 Kamu sudah memilih {title}{artist}. Lagunya hanya sekali di antrean{pos}. 💜",
+    },
     songPos: { en: " — you're #{n}", zh: "——你排第 {n} 位", id: " — kamu nomor {n}" },
     songOnNow: {
       en: "🎤 You're on now: {song}! Grab the mic. 💜",
@@ -2228,12 +2233,13 @@ async function finishWhatsAppSongRequest(c: Contact, lang: Lang, selected: SongS
   } catch (e) { waError("song upsert", e); }
   // No staff approval: the song joins the fair queue straight away.
   const cid = await defaultCompanyId();
-  const [reqRow] = await db.insert(songRequests).values({ companyId: cid, userId: c.userId!, songId, title, artist, performanceMode, status: "pending" }).returning();
+  const { queueSongOnce, songQueuePosition } = await import("./rebornGame");
+  const { request: reqRow, isRepeat } = await queueSongOnce({ companyId: cid, userId: c.userId!, songId, title, artist, performanceMode, status: "pending" });
   emitLiveUpdate("/api/reborn/admin/song-requests", { action: "WHATSAPP_SONG_REQUEST" });
   emitLiveUpdate("/api/reborn/song-queue", { action: "QUEUED" });
   let pos = "";
-  try { const { songQueuePosition } = await import("./rebornGame"); const n = await songQueuePosition(cid, reqRow.id); if (n) pos = L(lang, "songPos", { n: String(n) }); } catch (e) { waError("song position", e); }
-  await say(L(lang, "songDone", { title, artist: artist ? ` - ${artist}` : "", pos }));
+  try { const n = await songQueuePosition(cid, reqRow.id); if (n) pos = L(lang, "songPos", { n: String(n) }); } catch (e) { waError("song position", e); }
+  await say(L(lang, isRepeat ? "songAlready" : "songDone", { title, artist: artist ? ` - ${artist}` : "", pos }));
   await sendMemberMenu(c.phone, c, lang);
   return patchContact(c.id, { waState: { flow: null } });
 }
