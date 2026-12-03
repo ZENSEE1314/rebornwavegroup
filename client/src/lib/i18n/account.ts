@@ -50,6 +50,13 @@ export const accountT: Record<string, { en: string; zh: string; id: string }> = 
   'ac.login.toast.pwResetDesc': { en: 'You can now log in with your new password.', zh: '现在可以使用新密码登录了。', id: 'Sekarang Anda bisa masuk dengan kata sandi baru.' },
 
   // ─── Login: UI ───
+  'ac.home.add': { en: "Add to Home Screen", zh: "添加到主屏幕", id: "Tambah ke Layar Utama" },
+  'ac.home.ios1': { en: "Tap the Share button at the bottom of Safari (if you don't see it, tap ••• first)", zh: "点 Safari 底部的「分享」按钮（如果没看到，先点 •••）", id: "Ketuk tombol Bagikan di bawah Safari (kalau tidak ada, ketuk ••• dulu)" },
+  'ac.home.ios2': { en: "Scroll down and tap \"Add to Home Screen\"", zh: "向下滑，点「添加到主屏幕」", id: "Geser ke bawah lalu ketuk \"Tambah ke Layar Utama\"" },
+  'ac.home.ios3': { en: "Tap \"Add\" at the top right. The icon is now on your phone.", zh: "点右上角的「添加」，图标就在手机上了。", id: "Ketuk \"Tambah\" di kanan atas. Ikonnya sudah ada di HP." },
+  'ac.home.inApp': { en: "First open this page in Safari: tap ••• and choose \"Open in Safari\"", zh: "先用 Safari 打开本页：点 •••，选择「在 Safari 中打开」", id: "Buka halaman ini di Safari dulu: ketuk ••• lalu pilih \"Buka di Safari\"" },
+  'ac.home.android1': { en: "Tap the ⋮ menu at the top right of your browser", zh: "点浏览器右上角的 ⋮ 菜单", id: "Ketuk menu ⋮ di kanan atas browser" },
+  'ac.home.android2': { en: "Tap \"Add to Home screen\" or \"Install app\"", zh: "点「添加到主屏幕」或「安装应用」", id: "Ketuk \"Tambahkan ke layar utama\" atau \"Instal aplikasi\"" },
   'ac.login.eliteExperience': { en: 'Elite Experience', zh: '尊享体验', id: 'Pengalaman Elite' },
   'ac.login.members': { en: '12,847+ members worldwide', zh: '全球 12,847+ 名会员', id: '12.847+ anggota di seluruh dunia' },
   'ac.login.joinToday': { en: 'Join Reborn Wave Group today', zh: '立即加入 Reborn Wave Group', id: 'Bergabung dengan Reborn Wave Group hari ini' },

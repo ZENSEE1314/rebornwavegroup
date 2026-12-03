@@ -10,6 +10,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Mail, User, Lock, Eye, EyeOff, AlertCircle, Phone, Calendar, Users, Sparkles, ArrowLeft, CheckCircle, Crown, Star, Zap, Gift } from "lucide-react";
 import { useTranslation, getCurrentLanguage, translate } from "@/lib/i18n";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { AddToHomeScreen } from "@/components/AddToHomeScreen";
 import rwgLogo from "@assets/rwg-logo.png";
 import { useTenantBrand, rememberedTenantSlug, FLAGSHIP_TENANT_SLUG } from "@/hooks/useTenantBrand";
 import { applyAppSkin } from "@/lib/appSkin";
@@ -469,6 +470,8 @@ export default function Login() {
             </a>
             <LanguageSelector />
           </div>
+
+          <AddToHomeScreen />
 
           {/* ── Social proof strip ── */}
           {!isWhiteLabel && (

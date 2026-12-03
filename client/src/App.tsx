@@ -433,7 +433,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/reborn", "/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
@@ -441,6 +441,8 @@ function Router() {
           <>
             {/* New member dashboard is the home; full legacy app still at /complete-app */}
             <Route path="/" component={RebornDashboard} />
+            {/* The home screen icon (manifest start_url) and push notifications open this address. */}
+            <Route path="/reborn" component={RebornDashboard} />
             <Route path="/pet" component={GatedRebornPet} />
             <Route path="/spin" component={GatedRebornSpin} />
             <Route path="/puzzle" component={GatedRebornPuzzle} />
