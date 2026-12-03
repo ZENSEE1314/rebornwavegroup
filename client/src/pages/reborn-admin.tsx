@@ -33,6 +33,7 @@ import { ReceiptPhotoViewer } from "@/components/ReceiptPhotoViewer";
 import { DailyCommissionCard } from "@/components/DailyCommissionCard";
 import { TeamSales } from "@/components/TeamSales";
 import { DuplicateLines } from "@/components/DuplicateLines";
+import { PRICE_POSTER_QUESTION } from "@shared/priceAsk";
 import { SALE_REF, findDuplicates, groupByDay } from "@shared/accountingEntries";
 import SortableTh from "@/components/SortableTh";
 import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
@@ -1967,21 +1968,40 @@ function QrCodes() {
 function Faq() {
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { data: items = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/admin/faq"], queryFn: () => apiRequest("GET", "/api/reborn/admin/faq").then((r) => r.json()) });
+  const { data: items = [], isLoading } = useQuery<any[]>({ queryKey: ["/api/reborn/admin/faq"], queryFn: () => apiRequest("GET", "/api/reborn/admin/faq").then((r) => r.json()) });
   const inv = () => qc.invalidateQueries({ queryKey: ["/api/reborn/admin/faq"] });
   const add = useMutation({ mutationFn: () => apiRequest("POST", "/api/reborn/admin/faq", { question: t("admin.faq.newQ"), answer: t("admin.faq.answer"), keywords: "" }).then((r) => r.json()), onSuccess: inv });
   const save = useMutation({ mutationFn: (f: any) => apiRequest("PUT", `/api/reborn/admin/faq/${f.id}`, f).then((r) => r.json()), onSuccess: inv });
   const del = useMutation({ mutationFn: (id: number) => apiRequest("DELETE", `/api/reborn/admin/faq/${id}`), onSuccess: inv });
   // Questions members asked that nobody answered yet come first.
   const unanswered = (f: any) => !String(f.answer || "").trim() && !(f.files || []).length;
-  const sorted = [...items].sort((a, b) => Number(unanswered(b)) - Number(unanswered(a)));
-  const waiting = items.filter(unanswered).length;
+  const poster = items.find((f) => f.question === PRICE_POSTER_QUESTION); // shown in its own box, not in the list
+  const questions = items.filter((f) => f !== poster);
+  const sorted = [...questions].sort((a, b) => Number(unanswered(b)) - Number(unanswered(a)));
+  const waiting = questions.filter(unanswered).length;
   return (
     <div>
+      <PricePoster item={poster} isLoading={isLoading} onReady={inv} />
       <button onClick={() => add.mutate()} className={btn + " mb-4"}><Plus className="w-4 h-4" /> {t("admin.faq.add")}</button>
       {waiting > 0 && <p className="mb-3 rounded-lg border border-red-400/40 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-200">{t("admin.faq.waiting", { n: waiting })}</p>}
       <div className="space-y-3">{sorted.map((f) => <FaqRow key={f.id} f={f} onSave={save.mutate} onDelete={del.mutate} />)}</div>
       <p className="text-xs text-white/40 mt-3">{t("admin.faq.hint")}</p>
+    </div>
+  );
+}
+// The pictures the chat bot sends when someone asks how much. Created switched off, so it is not announced or listed to members.
+function PricePoster({ item, isLoading, onReady }: { item: any; isLoading: boolean; onReady: () => void }) {
+  const { t } = useTranslation();
+  const create = useMutation({ mutationFn: () => apiRequest("POST", "/api/reborn/admin/faq", { question: PRICE_POSTER_QUESTION, answer: "", keywords: "", active: false }), onSuccess: onReady });
+  return (
+    <div className="mb-4">
+      <Card>
+        <p className="text-sm font-bold">💰 {t("admin.faq.poster")}</p>
+        <p className="mb-2 text-xs text-white/50">{t("admin.faq.posterHint")}</p>
+        {item
+          ? <FaqFiles faqId={item.id} files={item.files || []} />
+          : <button type="button" disabled={isLoading || create.isPending} onClick={() => create.mutate()} className={btn}><Plus className="w-4 h-4" /> {t("admin.faq.posterStart")}</button>}
+      </Card>
     </div>
   );
 }

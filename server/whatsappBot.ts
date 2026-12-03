@@ -11,6 +11,7 @@
 // Without those vars the module still loads; sends are no-ops (logged) so the rest
 // of the app runs unchanged and the wa.me button on the homepage still works.
 import { clientAddress, verifyMetaSignature } from "./webSecurity";
+import { PRICE_POSTER_QUESTION, asksPrice } from "../shared/priceAsk";
 import { metaAppSecret } from "./metaConnect";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, gte, inArray, isNotNull, lte, gt, ilike, ne, sql } from "drizzle-orm";
@@ -1015,6 +1016,7 @@ function L(lang: Lang, key: string, vars: Record<string, string> = {}): string {
       zh: "🎤 已加入点歌队列：{title}{artist}{pos}。轮到你时我们会通知你——完整队列请在应用查看（点歌 › 队列）。💜",
       id: "🎤 Masuk antrean: {title}{artist}{pos}. Kami kabari saat giliranmu — lihat antrean lengkap di aplikasi (Lagu › Antrean). 💜",
     },
+    priceList: { en: "💜 Here are our prices:", zh: "💜 这是我们的价格：", id: "💜 Ini daftar harga kami:" },
     songAlready: {
       en: "🎤 You already chose {title}{artist}. It is in the queue once{pos}. 💜",
       zh: "🎤 你已经点过 {title}{artist} 了，队列里只保留一次{pos}。💜",
@@ -1200,6 +1202,8 @@ const AI_BACK_RE = /^\s*(ai|a\.i\.?|ai assistant|asisten ai|ai助手|ai 助手|�
 async function say0(c: Contact, from: string, msg: string) { await sendWhatsApp(from, msg); await logMsg(c.id, c.phone, "out", msg, true); }
 
 // Messages that aren't about the club (delivery, courier, sales…) go straight to staff.
+// Flows where "how much" is not a price question: a song title being typed, or a rating after payment.
+const PRICE_FREE_FLOWS = ["song", "songWait", "review"];
 const OFF_TOPIC_RE = /\b(deliver(y|ies|ing)?|courier|kurir|paket|parcel|package|shipment|ekspedisi|ojol|gojek|grab ?(food|express)|shopee ?food|cod\b|invoice|tagihan|supplier|vendor|sales|promosi|kerja ?sama|collaborat|partnership|job|lowongan|loker|interview|wawancara)\b|快递|外卖|送货|包裹|供应商|合作|应聘|招聘|发票/i;
 function guessLang(body: string, fallback: Lang): Lang {
   return /[\u4e00-\u9fff]/.test(body) ? "zh" : /\b(saya|ada|untuk|mau|bisa|kirim|paket|tolong|dengan|yang|ini)\b/i.test(body) ? "id" : fallback;
@@ -1416,6 +1420,12 @@ async function handleInbound(from: string, text: string, profileName?: string) {
     if (c.stage === "await_code") { await say(L(switchTo, "waCodeAgain", { phone: localPhone(wa.phone || ""), net })); return; }
     await sendMemberMenu(from, c, switchTo);
     return patchContact(c.id, { waState: { flow: null } });
+  }
+
+  // "How much" gets the price poster, wherever the chat is; a booking in progress carries on afterwards.
+  if (!PRICE_FREE_FLOWS.includes(wa.flow) && await answerPriceAsk(c, from, body, c.userId ? lang : guessLang(body, lang))) {
+    if (c.unclearCount) await patchContact(c.id, { unclearCount: 0 });
+    if (c.stage !== "new") return; // a first-time number still gets the welcome below
   }
 
   // Not about the club at all (a delivery, courier, sales call…) → one "we'll get
@@ -1711,6 +1721,18 @@ async function faqAnswer(body: string, lang: Lang = "en"): Promise<{ text: strin
     if (score > bestScore) { bestScore = score; best = f; }
   }
   return bestScore > 0 ? { text: faqIn(best, lang).answer || "", files: filesByFaq.get(best.id) || [] } : null;
+}
+
+// The poster uploaded in Admin › FAQ. An FAQ answer written for that exact question wins over it; with no poster uploaded nothing changes.
+async function answerPriceAsk(c: Contact, from: string, body: string, lang: Lang): Promise<boolean> {
+  if (!asksPrice(body)) return false;
+  const [poster] = await db.select().from(faqItems).where(eq(faqItems.question, PRICE_POSTER_QUESTION)).limit(1);
+  const files = poster ? (await faqFilesOf([poster.id])).get(poster.id) || [] : [];
+  if (!files.length) return false;
+  const answer = (await faqAnswer(body, lang)) || { text: L(lang, "priceList"), files };
+  if (answer.text.trim()) { await sendWhatsApp(from, answer.text); await logMsg(c.id, c.phone, "out", answer.text, true); }
+  await sendFaqFiles(from, c, answer.files, lang);
+  return true;
 }
 
 // The files of an FAQ answer (a menu, a price list, the app's apk ...), sent after its text on whatever chat the member is in.
