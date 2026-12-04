@@ -21,6 +21,7 @@ import TickedPurchases from "@/components/TickedPurchases";
 import DuplicatePurchases from "@/components/DuplicatePurchases";
 import StockSuppliers from "@/components/StockSuppliers";
 import { ItemBundles, CreditPackages, PieceRow } from "@/components/ItemBundles";
+import { TopUpPackages } from "@/components/TopUpPackages";
 import { HappyHourManager } from "@/components/HappyHourManager";
 import { HappyHourList } from "@/components/HappyHourList";
 import { StockOutReport } from "@/components/StockOutReport";
@@ -3359,6 +3360,7 @@ function Inventory() {
       {role === "admin" && <SupplierReorderPanel />}
       {canChange && <MenuImageMaker />}
       {canChange && <HappyHourManager />}
+      {canChange && <TopUpPackages />}
       {canChange && <CreditPackages />}
       {canChange && <StockOutReport />}
       <div className="grid grid-cols-3 gap-2">

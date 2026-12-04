@@ -46,6 +46,6 @@ describe("spending credit given with a top-up", () => {
   });
 
   it("should always show the top-up box, with the amounts locked until a member is on the bill", () => {
-    assert.ok(pos.includes('{extraMoney <= 0 && pay !== "split" && pay !== "credits" && (') && pos.includes("disabled={!order.memberId}"));
+    assert.ok(pos.includes('{extraMoney <= 0 && pay !== "credits" && (') && pos.includes("disabled={!order.memberId}"));
   });
 });

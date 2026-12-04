@@ -29,6 +29,7 @@ import { StaffGuideButton } from "@/components/StaffGuideButton";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { publishScreen, useMirrorBill } from "@/lib/customer-screen";
+import { useTopUpPackages } from "@/components/TopUpPackages";
 import { EMPTY_SPLIT, SplitPayBox, isSplitReady, splitPayments, type SplitForm } from "@/components/SplitPayBox";
 import { readSplit } from "@shared/payments";
 import { prepareOfflinePos, savedReceiptMeta, submitSale, useOfflineSales } from "@/lib/offline-sales";
@@ -792,6 +793,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
   const topCashN = Math.max(0, Number(topCash) || 0);
   const topCreditN = Math.max(0, Number(topCredit) || 0);
   const hasTop = topCashN > 0 || topCreditN > 0;
+  const { data: topUpPackages = [] } = useTopUpPackages();
   const [atCost, setAtCost] = useState(emptyAtCost);
   const { data: staffList = [] } = useStaff();
   const [useCredit, setUseCredit] = useState(false);
@@ -1018,7 +1020,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
               ))}
             </div>
             <CommissionPayer sales={sales} onSales={setSales} value={commission} onChange={setCommission} base={due.taxable} />
-            {extraMoney <= 0 && pay !== "split" && pay !== "credits" && (
+            {extraMoney <= 0 && pay !== "credits" && (
               <div className="rounded-xl border border-white/10 bg-black/20 p-2 mb-2">
                 <p className="text-xs text-white/50 mb-1">{t("pos.topup.title")}{order.memberName ? <span className="text-amber-300"> · {order.memberName}</span> : ""}</p>
                 {!order.memberId && (
@@ -1027,6 +1029,14 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
                     <button onClick={() => tagMember.mutate(undefined)} disabled={!code.trim() || tagMember.isPending} className="px-4 rounded-xl bg-white/10 disabled:opacity-50"><UserCheck className="w-4 h-4" /></button>
                   </div>
                 )}
+                {topUpPackages.map((item) => {
+                  const isPicked = topCashN === item.paid && topCreditN === item.bonus;
+                  return (
+                    <button key={`${item.paid}+${item.bonus}`} type="button" aria-pressed={isPicked} disabled={!order.memberId} onClick={() => { setTopCash(isPicked ? "" : String(item.paid)); setTopCredit(isPicked ? "" : String(item.bonus)); }} className={`mb-2 w-full rounded-xl border px-3 py-2.5 text-left text-sm font-semibold disabled:opacity-40 ${isPicked ? "border-amber-400 bg-amber-400/15 text-amber-200" : "border-white/10 bg-black/30 text-white/80"}`}>
+                      🎁 {t("pos.rc.promoPackage", { paid: rp(item.paid), bonus: rp(item.bonus) })}
+                    </button>
+                  );
+                })}
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-xs text-white/60">{t("pos.topup.cash")}<input type="number" min={0} value={topCash} disabled={!order.memberId} onChange={(e) => setTopCash(e.target.value)} className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white" /></label>
                   <label className="block text-xs text-white/60">{t("pos.topup.credit")}<input type="number" min={0} value={topCredit} disabled={!order.memberId} onChange={(e) => setTopCredit(e.target.value)} className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white" /></label>
@@ -1081,7 +1091,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
             )}
             <button onClick={() => printBill({ ...order, subtotal, discount: Math.max(0, subtotal - due.taxable), serviceFee: due.serviceFee, tax: due.tax, total: due.total, packageCreditUsed: due.creditUse, extraMoney, items: (order.items || []).filter((item: any) => !OFF_BILL.includes(item.status)) } as any, savedReceiptMeta())} className="w-full py-2.5 rounded-xl mb-2 text-sm font-semibold bg-white/10 border border-white/10">🧾 {t("pos.bill.print")}</button>
             <KeepBottleCheckout value={keepBottle} onChange={setKeepBottle} hasMember={!!order.memberName} drinkOptions={orderDrinks} onAddCorkage={(service, quantity) => addItems.mutate([{ productId: service.id, name: service.name, price: Number(service.salePrice ?? service.price), qty: quantity }])}/>
-            <button onClick={() => payNow.mutate()} disabled={payNow.isPending || (total <= 0 && extraMoney <= 0) || (quote?.hasPackages && !order.memberCode) || (payable > 0 && ((pay === "cash" && Number(cashReceived) < payable) || (pay === "credits" && (creditBal === null || creditBal < payable)) || (pay === "split" && !isSplitReady(split, payable, creditBal)))) || (keepBottle.enabled && (!keepBottle.name || ((keepBottle.type === "wine" || keepBottle.type === "whisky") && !keepBottle.photoUrl)))} className="w-full py-3 rounded-xl font-bold text-black disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{payable > 0 ? t("pos.chargeAmount", { amount: rp(payable), method: t(`pos.pay.${pay}`) }) : t("pos.pkg.payAllCredit", { amount: rp(total) })}</button>
+            <button onClick={() => payNow.mutate()} disabled={payNow.isPending || (total <= 0 && extraMoney <= 0 && topCashN <= 0) || (quote?.hasPackages && !order.memberCode) || (payable > 0 && ((pay === "cash" && Number(cashReceived) < payable) || (pay === "credits" && (creditBal === null || creditBal < payable)) || (pay === "split" && !isSplitReady(split, payable, creditBal)))) || (keepBottle.enabled && (!keepBottle.name || ((keepBottle.type === "wine" || keepBottle.type === "whisky") && !keepBottle.photoUrl)))} className="w-full py-3 rounded-xl font-bold text-black disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{payable > 0 ? t("pos.chargeAmount", { amount: rp(payable), method: t(`pos.pay.${pay}`) }) : t("pos.pkg.payAllCredit", { amount: rp(total) })}</button>
             <button onClick={() => { if (confirm(t("pos.cancelConfirm"))) cancel.mutate(); }} disabled={cancel.isPending} className="w-full py-2.5 rounded-xl text-red-300 text-sm mt-2 border border-red-400/30 bg-red-500/10">{t("pos.cancelTicket")}</button>
           </div>
         </div>

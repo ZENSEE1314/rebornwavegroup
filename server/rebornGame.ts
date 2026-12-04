@@ -13,6 +13,7 @@ import { getCheckinConfig, saveCheckinConfig, checkinState, doCheckin, checkinSt
 import { packageFields, parseItemIds, memberWallet, quoteBill, spendPackageCredit, restorePackageCredit, issuePackages, refundPackagesOfTicket, takePackageUses, listActivePackages } from "./memberPackages";
 import { payReferralCommission, reverseReferralCommission } from "./referralCommission";
 import { registerPuzzleRoutes, recordSpend, voidSpend, restoreSpend } from "./puzzleEggs";
+import { TOPUP_PACKAGES_KEY, cleanTopUpPackages } from "@shared/topUpPackages";
 import { planSplit, readSplit, type SplitPlan } from "@shared/payments";
 import { spendByStaff } from "@shared/expenseByStaff";
 import { cleanSetup, dayCommission, nextTierAfter, readSetup, tierRanges, type TiersProblem } from "@shared/dailyCommission";
@@ -4969,6 +4970,19 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(appSettings).values({ key: RECEIPT_PAPER_KEY, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
     res.json(JSON.parse(value));
   }));
+  app.get("/api/reborn/pos/topup-packages", requireStaff(async (_req, res) => {
+    const [row] = await db.select().from(appSettings).where(eq(appSettings.key, TOPUP_PACKAGES_KEY));
+    let saved: unknown = [];
+    try { saved = JSON.parse(row?.value || "[]"); } catch { /* a damaged setting reads as no packages */ }
+    res.set("Cache-Control", "no-store").json(cleanTopUpPackages(saved));
+  }));
+  app.put("/api/reborn/admin/topup-packages", requireManager(async (req, res) => {
+    const packages = cleanTopUpPackages(req.body?.packages);
+    const value = JSON.stringify(packages);
+    await db.insert(appSettings).values({ key: TOPUP_PACKAGES_KEY, value }).onConflictDoUpdate({ target: appSettings.key, set: { value } });
+    await logAdmin(req, { targetType: "settings", targetId: TOPUP_PACKAGES_KEY, action: "topup_packages", entityType: "settings", description: `Top-up packages: ${packages.map((p) => `pay ${p.paid} + ${p.bonus}`).join(", ") || "none"}` });
+    res.json(packages);
+  }));
   app.get("/api/reborn/pos/commission-types", requireStaff(async (_req, res) => { res.set("Cache-Control", "no-store").json(await commissionTypesOf()); }));
   app.put("/api/reborn/admin/commission-types", requireAdmin(async (req, res) => {
     const list = (Array.isArray(req.body?.types) ? req.body.types : []).slice(0, MAX_COMMISSION_TYPES).map((x: any, i: number) => {
@@ -5623,13 +5637,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const hasTopUp = topUp.cash > 0 || topUp.credit > 0;
     if (hasTopUp) {
       if (!o.memberId) return res.status(400).json({ message: tr(req, { en: "Tag a member before topping up on a bill", zh: "账单加充值前请先标记会员", id: "Tandai member sebelum menambah saldo pada tagihan" }) });
-      if (due <= 0 || (Number(o.extraMoney) || 0) > 0 || paymentsOf(req).length >= 2 || posMethod(req.body?.paymentMethod) === "credits") return res.status(400).json({ message: tr(req, { en: "A bill with a top-up is paid in one go by cash or card (not with credits, packages or a split)", zh: "含充值的账单须一次性用现金或刷卡支付（不能用余额、套餐或拆分）", id: "Tagihan dengan top-up dibayar sekaligus dengan tunai atau kartu (tidak dengan kredit, paket atau split)" }) });
+      if ((due <= 0 && topUp.cash <= 0) || (Number(o.extraMoney) || 0) > 0 || splitCreditsOf(req) > 0 || posMethod(req.body?.paymentMethod) === "credits") return res.status(400).json({ message: tr(req, { en: "A top-up is paid by cash, card or both (not with RP credits)", zh: "充值须用现金、刷卡或两者支付（不能用 RP 余额）", id: "Top-up dibayar dengan tunai, kartu atau keduanya (bukan kredit RP)" }) });
     }
-    const split = due > 0 ? splitPlanOf(req, due) : null;
     const toCollect = due + topUp.cash; // what the customer hands over: the bill plus the extra kept as credits
+    const split = toCollect > 0 ? splitPlanOf(req, toCollect) : null;
     if (split?.error) return res.status(400).json({ message: split.error });
     const exchangeOnly = due <= 0 && (Number(o.extraMoney) || 0) > 0; // nothing ordered, only cash handed over against the customer's card: paid by card, never a package bill
-    const paymentMethod = exchangeOnly ? "card" : due <= 0 ? "package" : split ? "split" : posMethod(req.body?.paymentMethod);
+    const paymentMethod = exchangeOnly ? "card" : toCollect <= 0 ? "package" : split ? "split" : posMethod(req.body?.paymentMethod);
     if ((Number(o.extraMoney) || 0) > 0 && paymentMethod !== "card") return res.status(400).json({ message: tr(req, { en: "A bill with extra money (card to cash) must be paid by card", zh: "含额外现金（刷卡换现金）的账单必须刷卡支付", id: "Tagihan dengan uang tambahan (kartu ke tunai) harus dibayar dengan kartu" }) });
     const cashReceived = split ? split.plan.cashReceived : paymentMethod === "cash" ? Number(req.body?.cashReceived) : null;
     if (paymentMethod === "cash" && (!Number.isFinite(cashReceived) || cashReceived! < toCollect)) return res.status(400).json({ message: tr(req, { en: "Cash received must be at least RP {n}", zh: "收到的现金至少需为 RP {n}", id: "Uang tunai yang diterima minimal RP {n}" }, { n: fmtN(toCollect, reqLang(req)) }) });
