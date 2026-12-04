@@ -14,6 +14,14 @@ describe("adding the app to a phone's home screen", () => {
     assert.equal(phoneKind(`${IPHONE} Instagram 300.0`), "ios-inapp");
   });
 
+  it("should recognise the web view of another app on an iPhone, which does not name Safari", () => {
+    assert.equal(phoneKind("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"), "ios-inapp");
+  });
+
+  it("should recognise an iPad or iPhone that calls itself a Mac", () => {
+    assert.equal(phoneKind("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", 5), "ios");
+  });
+
   it("should offer nothing on a computer", () => {
     assert.equal(phoneKind("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36"), null);
   });

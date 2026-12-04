@@ -51,7 +51,10 @@ export const accountT: Record<string, { en: string; zh: string; id: string }> = 
 
   // ─── Login: UI ───
   'ac.home.add': { en: "Add to Home Screen", zh: "添加到主屏幕", id: "Tambah ke Layar Utama" },
-  'ac.home.ios1': { en: "Tap the Share button at the bottom of Safari (if you don't see it, tap ••• first)", zh: "点 Safari 底部的「分享」按钮（如果没看到，先点 •••）", id: "Ketuk tombol Bagikan di bawah Safari (kalau tidak ada, ketuk ••• dulu)" },
+  'ac.home.ios1': { en: "Tap the Share button at the bottom or top of the screen (if you don't see it, tap ••• first)", zh: "点屏幕底部或顶部的「分享」按钮（如果没看到，先点 •••）", id: "Ketuk tombol Bagikan di bawah atau atas layar (kalau tidak ada, ketuk ••• dulu)" },
+  'ac.home.iosMissing': { en: "No \"Add to Home Screen\" in the list? Scroll to the very bottom, tap \"Edit Actions\" and add it. Still not there? Copy the address below and open it in Safari.", zh: "列表里没有「添加到主屏幕」？滑到最底部，点「编辑操作」把它加上。还是没有？复制下面的网址，用 Safari 打开。", id: "Tidak ada \"Tambah ke Layar Utama\"? Geser sampai paling bawah, ketuk \"Edit Tindakan\" lalu tambahkan. Masih tidak ada? Salin alamat di bawah dan buka di Safari." },
+  'ac.home.copy': { en: "Copy address", zh: "复制网址", id: "Salin alamat" },
+  'ac.home.copied': { en: "Copied. Now paste it in Safari.", zh: "已复制。请粘贴到 Safari。", id: "Tersalin. Sekarang tempel di Safari." },
   'ac.home.ios2': { en: "Scroll down and tap \"Add to Home Screen\"", zh: "向下滑，点「添加到主屏幕」", id: "Geser ke bawah lalu ketuk \"Tambah ke Layar Utama\"" },
   'ac.home.ios3': { en: "Tap \"Add\" at the top right. The icon is now on your phone.", zh: "点右上角的「添加」，图标就在手机上了。", id: "Ketuk \"Tambah\" di kanan atas. Ikonnya sudah ada di HP." },
   'ac.home.inApp': { en: "First open this page in Safari: tap ••• and choose \"Open in Safari\"", zh: "先用 Safari 打开本页：点 •••，选择「在 Safari 中打开」", id: "Buka halaman ini di Safari dulu: ketuk ••• lalu pilih \"Buka di Safari\"" },
