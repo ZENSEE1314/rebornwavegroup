@@ -1,7 +1,8 @@
 // Where chat comes from. Each source calls onEvent({kind,user,text,gift,count}).
 import { WebSocket } from 'ws';
 
-export async function connectTikTok(username, onEvent, log = console.log) {
+export async function connectTikTok(username, onEvent, log = console.log, onState = () => {}) {
+  let stopped = false, timer = null;
   const { WebcastPushConnection } = await import('tiktok-live-connector');
   const conn = new WebcastPushConnection(username.replace(/^@/, ''));
   const name = (d) => d.nickname || d.uniqueId || 'friend';
@@ -13,22 +14,29 @@ export async function connectTikTok(username, onEvent, log = console.log) {
   });
   conn.on('follow', (d) => onEvent({ kind: 'follow', user: name(d) }));
   conn.on('member', (d) => onEvent({ kind: 'join', user: name(d) }));
-  conn.on('streamEnd', () => log('[tiktok] stream ended'));
-  conn.on('disconnected', () => { log('[tiktok] disconnected, retrying in 15 s'); setTimeout(start, 15000); });
+  conn.on('streamEnd', () => { log('[tiktok] stream ended'); onState('waiting'); });
+  conn.on('disconnected', () => { if (stopped) return; log('[tiktok] disconnected, retrying in 15 s'); onState('waiting'); timer = setTimeout(start, 15000); });
   async function start() {
+    if (stopped) return;
+    onState('connecting');
     try {
       const st = await conn.connect();
+      if (stopped) { try { conn.disconnect(); } catch { /* closed */ } return; }
       log(`[tiktok] connected to @${username} (room ${st.roomId})`);
+      onState('live');
     } catch (e) {
       log('[tiktok] could not connect (is @' + username + ' live right now?):', e.message || e);
-      setTimeout(start, 20000);
+      onState('waiting');
+      if (!stopped) timer = setTimeout(start, 20000);
     }
   }
   await start();
+  return { stop() { stopped = true; clearTimeout(timer); try { conn.disconnect(); } catch { /* closed */ } onState('off'); } };
 }
 
 // Twitch chat, read-only, no login needed.
-export function connectTwitch(channel, onEvent, log = console.log) {
+export function connectTwitch(channel, onEvent, log = console.log, onState = () => {}) {
+  let stopped = false, timer = null;
   channel = channel.replace(/^#/, '').toLowerCase();
   let ws;
   const open = () => {
@@ -37,7 +45,7 @@ export function connectTwitch(channel, onEvent, log = console.log) {
       ws.send('CAP REQ :twitch.tv/tags');
       ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 89999));
       ws.send('JOIN #' + channel);
-      log('[twitch] joined #' + channel);
+      log('[twitch] joined #' + channel); onState('live');
     });
     ws.on('message', (buf) => {
       for (const line of buf.toString().split('\r\n')) {
@@ -46,8 +54,9 @@ export function connectTwitch(channel, onEvent, log = console.log) {
         if (m) onEvent({ kind: 'chat', user: m[1] || 'friend', text: m[2] });
       }
     });
-    ws.on('close', () => setTimeout(open, 10000));
+    ws.on('close', () => { if (stopped) return; onState('waiting'); timer = setTimeout(open, 10000); });
     ws.on('error', () => {});
   };
   open();
+  return { stop() { stopped = true; clearTimeout(timer); try { ws.close(); } catch { /* closed */ } onState('off'); } };
 }

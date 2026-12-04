@@ -8,17 +8,23 @@ import { WebSocketServer } from 'ws';
 import { createBrain } from './brain.mjs';
 import { accept, priority } from './moderation.mjs';
 import { connectTikTok, connectTwitch } from './sources.mjs';
+import { applySettings, saveSettings, publicSettings } from './settings.mjs';
 import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, saveMouths, hasMouths, readMouthPng, readMouthMeta, removeMouths, MIN_AGE } from './profile.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// the face finder's files: next to the server in the Windows app, else inside node_modules
+const MP_DIR = [path.join(here, 'vendor-mp'), path.join(here, 'node_modules', '@mediapipe', 'tasks-vision')].find((d) => fs.existsSync(path.join(d, 'vision_bundle.mjs'))) || path.join(here, 'node_modules', '@mediapipe', 'tasks-vision');
 const PORT = Number(process.env.PORT || 8787);
 const IDLE_MS = Number(process.env.IDLE_SECONDS || 45) * 1000;
 const MAX_QUEUE = 8;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 let profile = loadProfile();
-const brain = createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log, getProfile: () => profile });
-const OPENAI_KEY = process.env.OPENAI_API_KEY || '';
+applySettings();
+let OPENAI_KEY = '', brain = null;
+const makeBrain = () => createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log, getProfile: () => profile });
+OPENAI_KEY = process.env.OPENAI_API_KEY || ''; brain = makeBrain();
+const link = { tiktok: 'off', twitch: 'off' }; let tiktokSrc = null, twitchSrc = null;
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
   (!!process.env.SETUP_TOKEN && req.headers['x-setup-token'] === process.env.SETUP_TOKEN);
 const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, hasMouths: hasMouths(), tts: !!OPENAI_KEY, minAge: MIN_AGE });
@@ -55,7 +61,18 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.pathname === '/status') return json(res, 200, { queue: queue.length, speaking, model: brain.hasModel, tts: !!OPENAI_KEY });
+  if (url.pathname === '/status') return json(res, 200, { queue: queue.length, speaking, model: brain.hasModel, tts: !!OPENAI_KEY, clients: wss.clients.size, tiktok: link.tiktok, twitch: link.twitch });
+  if (url.pathname === '/api/settings' && req.method === 'GET') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Settings can only be changed from the computer running Mei.' });
+    return json(res, 200, publicSettings());
+  }
+  if (url.pathname === '/api/settings' && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Settings can only be changed from the computer running Mei.' });
+    return void readBody(req, 20000).then((b) => {
+      try { saveSettings(JSON.parse(b)); applySettings(); brain = makeBrain(); OPENAI_KEY = process.env.OPENAI_API_KEY || ''; connectSources(); send({ type: 'profile' }); json(res, 200, publicSettings()); }
+      catch (e) { json(res, 400, { error: e.message || 'Bad settings.' }); }
+    }).catch(() => json(res, 413, { error: 'Too big.' }));
+  }
   if (url.pathname === '/api/profile' && req.method === 'GET') return json(res, 200, publicProfile());
   if (url.pathname === '/api/profile' && req.method === 'POST') {
     if (!isLocal(req)) return json(res, 403, { error: 'Setup can only be changed from the computer running Mei.' });
@@ -137,7 +154,7 @@ const server = http.createServer((req, res) => {
       '/vendor/mp/wasm/vision_wasm_internal.wasm': 'wasm/vision_wasm_internal.wasm', '/vendor/mp/wasm/vision_wasm_module_internal.js': 'wasm/vision_wasm_module_internal.js',
       '/vendor/mp/wasm/vision_wasm_module_internal.wasm': 'wasm/vision_wasm_module_internal.wasm' };
     const f = url.pathname === '/vendor/face_landmarker.task' ? path.join(here, 'models', 'face_landmarker.task')
-      : MP[url.pathname] ? path.join(here, 'node_modules', '@mediapipe', 'tasks-vision', MP[url.pathname]) : null;
+      : MP[url.pathname] ? path.join(MP_DIR, MP[url.pathname]) : null;
     if (!f) return void res.writeHead(404).end();
     return fs.readFile(f, (err, data) => err ? res.writeHead(404).end('missing - run npm install') :
       res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'public, max-age=86400' }).end(data));
@@ -212,8 +229,14 @@ setInterval(() => {
 }, 5000);
 
 // ---------- sources ----------
-if (process.env.TIKTOK_USER) connectTikTok(process.env.TIKTOK_USER, enqueue, log).catch((e) => log('[tiktok]', e.message));
-if (process.env.TWITCH_CHANNEL) connectTwitch(process.env.TWITCH_CHANNEL, enqueue, log);
+let srcGen = 0;
+function connectSources() {
+  const gen = ++srcGen;
+  tiktokSrc?.stop?.(); twitchSrc?.stop?.(); tiktokSrc = twitchSrc = null; link.tiktok = link.twitch = 'off';
+  if (process.env.TIKTOK_USER) connectTikTok(process.env.TIKTOK_USER, enqueue, log, (st) => { link.tiktok = st; }).then((h) => { if (gen === srcGen) tiktokSrc = h; else h?.stop?.(); }).catch((e) => { link.tiktok = 'waiting'; log('[tiktok]', e.message); });
+  if (process.env.TWITCH_CHANNEL) twitchSrc = connectTwitch(process.env.TWITCH_CHANNEL, enqueue, log, (st) => { link.twitch = st; });
+}
+connectSources();
 
 server.listen(PORT, () => {
   log(`Mei is ready: stage http://localhost:${PORT}/   test chat http://localhost:${PORT}/control.html`);

@@ -3,6 +3,7 @@
   const q = new URLSearchParams(location.search);
   if (q.get('bg') === 'clear') document.body.classList.add('clear');
   if (q.get('chat') === '0') document.body.classList.add('nochat');
+  if (q.get('preview') === '1') document.body.classList.add('preview'); // a silent preview inside the studio: never starts the voice
 
   // ---------- face ----------
   const eyeL = $('#eyeL'), eyeR = $('#eyeR'), head = $('#head');

@@ -113,3 +113,21 @@ She is portrait (9:16), made for phone live streams.
   mouth is open in the picture.
 
 Tests: `npm test`.
+
+## Mei Studio (Windows app)
+
+A one-click app that runs everything for you: no terminal, no `.env` file.
+
+- **Install:** the GitHub Action `Mei Studio (Windows installer)` builds `MeiStudio-Setup.exe`. Open the run in the
+  repository's Actions tab and download the `MeiStudio-Setup` artifact (a run on `main` also publishes it as the
+  release `mei-studio-latest`). Run the installer; it adds a desktop shortcut.
+- **Studio window** (`/studio.html`): her setup (face, name, age, personality, video mouths), your TikTok username,
+  optional Claude / OpenAI keys, topic and blocked words (saved in the app's own data folder, keys never sent back to
+  the page), a silent preview, live status (TikTok linked, brain, voice, stage open) and a test chat.
+- **Stage window:** "Open the stage window" opens a 9:16 window titled **Mei Stage** with her voice already on. In
+  TikTok LIVE Studio add a **Window capture** source, pick *Mei Stage*, and add **desktop audio** so viewers hear her.
+  "Stage with no background" draws only her (for a chroma key).
+- From the source: `cd desktop && npm install && npm start` (runs the app), `npm run dist` (builds the installer on Windows).
+- Her face, mouths and settings live in the user's app-data folder (`%APPDATA%\Mei Studio\mei-data`), so an update never wipes them.
+- TikTok chat is read through the unofficial `tiktok-live-connector`: it can break when TikTok changes, and it only
+  connects while the account is live. It does not send anything to TikTok; her voice reaches viewers through the capture.
