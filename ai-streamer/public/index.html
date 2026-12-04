@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mei - live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="stage.css">
+</head>
+<body>
+<div id="stage">
+  <div class="sun"></div>
+  <div class="horizon"></div>
+
+  <svg id="mei" viewBox="0 0 600 900" aria-label="Mei, the virtual host">
+    <defs>
+      <linearGradient id="hairG" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#4b2f7c"/><stop offset=".55" stop-color="#2a1840"/><stop offset="1" stop-color="#1c1030"/>
+      </linearGradient>
+      <linearGradient id="skinG" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffe7d6"/><stop offset="1" stop-color="#ffd2bb"/>
+      </linearGradient>
+      <radialGradient id="irisG" cx=".5" cy=".35" r=".8">
+        <stop offset="0" stop-color="#9ff0e0"/><stop offset=".55" stop-color="#4aa7c9"/><stop offset="1" stop-color="#3a3f9e"/>
+      </radialGradient>
+      <linearGradient id="knitG" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff6ea"/><stop offset="1" stop-color="#f6dcc4"/>
+      </linearGradient>
+      <clipPath id="eyeclip"><ellipse rx="26" ry="31"/></clipPath>
+    </defs>
+
+    <g id="whole">
+      <!-- back hair -->
+      <g id="hairBack" class="sway">
+        <path d="M168,330 C140,190 220,118 300,118 C380,118 460,190 432,330 C446,500 470,650 438,790 C392,812 372,730 362,620 L238,620 C228,730 208,812 162,790 C130,650 154,500 168,330 Z" fill="url(#hairG)"/>
+        <path d="M205,250 C190,400 190,560 188,720" stroke="#7a5cc0" stroke-opacity=".35" stroke-width="5" fill="none" stroke-linecap="round"/>
+        <path d="M395,250 C410,400 410,560 412,720" stroke="#7a5cc0" stroke-opacity=".35" stroke-width="5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g id="body" class="breathe">
+        <!-- neck -->
+        <path d="M268,440 L268,540 C268,560 332,560 332,540 L332,440 Z" fill="#ffd2bb"/>
+        <path d="M268,490 C280,512 320,512 332,490 L332,470 C316,490 284,490 268,470 Z" fill="#f2b9a0" opacity=".7"/>
+        <!-- torso + arms -->
+        <path d="M120,900 C112,760 150,610 232,556 C262,540 338,540 368,556 C450,610 488,760 480,900 Z" fill="url(#knitG)"/>
+        <path d="M232,556 C270,590 330,590 368,556 C340,540 260,540 232,556 Z" fill="#f2d6bd"/>
+        <!-- sweater folds -->
+        <path d="M170,700 C176,760 172,820 168,900" stroke="#e8c9ac" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/>
+        <path d="M430,700 C424,760 428,820 432,900" stroke="#e8c9ac" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/>
+        <path d="M300,600 L300,900" stroke="#e8c9ac" stroke-width="4" fill="none" opacity=".5"/>
+        <!-- ribbon at the collar -->
+        <path d="M300,574 C268,548 238,552 236,584 C240,606 270,598 300,574 Z" fill="#ff6b5e"/>
+        <path d="M300,574 C332,548 362,552 364,584 C360,606 330,598 300,574 Z" fill="#ff6b5e"/>
+        <path d="M262,568 C252,578 252,590 262,596" stroke="#e5453a" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M338,568 C348,578 348,590 338,596" stroke="#e5453a" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <ellipse cx="300" cy="578" rx="15" ry="13" fill="#e5453a"/>
+        <path d="M292,590 L276,650 L296,640 L304,656 L310,592 Z" fill="#ff6b5e"/>
+        <path d="M310,590 L326,650 L306,640 L304,656 Z" fill="#e5453a"/>
+      </g>
+
+      <g id="head">
+        <!-- ears (hidden mostly by hair) -->
+        <ellipse cx="203" cy="338" rx="14" ry="20" fill="#ffd9c4"/>
+        <ellipse cx="397" cy="338" rx="14" ry="20" fill="#ffd9c4"/>
+        <!-- face -->
+        <path d="M200,320 C200,228 250,188 300,188 C350,188 400,228 400,320 C400,402 362,462 300,480 C238,462 200,402 200,320 Z" fill="url(#skinG)"/>
+        <!-- blush -->
+        <ellipse id="blushL" cx="232" cy="388" rx="28" ry="14" fill="#ff8f94" opacity=".32"/>
+        <ellipse id="blushR" cx="368" cy="388" rx="28" ry="14" fill="#ff8f94" opacity=".32"/>
+        <!-- nose -->
+        <path d="M296,384 Q300,389 304,384" stroke="#e59d86" stroke-width="3" fill="none" stroke-linecap="round"/>
+
+        <!-- eyes -->
+        <g id="eyeL" transform="translate(253 335)">
+          <g class="open">
+            <ellipse rx="26" ry="31" fill="#fff"/>
+            <g clip-path="url(#eyeclip)"><g class="iris">
+              <ellipse rx="20" ry="26" fill="url(#irisG)"/>
+              <ellipse rx="9" ry="13" fill="#1c1030"/>
+              <ellipse cx="-7" cy="-10" rx="6.5" ry="7.5" fill="#fff"/>
+              <circle cx="8" cy="10" r="3.2" fill="#fff" opacity=".85"/>
+            </g></g>
+            <path d="M-29,-6 C-27,-30 26,-35 29,-12" stroke="#1c1030" stroke-width="6.5" fill="none" stroke-linecap="round"/>
+            <path d="M-29,-6 C-35,-8 -38,-14 -38,-18" stroke="#1c1030" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+          </g>
+          <path class="happy" d="M-26,8 Q0,-24 26,8" stroke="#1c1030" stroke-width="6.5" fill="none" stroke-linecap="round" style="display:none"/>
+        </g>
+        <g id="eyeR" transform="translate(347 335)">
+          <g class="open">
+            <ellipse rx="26" ry="31" fill="#fff"/>
+            <g clip-path="url(#eyeclip)"><g class="iris">
+              <ellipse rx="20" ry="26" fill="url(#irisG)"/>
+              <ellipse rx="9" ry="13" fill="#1c1030"/>
+              <ellipse cx="-7" cy="-10" rx="6.5" ry="7.5" fill="#fff"/>
+              <circle cx="8" cy="10" r="3.2" fill="#fff" opacity=".85"/>
+            </g></g>
+            <path d="M-29,-12 C-26,-35 27,-30 29,-6" stroke="#1c1030" stroke-width="6.5" fill="none" stroke-linecap="round"/>
+            <path d="M29,-6 C35,-8 38,-14 38,-18" stroke="#1c1030" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+          </g>
+          <path class="happy" d="M-26,8 Q0,-24 26,8" stroke="#1c1030" stroke-width="6.5" fill="none" stroke-linecap="round" style="display:none"/>
+        </g>
+
+        <!-- brows -->
+        <path id="browL" d="M226,288 Q250,276 276,284" stroke="#2a1840" stroke-width="5" fill="none" stroke-linecap="round"/>
+        <path id="browR" d="M324,284 Q350,276 374,288" stroke="#2a1840" stroke-width="5" fill="none" stroke-linecap="round"/>
+
+        <!-- mouth -->
+        <path id="mouthFill" d="" fill="#b8404f"/>
+        <path id="mouthTongue" d="" fill="#ff8a94"/>
+        <path id="mouthLine" d="" stroke="#b8404f" stroke-width="4" fill="none" stroke-linecap="round"/>
+
+        <!-- front hair -->
+        <g id="hairFront" class="sway2">
+          <path d="M192,318 C176,196 238,140 300,140 C362,140 424,196 408,318 C402,262 386,226 358,208 C350,246 326,262 302,232 C278,262 252,246 242,208 C214,226 198,262 192,318 Z" fill="url(#hairG)"/>
+          <path d="M222,214 C240,182 270,168 300,166" stroke="#9a7ae0" stroke-opacity=".45" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <path d="M214,330 C196,420 200,520 214,640 C230,600 236,520 232,420 C230,380 226,350 214,330 Z" fill="url(#hairG)"/>
+          <path d="M386,330 C404,420 400,520 386,640 C370,600 364,520 368,420 C370,380 374,350 386,330 Z" fill="url(#hairG)"/>
+        </g>
+
+        <!-- bow + star pin -->
+        <g id="bow" transform="translate(385 186) rotate(14)">
+          <path d="M0,0 C-26,-30 -58,-14 -54,12 C-50,32 -22,22 0,0 Z" fill="#ff6b5e"/>
+          <path d="M0,0 C26,-30 58,-14 54,12 C50,32 22,22 0,0 Z" fill="#ff6b5e"/>
+          <path d="M-36,-12 C-44,-2 -42,8 -34,14" stroke="#e5453a" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <path d="M36,-12 C44,-2 42,8 34,14" stroke="#e5453a" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <ellipse cx="0" cy="0" rx="12" ry="14" fill="#e5453a"/>
+        </g>
+        <path d="M232,200 l5,12 13,1 -10,8 3,13 -11,-7 -11,7 3,-13 -10,-8 13,-1 z" fill="#ffd966"/>
+      </g>
+    </g>
+  </svg>
+
+  <div id="bubbles"></div>
+  <div id="caption" aria-live="polite"><span id="captionText"></span></div>
+  <div id="live"><i></i>Mei · AI host</div>
+  <button id="start">Tap to wake Mei up (turns the voice on)</button>
+</div>
+<script src="stage.js"></script>
+</body>
+</html>

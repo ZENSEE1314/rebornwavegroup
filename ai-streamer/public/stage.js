@@ -1,0 +1,183 @@
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const q = new URLSearchParams(location.search);
+  if (q.get('bg') === 'clear') document.body.classList.add('clear');
+  if (q.get('chat') === '0') document.body.classList.add('nochat');
+
+  // ---------- face ----------
+  const eyeL = $('#eyeL'), eyeR = $('#eyeR'), head = $('#head');
+  const openL = $('.open', eyeL), openR = $('.open', eyeR);
+  const happyL = $('.happy', eyeL), happyR = $('.happy', eyeR);
+  const irisL = $('.iris', eyeL), irisR = $('.iris', eyeR);
+  const browL = $('#browL'), browR = $('#browR');
+  const blushL = $('#blushL'), blushR = $('#blushR');
+  const mFill = $('#mouthFill'), mTongue = $('#mouthTongue'), mLine = $('#mouthLine');
+
+  // emotion -> face targets
+  const FACES = {
+    neutral:   { brow: 0,   tilt: 0,  eye: 1,    smile: 0.35, blush: 0.32, arcs: false, wink: false, gazeY: 0 },
+    happy:     { brow: -4,  tilt: 0,  eye: 1,    smile: 1,    blush: 0.45, arcs: false, wink: false, gazeY: 0 },
+    shy:       { brow: 2,   tilt: -6, eye: 0.96, smile: 0.55, blush: 0.85, arcs: false, wink: false, gazeY: 5 },
+    surprised: { brow: -12, tilt: 0,  eye: 1.1,  smile: 0.1,  blush: 0.3,  arcs: false, wink: false, gazeY: 0, wide: true },
+    wink:      { brow: -3,  tilt: 0,  eye: 1,    smile: 1,    blush: 0.45, arcs: false, wink: true,  gazeY: 0 },
+    sad:       { brow: 2,   tilt: 9,  eye: 0.95, smile: -0.7, blush: 0.15, arcs: false, wink: false, gazeY: 3 },
+  };
+  let face = FACES.neutral, faceName = 'neutral';
+  const cur = { brow: 0, tilt: 0, eye: 1, smile: 0.35, blush: 0.32, gazeY: 0, gazeX: 0, mouth: 0 };
+  let blinkAt = performance.now() + 2500, blinkT = -1;
+  let mouthTarget = 0, pulse = 0, speakingNow = false;
+  let gazeTX = 0, gazeNext = 0;
+  let happyHold = 0; // arcs ("^ ^") shown for a moment on happy
+
+  function setEmotion(name) {
+    faceName = FACES[name] ? name : 'neutral';
+    face = FACES[faceName];
+    if (faceName === 'happy') happyHold = performance.now() + 1600;
+  }
+
+  const lerp = (a, b, k) => a + (b - a) * k;
+  function drawMouth(open, smile, wide) {
+    const y = 414;
+    const w = 11 + open * 7 + (wide ? 2 : 0);
+    if (open < 0.06) {
+      mFill.setAttribute('d', ''); mTongue.setAttribute('d', '');
+      const lift = smile * 10;
+      mLine.setAttribute('d', `M${300 - 14},${y - lift * 0.15} Q300,${y + lift} ${300 + 14},${y - lift * 0.15}`);
+      return;
+    }
+    mLine.setAttribute('d', '');
+    const h = 4 + open * 30;
+    const lift = Math.max(0, smile) * 5;
+    mFill.setAttribute('d', `M${300 - w},${y - lift} Q300,${y - 5 - lift * 0.4} ${300 + w},${y - lift} Q300,${y + h * 1.9} ${300 - w},${y - lift} Z`);
+    mTongue.setAttribute('d', open > 0.35
+      ? `M${300 - w * 0.5},${y + h * 0.95} Q300,${y + h * 0.35} ${300 + w * 0.5},${y + h * 0.95} Q300,${y + h * 1.3} ${300 - w * 0.5},${y + h * 0.95} Z` : '');
+  }
+
+  function frame(now) {
+    // blink
+    let lid = 1;
+    if (now > blinkAt && blinkT < 0) blinkT = now;
+    if (blinkT >= 0) {
+      const t = (now - blinkT) / 160;
+      lid = t < 0.5 ? 1 - t * 2 * 0.95 : 0.05 + (t - 0.5) * 2 * 0.95;
+      if (t >= 1) { blinkT = -1; lid = 1; blinkAt = now + 2200 + Math.random() * 3200; }
+    }
+    // gaze wander
+    if (now > gazeNext) { gazeTX = speakingNow ? 0 : (Math.random() - 0.5) * 8; gazeNext = now + 1500 + Math.random() * 2500; }
+
+    // mouth
+    if (speakingNow) {
+      pulse *= 0.86;
+      const chatter = 0.28 + 0.34 * Math.abs(Math.sin(now / 95)) * (0.6 + 0.4 * Math.sin(now / 410));
+      mouthTarget = Math.min(1, Math.max(chatter, pulse));
+    } else mouthTarget = 0;
+    cur.mouth = lerp(cur.mouth, mouthTarget, 0.35);
+
+    const k = 0.14;
+    cur.brow = lerp(cur.brow, face.brow, k); cur.tilt = lerp(cur.tilt, face.tilt, k);
+    cur.eye = lerp(cur.eye, face.eye, k); cur.smile = lerp(cur.smile, face.smile, k);
+    cur.blush = lerp(cur.blush, face.blush, k); cur.gazeY = lerp(cur.gazeY, face.gazeY, k);
+    cur.gazeX = lerp(cur.gazeX, gazeTX, 0.08);
+
+    const arcs = faceName === 'happy' && now < happyHold && !speakingNow;
+    const winkR = face.wink;
+    const lidL = lid, lidR = winkR ? 0.05 : lid;
+    const eyeTf = (l) => `translate(0,-31) scale(${cur.eye.toFixed(3)},${(l * cur.eye).toFixed(3)}) translate(0,31)`;
+    openL.setAttribute('transform', eyeTf(lidL)); openR.setAttribute('transform', eyeTf(lidR));
+    openL.style.display = arcs ? 'none' : ''; openR.style.display = arcs || winkR ? 'none' : '';
+    happyL.style.display = arcs ? '' : 'none'; happyR.style.display = arcs || winkR ? '' : 'none';
+    const g = `translate(${cur.gazeX.toFixed(2)},${cur.gazeY.toFixed(2)})`;
+    irisL.setAttribute('transform', g); irisR.setAttribute('transform', g);
+
+    browL.setAttribute('transform', `translate(0,${cur.brow.toFixed(2)}) rotate(${(-cur.tilt).toFixed(2)} 251 284)`);
+    browR.setAttribute('transform', `translate(0,${cur.brow.toFixed(2)}) rotate(${cur.tilt.toFixed(2)} 349 284)`);
+    blushL.setAttribute('opacity', cur.blush.toFixed(2)); blushR.setAttribute('opacity', cur.blush.toFixed(2));
+    drawMouth(cur.mouth, cur.smile, face.wide);
+
+    const bob = speakingNow ? Math.sin(now / 210) * 2.2 : Math.sin(now / 1300) * 1.2;
+    const roll = speakingNow ? Math.sin(now / 520) * 1.6 : Math.sin(now / 2100) * 1.1;
+    head.setAttribute('transform', `translate(0,${bob.toFixed(2)}) rotate(${roll.toFixed(2)} 300 470)`);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- voice ----------
+  let started = false;
+  const synth = window.speechSynthesis;
+  const LANG_TAG = { en: 'en', zh: 'zh', id: 'id' };
+  const FEMALE = /female|woman|zira|samantha|aria|jenny|michelle|xiaoxiao|xiaoyi|yaoyao|huihui|tingting|meijia|karen|google|gadis|damayanti|microsoft/i;
+  function voiceFor(lang) {
+    if (!synth) return null;
+    const vs = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith(LANG_TAG[lang] || 'en'));
+    return vs.find((v) => FEMALE.test(v.name)) || vs[0] || null;
+  }
+
+  // ---------- say ----------
+  const caption = $('#caption'), captionText = $('#captionText');
+  const sayQueue = [];
+  let busy = false;
+  let ws;
+
+  function finish() { speakingNow = false; setEmotion('neutral'); caption.classList.remove('on'); busy = false; if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'done' })); next(); }
+
+  function next() {
+    if (busy || !sayQueue.length) return;
+    busy = true;
+    const m = sayQueue.shift();
+    captionText.textContent = m.text;
+    caption.classList.add('on');
+    setEmotion(m.emotion);
+    speakingNow = true;
+    const estimate = 900 + m.text.length * (m.lang === 'zh' ? 260 : 75);
+    let ended = false;
+    const end = () => { if (!ended) { ended = true; clearTimeout(timer); finish(); } };
+    const timer = setTimeout(end, estimate + 6000);
+    const v = started ? voiceFor(m.lang) : null;
+    if (synth && v) {
+      const u = new SpeechSynthesisUtterance(m.text);
+      u.voice = v; u.lang = v.lang; u.pitch = 1.3; u.rate = 1.05;
+      u.onboundary = () => { pulse = 1; };
+      u.onend = end; u.onerror = end;
+      synth.cancel(); synth.speak(u);
+    } else {
+      // no voice on this machine: still animate and show the caption
+      setTimeout(end, estimate);
+    }
+  }
+
+  // ---------- chat bubbles ----------
+  const bubbles = $('#bubbles');
+  function bubble(user, text) {
+    const d = document.createElement('div');
+    d.className = 'bubble';
+    const b = document.createElement('b'); b.textContent = user;
+    d.append(b, document.createTextNode(text));
+    bubbles.append(d);
+    while (bubbles.children.length > 4) bubbles.firstChild.remove();
+    setTimeout(() => d.classList.add('out'), 11000);
+    setTimeout(() => d.remove(), 11700);
+  }
+
+  // ---------- connection ----------
+  function connect() {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'say') { sayQueue.push(m); next(); }
+      else if (m.type === 'chat') bubble(m.user, m.text);
+    };
+    ws.onclose = () => setTimeout(connect, 2000);
+  }
+  connect();
+
+  const startBtn = $('#start');
+  function wake() {
+    started = true; startBtn.classList.add('hide');
+    if (synth) { synth.getVoices(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); }
+  }
+  startBtn.addEventListener('click', wake);
+  if (q.get('autostart') === '1') wake();
+  if (synth) synth.onvoiceschanged = () => {};
+
+  window.__mei = { setEmotion, say: (text, emotion = 'happy', lang = 'en') => { sayQueue.push({ text, emotion, lang }); next(); } };
+})();
