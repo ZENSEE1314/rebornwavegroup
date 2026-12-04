@@ -9,7 +9,7 @@ import { createBrain } from './brain.mjs';
 import { accept, priority } from './moderation.mjs';
 import { connectTikTok, connectTwitch } from './sources.mjs';
 import { applySettings, saveSettings, publicSettings } from './settings.mjs';
-import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, saveMouths, hasMouths, readMouthPng, readMouthMeta, removeMouths, MIN_AGE } from './profile.mjs';
+import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, saveMouths, hasMouths, readMouthPng, readMouthMeta, removeMouths, saveClip, hasClip, readClip, removeClip, clipTypeOf, MAX_CLIP, MIN_AGE } from './profile.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // the face finder's files: next to the server in the Windows app, else inside node_modules
@@ -28,7 +28,7 @@ OPENAI_KEY = process.env.OPENAI_API_KEY || ''; brain = makeBrain();
 const link = { tiktok: 'off', twitch: 'off' }; let tiktokSrc = null, twitchSrc = null;
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
   (!!process.env.SETUP_TOKEN && req.headers['x-setup-token'] === process.env.SETUP_TOKEN);
-const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, hasMouths: hasMouths(), tts: !!OPENAI_KEY, minAge: MIN_AGE });
+const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, hasMouths: hasMouths(), hasClip: hasClip(), tts: !!OPENAI_KEY, minAge: MIN_AGE });
 const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
 function readBody(req, max) {
   return new Promise((resolve, reject) => {
@@ -107,6 +107,31 @@ const server = http.createServer((req, res) => {
         json(res, 200, publicProfile());
       } catch (e) { json(res, 400, { error: e.message }); }
     }).catch(() => json(res, 413, { error: 'That picture is too big.' }));
+    return;
+  }
+  if (url.pathname === '/api/clip' && req.method === 'GET') {
+    const buf = readClip(); if (!buf) return void res.writeHead(404).end();
+    const type = clipTypeOf(buf) || 'video/mp4', total = buf.length;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');   // a browser seeks in a video with Range requests
+    if (m && (m[1] || m[2])) {
+      let a = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2])), b = m[1] && m[2] ? Number(m[2]) : total - 1;
+      b = Math.min(b, total - 1);
+      if (a > b || a >= total) return void res.writeHead(416, { 'content-range': `bytes */${total}` }).end();
+      return void res.writeHead(206, { 'content-type': type, 'content-range': `bytes ${a}-${b}/${total}`, 'accept-ranges': 'bytes', 'content-length': b - a + 1, 'cache-control': 'no-store' }).end(buf.subarray(a, b + 1));
+    }
+    return void res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': total, 'cache-control': 'no-store' }).end(buf);
+  }
+  if (url.pathname === '/api/clip' && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Setup can only be changed from the computer running Mei.' });
+    if (url.searchParams.get('remove') === '1') { removeClip(); send({ type: 'profile' }); return json(res, 200, publicProfile()); }
+    if (req.headers['x-rights'] !== '1') return json(res, 400, { error: 'Confirm that this is your own video, or that you have permission to use it.' });
+    const chunks = []; let n = 0, dead = false;
+    req.on('data', (c) => { n += c.length; if (n > MAX_CLIP) { dead = true; json(res, 413, { error: 'The video must be under 12 MB.' }); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      if (dead) return;
+      try { saveClip(Buffer.concat(chunks)); send({ type: 'profile' }); json(res, 200, publicProfile()); }
+      catch (e) { json(res, 400, { error: e.message }); }
+    });
     return;
   }
   if (url.pathname === '/api/mouths.json' && req.method === 'GET') {

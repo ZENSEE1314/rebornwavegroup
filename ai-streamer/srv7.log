@@ -1,0 +1,5 @@
+18:16:55 Mei is ready: stage http://localhost:8797/   test chat http://localhost:8797/control.html
+18:16:55 Voice: browser voices (lip sync follows the words)
+18:16:55 Host: Mei, 21  setup http://localhost:8797/setup.html
+18:16:55 Brain: built-in script (set ANTHROPIC_API_KEY for real conversation)
+18:17:09 profile saved: Mei, 21, mode image

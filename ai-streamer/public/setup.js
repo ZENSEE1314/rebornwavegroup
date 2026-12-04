@@ -6,7 +6,7 @@
     'Calm night-radio host': 'Calm, warm and thoughtful, like a late-night radio host. Listens first, gives kind, grounded advice, tells short stories.',
     'Energetic hype host': 'Loud, bouncy and endlessly positive. Celebrates every message, asks viewers questions, keeps the energy high.',
   };
-  const els = { name: $('#name'), age: $('#age'), language: $('#language'), personality: $('#personality'), mouthW: $('#mouthW'), eyeScale: $('#eyeScale'), blink: $('#blink'), pitch: $('#pitch'), rate: $('#rate') };
+  const els = { name: $('#name'), age: $('#age'), language: $('#language'), personality: $('#personality'), mouthW: $('#mouthW'), eyeScale: $('#eyeScale'), blink: $('#blink'), videoMode: $('#videoMode'), pitch: $('#pitch'), rate: $('#rate') };
   const cv = $('#cv'), box = $('#box');
   let profile = null, puppet = null, img = null, newImageData = null, face = null, trying = null, playing = false, lib = null, libChanged = false, libRemoved = false;
 
@@ -17,6 +17,7 @@
   });
 
   const say = (t, bad) => { const m = $('#msg'); m.textContent = t; m.className = bad ? 'bad' : ''; };
+  let clipFile = null, clipUrl = '', clipStamp = 0, clipT = 0, clipFromFrame = false;
   const mode = () => document.querySelector('input[name=mode]:checked').value;
   const toggleTools = () => $('#imageTools').classList.toggle('hide', mode() !== 'image');
   document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => { toggleTools(); showPreview(); }));
@@ -27,6 +28,7 @@
     els.personality.value = profile.personality; els.mouthW.value = profile.face.mouthW; els.eyeScale.value = profile.face.eyeScale ?? 1; els.blink.checked = profile.face.blink;
     els.pitch.value = profile.voice.pitch; els.rate.value = profile.voice.rate;
     face = JSON.parse(JSON.stringify(profile.face));
+    els.videoMode.checked = !!profile.face.videoMode; clipT = profile.face.clipT || 0;
     document.querySelector(`input[name=mode][value=${profile.mode}]`).checked = true;
     toggleTools();
     if (profile.hasFace) await loadImage('/api/face?t=' + Date.now());
@@ -51,6 +53,9 @@
     if (!on) return;
     face.mouthW = Number(els.mouthW.value); face.eyeScale = Number(els.eyeScale.value); face.blink = els.blink.checked;
     if (!puppet) { puppet = new FacePuppet(cv, img, face); if (lib) puppet.setMouthLib(lib.sheet, lib.meta); } else { puppet.img = img; puppet.setFace(face); }
+    // video mode: her own video plays while she talks (the new file from this page, else the saved one)
+    const clipSrc = !els.videoMode.checked ? '' : clipFile ? (clipUrl = clipUrl || URL.createObjectURL(clipFile)) : profile.hasClip ? '/api/clip?t=' + (clipStamp = clipStamp || Date.now()) : '';
+    if (puppet.clipKey !== clipSrc) { puppet.clipKey = clipSrc; puppet.setClip(clipSrc || null, clipT); }
     placeHandles();
   }
 
@@ -112,6 +117,7 @@
     try {
       say('Watching the video and learning the mouth shapes. This takes about twice the length of the video.');
       const r = await MouthCap.capture(f, { onProgress: (p, n) => { prog.value = p; say(`Learning mouth shapes... ${n} frames with a face`); } });
+      clipFile = f; clipT = r.neutral.t || 0; clipFromFrame = $('#useFrame').checked; if (clipUrl) URL.revokeObjectURL(clipUrl); clipUrl = '';
       lib = { sheet: r.sheet, meta: r.meta }; libChanged = true; libRemoved = false; showSheet(r.sheet);
       if ($('#useFrame').checked) {
         newImageData = r.neutral.canvas.toDataURL('image/jpeg', 0.92);
@@ -151,6 +157,7 @@
   $('#find').onclick = () => findFace();
 
   // plays a sentence through the same lip-sync the stage uses, silently
+  els.videoMode.addEventListener('change', showPreview);
   $('#try').onclick = () => {
     if (!puppet) return;
     cancelAnimationFrame(trying); playing = true;
@@ -161,7 +168,7 @@
       const t = sync.frame(now);
       o += (t.o - o) * 0.5; w += (t.w - w) * 0.4;
       const h = Motion.headPose(now / 1000, { speaking: true, nod: o > 0.7 ? 0.6 : 0 });
-      puppet.draw(now, { open: o, wide: w, blush: 0.2, tilt: h.roll, yaw: h.yaw, pitch: h.pitch, bob: 0 });
+      puppet.draw(now, { open: o, wide: w, blush: 0.2, tilt: h.roll, yaw: h.yaw, pitch: h.pitch, bob: 0, talking: true });
       if (!t.done) trying = requestAnimationFrame(loop); else playing = false;
     };
     trying = requestAnimationFrame(loop);
@@ -202,9 +209,19 @@
         const j = await r.json(); if (!r.ok) throw new Error(j.error);
         libChanged = false;
       } else if (libRemoved) { await fetch('/api/mouths', { method: 'POST', body: JSON.stringify({ remove: true }) }); libRemoved = false; }
+      let hasClip = !!profile.hasClip;
+      if (clipFile && els.videoMode.checked) {
+        if (!$('#vrights').checked) throw new Error('Tick the box to confirm the video is yours or you have permission.');
+        if (!clipFromFrame) throw new Error('Video mode needs her picture to be a frame of the same video: capture again with "Use the calmest frame of the video" ticked.');
+        if (clipFile.size > 12 * 1024 * 1024) throw new Error('The video must be under 12 MB for video mode.');
+        say('Saving the video...');
+        const r = await fetch('/api/clip', { method: 'POST', headers: { 'x-rights': '1' }, body: clipFile });
+        const j = await r.json(); if (!r.ok) throw new Error(j.error);
+        hasClip = true; profile = j; clipFile = null; clipStamp = 0; clipUrl = '';
+      }
       const body = {
         name: els.name.value, age: Number(els.age.value), personality: els.personality.value, language: els.language.value, mode: mode(),
-        face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked },
+        face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked, videoMode: els.videoMode.checked && hasClip, clipT },
         voice: { pitch: Number(els.pitch.value), rate: Number(els.rate.value), openaiVoice: profile.voice.openaiVoice },
       };
       const r = await fetch('/api/profile', { method: 'POST', body: JSON.stringify(body) });

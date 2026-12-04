@@ -135,3 +135,8 @@ A one-click app that runs everything for you: no terminal, no `.env` file.
   OpenAI-compatible service (`POST {address}/chat/completions`), for example a free LLM site, Groq, OpenRouter or a local Ollama.
   When it is set it is used instead of Claude; if the service fails she falls back to the built-in script. Free services are
   often slow or rate-limited, so a reply can take a few seconds.
+- **Video mode (most natural):** tick "play my video while she talks" in Setup when you capture from a video (needs "Use the calmest
+  frame" ticked, video under 12 MB). While she speaks, the stage fades to your own video playing in a seamless loop (two copies
+  overlap at the loop point), so the blinks, mouth and head movement are all real. When she stops it fades back to her still picture,
+  which blinks with the video's own eye frames. Trade-off: the mouth is real but does not follow her exact words. Untick it to go back
+  to the word-synced mouth shapes. The clip is stored only on this computer (`data/clip.bin`).

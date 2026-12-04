@@ -16,7 +16,7 @@ export const DEFAULT_PROFILE = {
   personality: 'Cheerful, playful and a little teasing. Warm to everyone, loves games, music, food and late-night chats.',
   language: 'auto', // auto | en | zh | id
   mode: 'mei', // mei = the drawn character, image = the uploaded face
-  face: { eyeL: [0.38, 0.4], eyeR: [0.62, 0.4], mouth: [0.5, 0.66], mouthW: 0.16, eyeScale: 1, blink: true },
+  face: { eyeL: [0.38, 0.4], eyeR: [0.62, 0.4], mouth: [0.5, 0.66], mouthW: 0.16, eyeScale: 1, blink: true, videoMode: false, clipT: 0 },
   voice: { pitch: 1.3, rate: 1.05, openaiVoice: 'nova' },
   faceType: '',
 };
@@ -46,6 +46,8 @@ export function cleanProfile(input, base = DEFAULT_PROFILE) {
       mouthW: num(f.mouthW, 0.04, 0.5, base.face.mouthW),
       eyeScale: num(f.eyeScale, 0.5, 3, base.face.eyeScale ?? 1),
       blink: f.blink === undefined ? base.face.blink : !!f.blink,
+      videoMode: f.videoMode === undefined ? !!base.face.videoMode : !!f.videoMode,
+      clipT: num(f.clipT, 0, 600, base.face.clipT || 0),
     },
     voice: {
       pitch: num(i.voice?.pitch, 0.5, 2, base.voice.pitch),
@@ -120,3 +122,21 @@ export const hasMouths = () => fs.existsSync(MOUTH_PNG()) && fs.existsSync(MOUTH
 export const readMouthPng = () => { try { return fs.readFileSync(MOUTH_PNG()); } catch { return null; } };
 export const readMouthMeta = () => { try { return JSON.parse(fs.readFileSync(MOUTH_JSON(), 'utf8')); } catch { return null; } };
 export function removeMouths() { for (const f of [MOUTH_PNG(), MOUTH_JSON()]) { try { fs.unlinkSync(f); } catch { /* none */ } } }
+
+// ---- her own video (played while she talks, "video mode"): kept as one file, sniffed by its first bytes
+const CLIP = () => path.join(DATA_DIR, 'clip.bin');
+export const MAX_CLIP = 12 * 1024 * 1024;
+export function clipTypeOf(buf) {
+  if (buf && buf.length > 12 && buf.slice(4, 8).toString('latin1') === 'ftyp') return 'video/mp4';
+  if (buf && buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm';
+  return '';
+}
+export function saveClip(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 2000 || buf.length > MAX_CLIP) throw new Error('The video must be an mp4 or webm file under 12 MB.');
+  if (!clipTypeOf(buf)) throw new Error('That does not look like an mp4 or webm video.');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(CLIP(), buf);
+}
+export const hasClip = () => fs.existsSync(CLIP());
+export const readClip = () => { try { return fs.readFileSync(CLIP()); } catch { return null; } };
+export function removeClip() { try { fs.unlinkSync(CLIP()); } catch { /* none */ } }

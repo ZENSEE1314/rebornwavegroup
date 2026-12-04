@@ -40,6 +40,12 @@
       b.fillStyle = gx; b.fillRect(0, 0, this.band.w, this.band.h);
       if (this.libSrc) this.buildLib();
     }
+    // Video mode: while she talks, her own video plays over the still (real blinks, mouth and head movement)
+    setClip(url, startT) {
+      if (this.vid) { this.vid.stop(); this.vid = null; }
+      this.vidA = 0;
+      if (url && window.VideoLoop) this.vid = new VideoLoop(url, startT || 0);
+    }
     // Real mouth shapes captured from a video (see mouthcap.js). sheet: image, meta: {cw,ch,cols,rows,pw,ph,cells}
     setMouthLib(sheet, meta) {
       this.libSrc = sheet && meta ? { sheet, meta } : null;
@@ -194,6 +200,15 @@
       ctx.save(); ctx.translate(mm.dx, mm.dy);
       this.drawMouth(s.open || 0, s.wide || 0);
       ctx.restore();
+      if (this.vid) { // her own video, faded in while she talks and out when she stops
+        const dt = Math.min(0.1, (now - (this.lastT || now)) / 1000);
+        const want = s.talking ? 1 : 0;
+        this.vidA = Math.min(1, Math.max(0, (this.vidA || 0) + (want ? dt : -dt) / 0.3));
+        if (want && !this.vid.playing) this.vid.start();
+        this.vid.draw(ctx, W, H, this.vidA);
+        if (!want && this.vidA <= 0) this.vid.stop();
+      }
+      this.lastT = now;
       ctx.restore();
     }
     drawRealMouth(open, wide) {

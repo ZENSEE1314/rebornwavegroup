@@ -99,7 +99,7 @@
                 const k = Math.min(1, 1024 / Math.max(W, H));
                 const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
                 c.getContext('2d').drawImage(work, 0, 0, c.width, c.height);
-                neutral = { score: sc, canvas: c, pts };
+                neutral = { score: sc, canvas: c, pts, t: meta && meta.mediaTime != null ? meta.mediaTime : v.currentTime };
               }
             }
           } catch (e) { console.error(e); }
@@ -124,7 +124,7 @@
     const meta = { cw: CW, ch: CH, cols: COLS, rows: ROWS, pw: PW, ph: PH, cells: cells.map((c) => ({ open: +c.open.toFixed(3), wide: +c.wide.toFixed(3) })) };
     if (blink) meta.eyes = { y: ROWS * CH, w: EW, h: EH, pw: EPW, ph: EPH };
     const face = root.FaceFind.fromLandmarks(neutral.pts, neutral.canvas.width, neutral.canvas.height);
-    return { frames: frames.length, blink: !!blink, sheet, meta, neutral: { canvas: neutral.canvas, face } };
+    return { frames: frames.length, blink: !!blink, sheet, meta, neutral: { canvas: neutral.canvas, face, t: neutral.t } };
   }
 
   root.MouthCap = { metrics, pickCells, pickBlink, neutralScore, capture, PW, PH, CW, CH, COLS, ROWS };

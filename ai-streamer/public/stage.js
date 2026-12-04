@@ -117,7 +117,7 @@
       handEl.setAttribute('transform', `translate(0 112) rotate(${a.hand.toFixed(1)})`);
     } else armEl.style.display = 'none';
 
-    if (puppet) puppet.draw(now, { open: cur.mouth, wide: cur.wide, blush: Math.max(0, cur.blush - 0.25) * 1.4, tilt: pose.roll, yaw: pose.yaw, pitch: pose.pitch, bob: Math.sin(now / 1300) * 1.5, sway: Math.sin(now / 2300) * 1, breath: (Math.sin(now / 2100) + 1) / 2 });
+    if (puppet) puppet.draw(now, { open: cur.mouth, wide: cur.wide, blush: Math.max(0, cur.blush - 0.25) * 1.4, tilt: pose.roll, yaw: pose.yaw, pitch: pose.pitch, bob: Math.sin(now / 1300) * 1.5, sway: Math.sin(now / 2300) * 1, breath: (Math.sin(now / 2100) + 1) / 2, talking: speakingNow });
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -239,6 +239,7 @@
             puppet.setMouthLib(sheet, meta);
           } catch { /* keep the drawn mouth */ }
         }
+        puppet.setClip(profile.hasClip && profile.face.videoMode ? '/api/clip?t=' + Date.now() : null, profile.face.clipT); // her own video while she talks
         photo.style.display = 'block'; svg.style.display = 'none'; document.body.classList.add('photo');
       };
       img.src = '/api/face?t=' + Date.now();

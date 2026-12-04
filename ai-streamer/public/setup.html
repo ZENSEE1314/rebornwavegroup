@@ -86,6 +86,7 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
         <label>Video <input type="file" id="video" accept="video/*"></label>
         <label class="check"><input type="checkbox" id="vrights"> This is my own video, or I have permission to use it.</label>
         <label class="check"><input type="checkbox" id="useFrame" checked> Use the calmest frame of the video as her picture (the mouth shapes match it best)</label>
+        <label class="check"><input type="checkbox" id="videoMode"> <b>Most natural:</b> play my video while she talks (her real blinks, mouth and head movement). The mouth then does not follow her exact words. Needs the box above ticked, and a video under 12 MB.</label>
         <div class="row"><button class="alt" id="capture" type="button">Capture mouth shapes</button><button class="alt" id="dropMouths" type="button">Go back to the drawn mouth</button></div>
         <progress id="prog" max="1" value="0" class="hide" style="width:100%;margin-top:.6rem"></progress>
         <canvas id="sheetPrev" class="hide" style="width:100%;margin-top:.6rem;border-radius:.6rem;background:#2a1840"></canvas>
@@ -122,6 +123,7 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
 <div class="savebar"><button class="main" id="save">Save and apply</button><span id="msg" role="status"></span></div>
 <script src="lipsync.js"></script>
 <script src="motion.js"></script>
+<script src="videoloop.js"></script>
 <script src="puppet.js"></script>
 <script src="facefind.js"></script>
 <script src="mouthcap.js"></script>
