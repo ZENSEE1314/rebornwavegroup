@@ -24,7 +24,7 @@
   }
 
   let landmarker = null;
-  async function detect(img) {
+  async function ensure() {
     if (!landmarker) {
       const { FaceLandmarker, FilesetResolver } = await import('/vendor/mp/vision_bundle.mjs');
       const fileset = await FilesetResolver.forVisionTasks('/vendor/mp/wasm');
@@ -33,10 +33,17 @@
         runningMode: 'IMAGE', numFaces: 1,
       });
     }
-    const res = landmarker.detect(img);
-    if (!res.faceLandmarks || !res.faceLandmarks.length) return null;
-    return fromLandmarks(res.faceLandmarks[0], img.naturalWidth, img.naturalHeight);
+    return landmarker;
+  }
+  // all 478 points of the first face (works on images and video frames), or null
+  async function rawLandmarks(src) {
+    const res = (await ensure()).detect(src);
+    return res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
+  }
+  async function detect(img) {
+    const pts = await rawLandmarks(img);
+    return pts ? fromLandmarks(pts, img.naturalWidth, img.naturalHeight) : null;
   }
 
-  root.FaceFind = { fromLandmarks, detect };
+  root.FaceFind = { fromLandmarks, detect, rawLandmarks };
 })(typeof window !== 'undefined' ? window : globalThis);

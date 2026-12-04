@@ -89,3 +89,32 @@ export function readFaceImage() {
 export function removeFaceImage() {
   try { fs.unlinkSync(FACE_FILE()); } catch { /* none */ }
 }
+
+// ---- real mouth shapes captured from the host's own video ----
+const MOUTH_PNG = () => path.join(DATA_DIR, 'mouths.png');
+const MOUTH_JSON = () => path.join(DATA_DIR, 'mouths.json');
+
+export function cleanMouthMeta(m) {
+  const n = (v, lo, hi) => { const x = Number(v); if (!Number.isFinite(x) || x < lo || x > hi) throw new Error('Bad mouth data.'); return x; };
+  const cols = Math.round(n(m?.cols, 1, 8)), rows = Math.round(n(m?.rows, 1, 8));
+  if (!Array.isArray(m.cells) || m.cells.length !== cols * rows) throw new Error('Bad mouth data.');
+  return {
+    cw: Math.round(n(m.cw, 20, 400)), ch: Math.round(n(m.ch, 20, 400)), cols, rows,
+    pw: n(m.pw, 0.5, 3), ph: n(m.ph, 0.4, 3),
+    cells: m.cells.map((c) => ({ open: n(c.open, 0, 1), wide: n(c.wide, 0, 1) })),
+  };
+}
+export function saveMouths(dataUrl, meta) {
+  const clean = cleanMouthMeta(meta);
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('Bad mouth picture.');
+  const bytes = Buffer.from(m[1], 'base64');
+  if (bytes.length > 3 * 1024 * 1024 || bytes.length < 200) throw new Error('Bad mouth picture size.');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(MOUTH_PNG(), bytes);
+  fs.writeFileSync(MOUTH_JSON(), JSON.stringify(clean));
+}
+export const hasMouths = () => fs.existsSync(MOUTH_PNG()) && fs.existsSync(MOUTH_JSON());
+export const readMouthPng = () => { try { return fs.readFileSync(MOUTH_PNG()); } catch { return null; } };
+export const readMouthMeta = () => { try { return JSON.parse(fs.readFileSync(MOUTH_JSON(), 'utf8')); } catch { return null; } };
+export function removeMouths() { for (const f of [MOUTH_PNG(), MOUTH_JSON()]) { try { fs.unlinkSync(f); } catch { /* none */ } } }

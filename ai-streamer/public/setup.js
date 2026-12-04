@@ -8,7 +8,7 @@
   };
   const els = { name: $('#name'), age: $('#age'), language: $('#language'), personality: $('#personality'), mouthW: $('#mouthW'), eyeScale: $('#eyeScale'), blink: $('#blink'), pitch: $('#pitch'), rate: $('#rate') };
   const cv = $('#cv'), box = $('#box');
-  let profile = null, puppet = null, img = null, newImageData = null, face = null, trying = null, playing = false;
+  let profile = null, puppet = null, img = null, newImageData = null, face = null, trying = null, playing = false, lib = null, libChanged = false, libRemoved = false;
 
   CHIPS && Object.entries(CHIPS).forEach(([label, text]) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
@@ -30,6 +30,13 @@
     document.querySelector(`input[name=mode][value=${profile.mode}]`).checked = true;
     toggleTools();
     if (profile.hasFace) await loadImage('/api/face?t=' + Date.now());
+    if (profile.hasMouths) {
+      try {
+        const meta = await (await fetch('/api/mouths.json', { cache: 'no-store' })).json();
+        const sheet = new Image(); sheet.src = '/api/mouths.png?t=' + Date.now(); await sheet.decode();
+        lib = { sheet, meta }; showSheet(sheet);
+      } catch { /* keep the drawn mouth */ }
+    }
     showPreview();
   }
 
@@ -43,7 +50,7 @@
     ['#hL', '#hR', '#hM'].forEach((h) => { $(h).style.display = on ? 'block' : 'none'; });
     if (!on) return;
     face.mouthW = Number(els.mouthW.value); face.eyeScale = Number(els.eyeScale.value); face.blink = els.blink.checked;
-    if (!puppet) puppet = new FacePuppet(cv, img, face); else { puppet.img = img; puppet.setFace(face); }
+    if (!puppet) { puppet = new FacePuppet(cv, img, face); if (lib) puppet.setMouthLib(lib.sheet, lib.meta); } else { puppet.img = img; puppet.setFace(face); }
     placeHandles();
   }
 
@@ -90,6 +97,40 @@
     await loadImage(newImageData);
     puppet = null; showPreview(); findFace();
   });
+
+  // real mouth shapes from a video
+  function showSheet(sheet) {
+    const c = $('#sheetPrev'); c.width = sheet.width; c.height = sheet.height;
+    c.getContext('2d').drawImage(sheet, 0, 0); c.classList.remove('hide');
+  }
+  $('#capture').onclick = async () => {
+    const f = $('#video').files[0];
+    if (!f) return say('Choose a video first.', true);
+    if (!$('#vrights').checked) return say('Tick the box to confirm the video is yours or you have permission.', true);
+    const prog = $('#prog'); prog.classList.remove('hide'); prog.value = 0;
+    $('#capture').disabled = true;
+    try {
+      say('Watching the video and learning the mouth shapes. This takes about twice the length of the video.');
+      const r = await MouthCap.capture(f, { onProgress: (p, n) => { prog.value = p; say(`Learning mouth shapes... ${n} frames with a face`); } });
+      lib = { sheet: r.sheet, meta: r.meta }; libChanged = true; libRemoved = false; showSheet(r.sheet);
+      if ($('#useFrame').checked) {
+        newImageData = r.neutral.canvas.toDataURL('image/jpeg', 0.92);
+        await loadImage(newImageData);
+        face = { ...face, ...r.neutral.face, blink: face.blink };
+        els.mouthW.value = face.mouthW; els.eyeScale.value = face.eyeScale;
+        document.querySelector('input[name=mode][value=image]').checked = true; toggleTools();
+        puppet = null;
+      } else if (puppet) puppet.setMouthLib(r.sheet, r.meta);
+      showPreview();
+      say(`Done: ${r.frames} frames used. Press "Try the lip sync" to see it, then Save.`);
+    } catch (e) { say(e.message, true); }
+    prog.classList.add('hide'); $('#capture').disabled = false;
+  };
+  $('#dropMouths').onclick = () => {
+    lib = null; libChanged = false; libRemoved = true; $('#sheetPrev').classList.add('hide');
+    if (puppet) puppet.setMouthLib(null, null);
+    say('The drawn mouth will be used. Press Save to keep this.');
+  };
 
   // automatic eyes + mouth
   async function findFace(quiet) {
@@ -149,12 +190,18 @@
     say('Saving...');
     try {
       if (mode() === 'image' && newImageData) {
-        if (!$('#rights').checked) throw new Error('Tick the box to confirm you have the right to use this picture.');
+        if (!$('#rights').checked && !$('#vrights').checked) throw new Error('Tick the box to confirm you have the right to use this picture.');
         const r = await fetch('/api/face', { method: 'POST', body: JSON.stringify({ image: newImageData, rights: true }) });
         const j = await r.json(); if (!r.ok) throw new Error(j.error);
         newImageData = null;
       }
       if (mode() === 'image' && !img) throw new Error('Choose a picture first.');
+      if (libChanged && lib) {
+        if (!$('#vrights').checked) throw new Error('Tick the box to confirm the video is yours or you have permission.');
+        const r = await fetch('/api/mouths', { method: 'POST', body: JSON.stringify({ sheet: lib.sheet.toDataURL('image/png'), meta: lib.meta, rights: true }) });
+        const j = await r.json(); if (!r.ok) throw new Error(j.error);
+        libChanged = false;
+      } else if (libRemoved) { await fetch('/api/mouths', { method: 'POST', body: JSON.stringify({ remove: true }) }); libRemoved = false; }
       const body = {
         name: els.name.value, age: Number(els.age.value), personality: els.personality.value, language: els.language.value, mode: mode(),
         face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked },

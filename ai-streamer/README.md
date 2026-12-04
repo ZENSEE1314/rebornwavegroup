@@ -36,6 +36,14 @@ Open **http://localhost:8787/setup.html** (only the computer running Mei can cha
   the dots by hand. Save, and the stage changes at once.
 - **Her voice.** Pitch and speed of the computer's voice.
 
+- **Real mouth movement from a video.** On the setup page, under "Real mouth movement from a video",
+  upload a short clear video of the person talking (20 to 30 s, face straight on). Mei watches it
+  (about twice its length), keeps 18 real mouths (6 degrees of open x 3 of wide) and, when she speaks,
+  blends the real mouth that matches each sound into the picture instead of the drawn one. By default
+  the calmest frame of the video becomes her picture, so the mouth shapes match it. You must confirm the
+  video is yours or that you have permission; it is processed in your browser and only the 18 mouth
+  crops are saved (in `data/`), never the video itself. "Go back to the drawn mouth" removes them.
+
 How the lip sync works: the lower lip and chin slide down, and a mouth with teeth and tongue opens
 behind them. The shape follows what she says: wide for "ee", round for "oh/oo", open for "ah",
 closed for m / b / p. With browser voices the shapes follow the words and re-sync on each word she

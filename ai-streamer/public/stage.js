@@ -224,8 +224,16 @@
     document.title = profile.name + ' - live';
     if (profile.mode === 'image' && profile.hasFace) {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         if (puppet) { puppet.img = img; puppet.setFace(profile.face); } else puppet = new FacePuppet(photo, img, profile.face);
+        puppet.setMouthLib(null, null);
+        if (profile.hasMouths) { // real mouth shapes captured from her video
+          try {
+            const meta = await (await fetch('/api/mouths.json', { cache: 'no-store' })).json();
+            const sheet = new Image(); sheet.src = '/api/mouths.png?t=' + Date.now(); await sheet.decode();
+            puppet.setMouthLib(sheet, meta);
+          } catch { /* keep the drawn mouth */ }
+        }
         photo.style.display = 'block'; svg.style.display = 'none'; document.body.classList.add('photo');
       };
       img.src = '/api/face?t=' + Date.now();

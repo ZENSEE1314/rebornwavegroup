@@ -20,6 +20,7 @@
       const es = face.eyeScale || 1;
       this.ew = this.eyeDist * 0.3 * es; this.eh = this.ew * 0.55;
       this.lip = this.sample(this.mx, this.my + this.mw * 0.07, 3);
+      this.angle = Math.atan2(this.eyes[1].y - this.eyes[0].y, this.eyes[1].x - this.eyes[0].x);
       this.pivotY = Math.min(H * 0.97, (this.eyes[0].y + this.eyes[1].y) / 2 + this.eyeDist * 2.1);
       this.blendH = this.eyeDist * 0.9;
       this.skin = this.eyes.map((e) => this.sample(e.x, e.y + this.eh * 2.4));
@@ -37,6 +38,49 @@
       const gx = b.createLinearGradient(0, 0, this.band.w, 0);
       gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(0.14, 'rgba(0,0,0,1)'); gx.addColorStop(0.86, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
       b.fillStyle = gx; b.fillRect(0, 0, this.band.w, this.band.h);
+      if (this.libSrc) this.buildLib();
+    }
+    // Real mouth shapes captured from a video (see mouthcap.js). sheet: image, meta: {cw,ch,cols,rows,pw,ph,cells}
+    setMouthLib(sheet, meta) {
+      this.libSrc = sheet && meta ? { sheet, meta } : null;
+      this.buildLib();
+    }
+    buildLib() {
+      this.lib = null;
+      if (!this.libSrc) return;
+      const { sheet, meta } = this.libSrc, { cw, ch, cols } = meta;
+      const pw = meta.pw * this.eyeDist, ph = meta.ph * this.eyeDist;
+      // average colour of the still's skin around where the mouth will sit, to match the patches to it
+      const rx = Math.max(0, Math.round(this.mx - pw / 2)), ry = Math.max(0, Math.round(this.my - ph / 2));
+      const rw = Math.max(4, Math.min(this.W - rx, Math.round(pw))), rh = Math.max(4, Math.min(this.H - ry, Math.round(ph)));
+      const ringMean = (d, w, h, b) => {
+        let R = 0, G = 0, B = 0, n = 0;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          if (x >= b && x < w - b && y >= b && y < h - b) continue;
+          const i = (y * w + x) * 4; R += d[i]; G += d[i + 1]; B += d[i + 2]; n++;
+        }
+        return [R / n, G / n, B / n];
+      };
+      const still = ringMean(this.base.getContext('2d').getImageData(rx, ry, rw, rh).data, rw, rh, Math.max(2, Math.round(Math.min(rw, rh) * 0.12)));
+      const cells = meta.cells.map((c, n) => {
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        const g = cv.getContext('2d', { willReadFrequently: true });
+        g.drawImage(sheet, (n % cols) * cw, Math.floor(n / cols) * ch, cw, ch, 0, 0, cw, ch);
+        const id = g.getImageData(0, 0, cw, ch), d = id.data;
+        const own = ringMean(d, cw, ch, Math.round(Math.min(cw, ch) * 0.12));
+        const sh = [still[0] - own[0], still[1] - own[1], still[2] - own[2]];
+        for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) d[i + k] = Math.max(0, Math.min(255, d[i + k] + sh[k]));
+        g.putImageData(id, 0, 0);
+        g.globalCompositeOperation = 'destination-in'; // soft edges so it blends into the still
+        const gx = g.createLinearGradient(0, 0, cw, 0);
+        gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(0.2, 'rgba(0,0,0,1)'); gx.addColorStop(0.8, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gx; g.fillRect(0, 0, cw, ch);
+        const gy = g.createLinearGradient(0, 0, 0, ch);
+        gy.addColorStop(0, 'rgba(0,0,0,0)'); gy.addColorStop(0.2, 'rgba(0,0,0,1)'); gy.addColorStop(0.8, 'rgba(0,0,0,1)'); gy.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gy; g.fillRect(0, 0, cw, ch);
+        return { cv, open: c.open, wide: c.wide };
+      });
+      this.lib = { cells, pw, ph };
     }
     sample(x, y, r = 4) {
       const g = this.base.getContext('2d');
@@ -111,7 +155,18 @@
       ctx.restore();
       ctx.restore();
     }
+    drawRealMouth(open, wide) {
+      const { ctx, mx, my } = this, { cells, pw, ph } = this.lib;
+      const to = Math.max(0, Math.min(1, open)), tw = (Math.max(-1, Math.min(1, wide)) + 1) / 2;
+      const ds = cells.map((c, i) => ({ i, d: (c.open - to) ** 2 * 4 + (c.wide - tw) ** 2 })).sort((a, b) => a.d - b.d);
+      const [a, b] = ds; // blend the two nearest real mouths so it never snaps
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(this.angle);
+      ctx.globalAlpha = 1; ctx.drawImage(cells[b.i].cv, -pw / 2, -ph / 2, pw, ph);
+      ctx.globalAlpha = a.d + b.d > 0 ? b.d / (a.d + b.d) : 1; ctx.drawImage(cells[a.i].cv, -pw / 2, -ph / 2, pw, ph);
+      ctx.restore();
+    }
     drawMouth(open, wide) {
+      if (this.lib) return this.drawRealMouth(open, wide);
       const { ctx, mx, my, mw, band } = this;
       const d = open * mw * 0.85;
       if (d < 1.2) return;

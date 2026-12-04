@@ -39,6 +39,8 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
 #msg.bad{color:#b3261e}
 .savebar{position:fixed;left:0;right:0;bottom:0;background:rgba(255,244,230,.96);border-top:2px solid var(--line);padding:.8rem 1.2rem;display:flex;align-items:center;gap:.6rem;justify-content:center;flex-wrap:wrap}
 .hide{display:none!important}
+.mouthcap{border-top:2px solid var(--line);margin:1rem 0;padding-top:.8rem}
+.mouthcap h3{margin:0 0 .3rem;font-size:1rem}
 </style></head>
 <body>
 <main>
@@ -78,7 +80,17 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
       <label>Mouth width <input type="range" id="mouthW" min="0.06" max="0.4" step="0.005"></label>
       <label>Eye size for blinking <small>Raise it for big drawn eyes so the eyelid covers them.</small><input type="range" id="eyeScale" min="0.5" max="3" step="0.05" value="1"></label>
       <label class="check"><input type="checkbox" id="blink" checked> Blink now and then <small style="margin-left:.3rem">(turn off for glasses or closed eyes)</small></label>
-      <div class="row"><button class="alt" id="try" type="button">Try the lip sync</button><button class="alt" id="remove" type="button">Remove my picture</button></div>
+      <div class="mouthcap">
+        <h3>Real mouth movement from a video</h3>
+        <p class="hint">Upload a short, clear video of the person talking to the camera (20 to 30 seconds, face straight on, good light). Mei keeps the real mouth shapes from it and uses them when she speaks, instead of the drawn mouth.</p>
+        <label>Video <input type="file" id="video" accept="video/*"></label>
+        <label class="check"><input type="checkbox" id="vrights"> This is my own video, or I have permission to use it.</label>
+        <label class="check"><input type="checkbox" id="useFrame" checked> Use the calmest frame of the video as her picture (the mouth shapes match it best)</label>
+        <div class="row"><button class="alt" id="capture" type="button">Capture mouth shapes</button><button class="alt" id="dropMouths" type="button">Go back to the drawn mouth</button></div>
+        <progress id="prog" max="1" value="0" class="hide" style="width:100%;margin-top:.6rem"></progress>
+        <canvas id="sheetPrev" class="hide" style="width:100%;margin-top:.6rem;border-radius:.6rem;background:#2a1840"></canvas>
+      </div>
+      <div class="row" style="margin-top:.8rem"><button class="alt" id="try" type="button">Try the lip sync</button><button class="alt" id="remove" type="button">Remove my picture</button></div>
     </div>
   </section>
 
@@ -112,5 +124,6 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
 <script src="motion.js"></script>
 <script src="puppet.js"></script>
 <script src="facefind.js"></script>
+<script src="mouthcap.js"></script>
 <script src="setup.js"></script>
 </body></html>

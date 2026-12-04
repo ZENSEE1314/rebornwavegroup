@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import { createBrain } from './brain.mjs';
 import { accept, priority } from './moderation.mjs';
 import { connectTikTok, connectTwitch } from './sources.mjs';
-import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, MIN_AGE } from './profile.mjs';
+import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, saveMouths, hasMouths, readMouthPng, readMouthMeta, removeMouths, MIN_AGE } from './profile.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -21,7 +21,7 @@ const brain = createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: proces
 const OPENAI_KEY = process.env.OPENAI_API_KEY || '';
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
   (!!process.env.SETUP_TOKEN && req.headers['x-setup-token'] === process.env.SETUP_TOKEN);
-const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, tts: !!OPENAI_KEY, minAge: MIN_AGE });
+const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, hasMouths: hasMouths(), tts: !!OPENAI_KEY, minAge: MIN_AGE });
 const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
 function readBody(req, max) {
   return new Promise((resolve, reject) => {
@@ -89,6 +89,29 @@ const server = http.createServer((req, res) => {
         json(res, 200, publicProfile());
       } catch (e) { json(res, 400, { error: e.message }); }
     }).catch(() => json(res, 413, { error: 'That picture is too big.' }));
+    return;
+  }
+  if (url.pathname === '/api/mouths.json' && req.method === 'GET') {
+    const m = readMouthMeta(); return m ? json(res, 200, m) : void res.writeHead(404).end();
+  }
+  if (url.pathname === '/api/mouths.png' && req.method === 'GET') {
+    const png = readMouthPng(); if (!png) return void res.writeHead(404).end();
+    return void res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png);
+  }
+  if (url.pathname === '/api/mouths' && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Setup can only be changed from the computer running Mei.' });
+    readBody(req, 4.5 * 1024 * 1024).then((b) => {
+      try {
+        const j = JSON.parse(b);
+        if (j.remove) removeMouths();
+        else {
+          if (j.rights !== true) throw new Error('Confirm that this is your own video, or that you have permission to use it.');
+          saveMouths(j.sheet, j.meta);
+        }
+        send({ type: 'profile' });
+        json(res, 200, publicProfile());
+      } catch (e) { json(res, 400, { error: e.message }); }
+    }).catch(() => json(res, 413, { error: 'Too much data.' }));
     return;
   }
   if (url.pathname === '/tts' && req.method === 'POST') {
