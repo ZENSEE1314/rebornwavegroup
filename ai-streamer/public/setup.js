@@ -88,8 +88,26 @@
     els.mouthW.value = face.mouthW; els.eyeScale.value = 1; els.blink.checked = true;
     document.querySelector('input[name=mode][value=image]').checked = true; toggleTools();
     await loadImage(newImageData);
-    puppet = null; showPreview(); say('Now place the dots on her eyes and mouth.');
+    puppet = null; showPreview(); findFace();
   });
+
+  // automatic eyes + mouth
+  async function findFace(quiet) {
+    if (!img) return;
+    say('Looking for her face...');
+    try {
+      const f = await FaceFind.detect(img);
+      if (!f) return say('No face found. Drag the dots onto the eyes and mouth yourself.', true);
+      face = { ...face, eyeL: f.eyeL, eyeR: f.eyeR, mouth: f.mouth, mouthW: f.mouthW, eyeScale: f.eyeScale };
+      els.mouthW.value = f.mouthW; els.eyeScale.value = f.eyeScale;
+      showPreview();
+      say(f.mouthOpen > 0.12 ? 'Found her, but her mouth is open in this picture. A closed mouth looks better.' : 'Found her eyes and mouth. Check the dots, then try the lip sync.', f.mouthOpen > 0.12);
+    } catch (e) {
+      console.error(e);
+      say('The face finder could not run here. Drag the dots yourself.', true);
+    }
+  }
+  $('#find').onclick = () => findFace();
 
   // plays a sentence through the same lip-sync the stage uses, silently
   $('#try').onclick = () => {

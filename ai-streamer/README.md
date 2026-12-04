@@ -28,9 +28,12 @@ Open **http://localhost:8787/setup.html** (only the computer running Mei can cha
 - **Name, age, personality.** She acts them out in every answer (age must be 18 or older). Pick a
   personality idea or write your own. Also choose a fixed language, or "same as the viewer".
   Without `ANTHROPIC_API_KEY` the built-in script only uses her name and age; the personality needs Claude.
-- **Her face.** Choose "My own picture", upload any front-facing face (photo, drawing or render),
-  drag the two coral dots onto the eyes and the dark dot onto the closed mouth, set the mouth width,
-  and press "Try the lip sync" to preview. Save, and the stage changes at once.
+- **Her face.** Choose "My own picture" and upload any front-facing face (photo, drawing or render).
+  The eyes and mouth are found automatically (MediaPipe Face Landmarker, bundled in `models/` and
+  `node_modules`, so it works offline; button "Find eyes and mouth automatically" runs it again).
+  Check the dots (coral on the pupils, dark on the closed mouth), drag any that are off, and press
+  "Try the lip sync" to preview. It works on photos and often on drawings; if no face is found you place
+  the dots by hand. Save, and the stage changes at once.
 - **Her voice.** Pitch and speed of the computer's voice.
 
 How the lip sync works: the lower lip and chin slide down, and a mouth with teeth and tongue opens
@@ -86,6 +89,7 @@ She is portrait (9:16), made for phone live streams.
   (TikTok has no public API for that).
 - Browser-voice lip sync follows the letters of the text, not the sound, so it can drift a little;
   the OpenAI voice is exact. The server voice has not been run against a real key yet.
-- Faces are placed by hand (no automatic face finder).
+- The face finder expects one clear, mostly front-facing face with a closed mouth; it warns when the
+  mouth is open in the picture.
 
 Tests: `npm test`.

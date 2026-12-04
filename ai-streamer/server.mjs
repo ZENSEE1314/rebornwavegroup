@@ -39,7 +39,7 @@ let lastJoinGreet = 0;
 let doneResolve = null;
 
 // ---------- web server ----------
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (req.method === 'POST' && url.pathname === '/chat') {
@@ -107,6 +107,17 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' }).end(Buffer.from(await r.arrayBuffer()));
     }).catch((e) => { log('[tts]', e.message); json(res, 502, { error: 'voice failed' }); });
     return;
+  }
+  // face finder: MediaPipe's code + model are served from this machine, so it works offline
+  if (url.pathname.startsWith('/vendor/')) {
+    const MP = { '/vendor/mp/vision_bundle.mjs': 'vision_bundle.mjs', '/vendor/mp/wasm/vision_wasm_internal.js': 'wasm/vision_wasm_internal.js',
+      '/vendor/mp/wasm/vision_wasm_internal.wasm': 'wasm/vision_wasm_internal.wasm', '/vendor/mp/wasm/vision_wasm_module_internal.js': 'wasm/vision_wasm_module_internal.js',
+      '/vendor/mp/wasm/vision_wasm_module_internal.wasm': 'wasm/vision_wasm_module_internal.wasm' };
+    const f = url.pathname === '/vendor/face_landmarker.task' ? path.join(here, 'models', 'face_landmarker.task')
+      : MP[url.pathname] ? path.join(here, 'node_modules', '@mediapipe', 'tasks-vision', MP[url.pathname]) : null;
+    if (!f) return void res.writeHead(404).end();
+    return fs.readFile(f, (err, data) => err ? res.writeHead(404).end('missing - run npm install') :
+      res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'public, max-age=86400' }).end(data));
   }
   const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   const file = path.join(here, 'public', path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));

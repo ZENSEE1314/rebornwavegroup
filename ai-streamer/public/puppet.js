@@ -19,6 +19,7 @@
       this.eyeDist = Math.abs(this.eyes[1].x - this.eyes[0].x) || W * 0.2;
       const es = face.eyeScale || 1;
       this.ew = this.eyeDist * 0.3 * es; this.eh = this.ew * 0.55;
+      this.lip = this.sample(this.mx, this.my + this.mw * 0.07, 3);
       this.skin = this.eyes.map((e) => this.sample(e.x, e.y + this.eh * 2.4));
       // the lower lip + chin, cut out once, with soft edges, so it can slide down
       const bx0 = Math.max(0, Math.round(this.mx - this.mw * 0.85)), bx1 = Math.min(W, Math.round(this.mx + this.mw * 0.85));
@@ -35,8 +36,8 @@
       gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(0.14, 'rgba(0,0,0,1)'); gx.addColorStop(0.86, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
       b.fillStyle = gx; b.fillRect(0, 0, this.band.w, this.band.h);
     }
-    sample(x, y) {
-      const g = this.base.getContext('2d'); const r = 4;
+    sample(x, y, r = 4) {
+      const g = this.base.getContext('2d');
       const d = g.getImageData(Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r)), r * 2, r * 2).data;
       let R = 0, G = 0, B = 0; const n = d.length / 4;
       for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
@@ -87,17 +88,28 @@
       const d = open * mw * 0.85;
       if (d < 1.2) return;
       const shape = 0.78 + 0.32 * ((wide + 1) / 2);           // round -> narrow, wide -> broad
-      const rx = mw * 0.46 * shape * (1 + open * 0.06);
+      const rx = mw * 0.42 * shape * (1 + open * 0.06);
       const ry = d * 0.5 * (wide > 0.5 ? 0.85 : 1) + mw * 0.035;
       const cy = my + d * 0.5;
-      // dark inside of the mouth
+      // dark inside of the mouth, with a rim in the picture's own lip colour so it blends in
       const g = ctx.createRadialGradient(mx, cy, 0, mx, cy, Math.max(rx, ry));
-      g.addColorStop(0, '#4a1119'); g.addColorStop(1, '#1d0508');
+      g.addColorStop(0, '#3b0f16'); g.addColorStop(1, '#190508');
       ctx.save();
       ctx.beginPath(); ctx.ellipse(mx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-      ctx.clip();
-      if (open > 0.22) { ctx.fillStyle = 'rgba(246,240,232,0.92)'; ctx.fillRect(mx - rx, cy - ry, rx * 2, Math.min(ry * 0.9, d * 0.34)); } // upper teeth
-      if (open > 0.4) { ctx.fillStyle = '#c4565f'; ctx.beginPath(); ctx.ellipse(mx, cy + ry * 0.75, rx * 0.55, ry * 0.42, 0, 0, Math.PI * 2); ctx.fill(); } // tongue
+      ctx.save(); ctx.clip();
+      if (open > 0.22) { // upper teeth: warm white, shaded toward the top and sides
+        const th = Math.min(ry * 0.7, d * 0.3);
+        const tg = ctx.createLinearGradient(0, cy - ry, 0, cy - ry + th);
+        tg.addColorStop(0, 'rgba(205,190,180,0.95)'); tg.addColorStop(1, 'rgba(236,228,218,0.95)');
+        ctx.fillStyle = tg; ctx.fillRect(mx - rx * 0.78, cy - ry, rx * 1.56, th);
+      }
+      if (open > 0.45) { ctx.fillStyle = '#9c4048'; ctx.beginPath(); ctx.ellipse(mx, cy + ry * 0.8, rx * 0.5, ry * 0.36, 0, 0, Math.PI * 2); ctx.fill(); } // tongue
+      const sh = ctx.createRadialGradient(mx, cy, Math.min(rx, ry) * 0.6, mx, cy, Math.max(rx, ry));
+      sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = sh; ctx.fillRect(mx - rx, cy - ry, rx * 2, ry * 2); // darker toward the edges
+      ctx.restore();
+      ctx.lineWidth = Math.max(1.5, mw * 0.05); ctx.strokeStyle = this.lip; ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.ellipse(mx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke(); // lip rim
       ctx.restore();
       // lower lip and chin follow the jaw down
       ctx.drawImage(this.bandCanvas, band.x, band.y + d);

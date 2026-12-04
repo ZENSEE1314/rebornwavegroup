@@ -73,7 +73,8 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
       <label>Picture <small>A front-facing face, mouth closed, works best. A drawing, render or photo all work.</small>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label>
       <label class="check"><input type="checkbox" id="rights"> I made this picture or have permission to use this face. It is not a real person who has not agreed, and the stream keeps its "AI host" label.</label>
-      <p class="hint">Drag the two coral dots onto her eyes and the dark dot onto the middle of her closed mouth. Then set how wide the mouth is.</p>
+      <div class="row" style="margin-bottom:.6rem"><button class="alt" id="find" type="button">Find eyes and mouth automatically</button></div>
+      <p class="hint">Check the dots: the coral ones belong on the pupils, the dark one on the middle of the closed mouth. Drag any that are off. If the automatic search fails, drag the two coral dots onto her eyes and the dark dot onto the middle of her closed mouth. Then set how wide the mouth is.</p>
       <label>Mouth width <input type="range" id="mouthW" min="0.06" max="0.4" step="0.005"></label>
       <label>Eye size for blinking <small>Raise it for big drawn eyes so the eyelid covers them.</small><input type="range" id="eyeScale" min="0.5" max="3" step="0.05" value="1"></label>
       <label class="check"><input type="checkbox" id="blink" checked> Blink now and then <small style="margin-left:.3rem">(turn off for glasses or closed eyes)</small></label>
@@ -109,5 +110,6 @@ button.alt{padding:.6rem 1rem;border:2px solid var(--plum);border-radius:.9rem;b
 <div class="savebar"><button class="main" id="save">Save and apply</button><span id="msg" role="status"></span></div>
 <script src="lipsync.js"></script>
 <script src="puppet.js"></script>
+<script src="facefind.js"></script>
 <script src="setup.js"></script>
 </body></html>
