@@ -1,0 +1,48 @@
+# Builds the Mei Studio installer for Windows (ai-streamer/desktop).
+# Every run keeps the installer as a workflow artifact (Actions > this run > "MeiStudio-Setup"); every run also publishes it as the release "mei-studio-latest":
+# https://github.com/ZENSEE1314/rebornwavegroup/releases/download/mei-studio-latest/MeiStudio-Setup.exe
+name: Mei Studio (Windows installer)
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["ai-streamer/**", ".github/workflows/mei-studio.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Server tests
+        working-directory: ai-streamer
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Build the installer
+        working-directory: ai-streamer/desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeiStudio-Setup
+          path: ai-streamer/desktop/dist/MeiStudio-Setup.exe
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mei-studio-latest --yes --cleanup-tag || true
+          gh release create mei-studio-latest ai-streamer/desktop/dist/MeiStudio-Setup.exe --target "${{ github.sha }}" --title "Mei Studio for Windows" --notes "Install, open Mei Studio, link your TikTok and add the Mei Stage window in TikTok LIVE Studio."
