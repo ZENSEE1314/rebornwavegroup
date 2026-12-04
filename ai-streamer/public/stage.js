@@ -25,6 +25,9 @@
   let face = FACES.neutral, faceName = 'neutral';
   const cur = { brow: 0, tilt: 0, eye: 1, smile: 0.35, blush: 0.32, gazeY: 0, gazeX: 0, mouth: 0, wide: 0 };
   let sync = null, profile = null, puppet = null;
+  const pose = { yaw: 0, pitch: 0, roll: 0 };
+  let nod = 0, lastMouth = 0, armUp = 0, armWant = 0, gestureUntil = 0;
+  const armEl = $('#armR'), upperEl = $('#upperR'), foreEl = $('#foreR'), handEl = $('#handR');
   let blinkAt = performance.now() + 2500, blinkT = -1;
   let speakingNow = false;
   let gazeTX = 0, gazeNext = 0;
@@ -94,10 +97,26 @@
     blushL.setAttribute('opacity', cur.blush.toFixed(2)); blushR.setAttribute('opacity', cur.blush.toFixed(2));
     drawMouth(cur.mouth, cur.smile, cur.wide + (face.wide ? 0.6 : 0));
 
-    const bob = speakingNow ? Math.sin(now / 210) * 2.2 : Math.sin(now / 1300) * 1.2;
-    const roll = speakingNow ? Math.sin(now / 520) * 1.6 : Math.sin(now / 2100) * 1.1;
-    head.setAttribute('transform', `translate(0,${bob.toFixed(2)}) rotate(${roll.toFixed(2)} 300 470)`);
-    if (puppet) puppet.draw(now, { open: cur.mouth, wide: cur.wide, blush: Math.max(0, cur.blush - 0.25) * 1.4, tilt: roll * 0.8 + cur.tilt * 0.35, bob: bob * 2 });
+    // head movement: drifting sway, a nod whenever the mouth snaps open on a stressed sound, plus her mood
+    if (cur.mouth > 0.7 && lastMouth <= 0.7) nod = 1;
+    lastMouth = cur.mouth; nod *= 0.92;
+    const hp = Motion.headPose(now / 1000, { speaking: speakingNow, nod, emotion: faceName });
+    pose.yaw = lerp(pose.yaw, hp.yaw, 0.12); pose.pitch = lerp(pose.pitch, hp.pitch, 0.12); pose.roll = lerp(pose.roll, hp.roll, 0.1);
+    const bob = Math.sin(now / 1300) * 1.2 + (speakingNow ? Math.sin(now / 210) * 1.2 : 0);
+    head.setAttribute('transform', `translate(${(pose.yaw * 7).toFixed(2)},${(bob + pose.pitch * 5).toFixed(2)}) rotate(${pose.roll.toFixed(2)} 300 470)`);
+
+    // hand: waves when she greets or thanks someone
+    armWant = now < gestureUntil ? 1 : 0;
+    armUp = lerp(armUp, armWant, 0.08);
+    if (armUp > 0.02) {
+      const a = Motion.waveArm(now / 1000, armUp);
+      armEl.style.display = '';
+      upperEl.setAttribute('transform', `rotate(${a.upper.toFixed(1)})`);
+      foreEl.setAttribute('transform', `translate(0 122) rotate(${a.fore.toFixed(1)})`);
+      handEl.setAttribute('transform', `translate(0 112) rotate(${a.hand.toFixed(1)})`);
+    } else armEl.style.display = 'none';
+
+    if (puppet) puppet.draw(now, { open: cur.mouth, wide: cur.wide, blush: Math.max(0, cur.blush - 0.25) * 1.4, tilt: pose.roll, yaw: pose.yaw, pitch: pose.pitch, bob: Math.sin(now / 1300) * 1.5, sway: Math.sin(now / 2300) * 1, breath: (Math.sin(now / 2100) + 1) / 2 });
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -128,6 +147,7 @@
     captionText.textContent = m.text;
     caption.classList.add('on');
     setEmotion(m.emotion);
+    if (['join', 'follow', 'gift'].includes(m.kind) || /\b(hi|hello|hey|welcome|bye|halo|hai|selamat)\b|你好|欢迎|再见|嗨/i.test(m.text)) gestureUntil = performance.now() + 2800;
     speakingNow = true;
     const estimate = 900 + m.text.length * (m.lang === 'zh' ? 260 : 75);
     let ended = false;

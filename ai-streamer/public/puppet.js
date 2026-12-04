@@ -20,6 +20,8 @@
       const es = face.eyeScale || 1;
       this.ew = this.eyeDist * 0.3 * es; this.eh = this.ew * 0.55;
       this.lip = this.sample(this.mx, this.my + this.mw * 0.07, 3);
+      this.pivotY = Math.min(H * 0.97, (this.eyes[0].y + this.eyes[1].y) / 2 + this.eyeDist * 2.1);
+      this.blendH = this.eyeDist * 0.9;
       this.skin = this.eyes.map((e) => this.sample(e.x, e.y + this.eh * 2.4));
       // the lower lip + chin, cut out once, with soft edges, so it can slide down
       const bx0 = Math.max(0, Math.round(this.mx - this.mw * 0.85)), bx1 = Math.min(W, Math.round(this.mx + this.mw * 0.85));
@@ -43,10 +45,25 @@
       for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
       return `rgb(${Math.round(R / n)},${Math.round(G / n)},${Math.round(B / n)})`;
     }
-    // s: { open 0..1, wide -1..1, blush 0..1, tilt degrees, bob px, blink: allow blinking }
+    // How far a point of the picture moves for the current head pose. The head bends about the neck;
+    // the shoulders stay (they only breathe and sway), so there is one layer and no ghosting.
+    map(y, s) {
+      const above = this.pivotY - y;
+      const W = this.W, H = this.H;
+      if (above <= 0) {
+        const k = Math.min(1, -above / (H * 0.4));
+        return { dx: -(s.sway || 0) * k * W * 0.004, dy: 0, sy: 1 };
+      }
+      const u = Math.min(1, above / this.blendH), w = u * u * (3 - 2 * u);
+      const roll = Math.sin(((s.tilt || 0) * Math.PI) / 180);
+      const pitch = s.pitch || 0;
+      let dx = above * roll + w * (s.yaw || 0) * W * 0.012;
+      dx = Math.max(-W * 0.024, Math.min(W * 0.024, dx));
+      return { dx, dy: w * ((s.bob || 0) + pitch * H * 0.004) - above * pitch * 0.012, sy: 1 + pitch * 0.012 * w };
+    }
+    // s: { open 0..1, wide -1..1, blush 0..1, tilt degrees (roll), yaw/pitch -1..1, bob px, sway, breath 0..1 }
     draw(now, s) {
       const { ctx, W, H } = this;
-      // blink timing
       if (this.face.blink) {
         if (!this.blinkAt) this.blinkAt = now + 2000;
         if (now > this.blinkAt && this.blinkT < 0) this.blinkT = now;
@@ -59,28 +76,39 @@
       }
       ctx.save();
       ctx.clearRect(0, 0, W, H);
-      const px = W / 2, py = H * 0.92;
-      ctx.translate(px, py + (s.bob || 0)); ctx.rotate(((s.tilt || 0) * Math.PI) / 180); ctx.scale(1.04, 1.04); ctx.translate(-px, -py);
-      ctx.drawImage(this.base, 0, 0);
+      const bs = 1.06 + (s.breath || 0) * 0.006;
+      ctx.translate(W / 2, H); ctx.scale(bs, bs); ctx.translate(-W / 2, -H);
+      // the picture, drawn in thin strips so the head can bend about the neck
+      const STEP = 4;
+      for (let y = 0; y < H; y += STEP) {
+        const h = Math.min(STEP, H - y), m = this.map(y + h / 2, s);
+        ctx.drawImage(this.base, 0, y, W, h, m.dx, y + m.dy, W, h * m.sy + 0.7);
+      }
+      const at = (x, y) => this.map(y, s);
 
       if (lid > 0.02) {
         this.eyes.forEach((e, i) => {
+          const m = at(e.x, e.y);
+          ctx.save(); ctx.translate(m.dx, m.dy);
           ctx.fillStyle = this.skin[i];
           ctx.beginPath(); ctx.ellipse(e.x, e.y, this.ew * 1.15, this.eh * 1.35 * lid, 0, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = 'rgba(30,15,30,0.75)'; ctx.lineWidth = Math.max(1.5, this.eh * 0.22); ctx.lineCap = 'round';
           ctx.beginPath(); ctx.ellipse(e.x, e.y + this.eh * 1.35 * lid * 0.5, this.ew * 1.0, this.eh * 0.35 * lid, 0, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+          ctx.restore();
         });
       }
       if (s.blush > 0.02) {
-        const cheeks = [[this.eyes[0].x, this.eyes[0].y], [this.eyes[1].x, this.eyes[1].y]];
-        cheeks.forEach(([x, y]) => {
-          const cy = y + this.eyeDist * 0.42, r = this.eyeDist * 0.28;
-          const g = ctx.createRadialGradient(x, cy, 0, x, cy, r);
+        this.eyes.forEach((e) => {
+          const cy = e.y + this.eyeDist * 0.42, r = this.eyeDist * 0.28, m = at(e.x, cy);
+          const g = ctx.createRadialGradient(e.x + m.dx, cy + m.dy, 0, e.x + m.dx, cy + m.dy, r);
           g.addColorStop(0, `rgba(255,110,130,${0.5 * s.blush})`); g.addColorStop(1, 'rgba(255,110,130,0)');
-          ctx.fillStyle = g; ctx.fillRect(x - r, cy - r, r * 2, r * 2);
+          ctx.fillStyle = g; ctx.fillRect(e.x + m.dx - r, cy + m.dy - r, r * 2, r * 2);
         });
       }
+      const mm = at(this.mx, this.my);
+      ctx.save(); ctx.translate(mm.dx, mm.dy);
       this.drawMouth(s.open || 0, s.wide || 0);
+      ctx.restore();
       ctx.restore();
     }
     drawMouth(open, wide) {

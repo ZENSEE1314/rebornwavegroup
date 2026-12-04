@@ -119,12 +119,20 @@
     const loop = (now) => {
       const t = sync.frame(now);
       o += (t.o - o) * 0.5; w += (t.w - w) * 0.4;
-      puppet.draw(now, { open: o, wide: w, blush: 0.2, tilt: 0, bob: 0 });
+      const h = Motion.headPose(now / 1000, { speaking: true, nod: o > 0.7 ? 0.6 : 0 });
+      puppet.draw(now, { open: o, wide: w, blush: 0.2, tilt: h.roll, yaw: h.yaw, pitch: h.pitch, bob: 0 });
       if (!t.done) trying = requestAnimationFrame(loop); else playing = false;
     };
     trying = requestAnimationFrame(loop);
   };
-  (function idle() { if (puppet && mode() === 'image' && !playing) puppet.draw(performance.now(), { open: 0, wide: 0, blush: 0, tilt: 0, bob: 0 }); requestAnimationFrame(idle); })();
+  // the preview idles with the same head movement the stage uses
+  (function idle(now) {
+    if (puppet && mode() === 'image' && !playing) {
+      const h = Motion.headPose(now / 1000, {});
+      puppet.draw(now, { open: 0, wide: 0, blush: 0, tilt: h.roll, yaw: h.yaw, pitch: h.pitch, bob: 0, sway: Math.sin(now / 2300), breath: (Math.sin(now / 2100) + 1) / 2 });
+    }
+    requestAnimationFrame(idle);
+  })(0);
 
   $('#remove').onclick = async () => {
     const r = await fetch('/api/face', { method: 'POST', body: JSON.stringify({ remove: true }) });

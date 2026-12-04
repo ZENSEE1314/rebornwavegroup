@@ -168,7 +168,7 @@ async function pump() {
     log(`${ev.kind} ${ev.user || ''}: ${ev.text || ev.gift || ''}\n        -> Mei (${out.emotion}/${out.lang}): ${out.text}`);
     const wait = new Promise((r) => { doneResolve = r; });
     const hasStage = wss.clients.size > 0;
-    send({ type: 'say', text: out.text, emotion: out.emotion, lang: out.lang });
+    send({ type: 'say', text: out.text, emotion: out.emotion, lang: out.lang, kind: ev.kind });
     const cap = 4000 + out.text.length * 180;
     await Promise.race([hasStage ? wait : new Promise((r) => setTimeout(r, 1500)), new Promise((r) => setTimeout(r, cap))]);
     await new Promise((r) => setTimeout(r, 500));

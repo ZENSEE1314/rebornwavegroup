@@ -40,11 +40,21 @@ How the lip sync works: the lower lip and chin slide down, and a mouth with teet
 behind them. The shape follows what she says: wide for "ee", round for "oh/oo", open for "ah",
 closed for m / b / p. With browser voices the shapes follow the words and re-sync on each word she
 speaks. With `OPENAI_API_KEY` set she uses a natural voice and the shapes follow the real sound.
-She also blinks, sways and blushes with her mood. It is a 2D puppet, so it works best on a
+She also blinks, blushes with her mood and moves her head: a slow idle sway, a nod when she stresses a word,
+shy looks down, surprise leans back. On a photo the head bends about the neck while the shoulders only
+breathe and sway. It is a 2D puppet, so it works best on a
 front-facing picture with a closed mouth; it does not turn her head.
 
 Only use a picture you made or have permission to use. The setup page asks you to confirm this, and
 the stage always shows the "AI host" badge. Do not use it to pass someone off as a real person.
+
+### Hands
+
+- **Drawn character (Mei):** she has a real waving arm and hand. She waves when someone joins, follows,
+  sends a gift or says hello / welcome / bye.
+- **Your own picture:** a face photo has no hands to move, and a realistic hand cannot be drawn from
+  nothing. If your picture shows hands (half-body, arms crossed), they sway and breathe with the body, but they
+  do not gesture. For gestures with a real person look, use a picture that already has the pose you want.
 
 ## Going live
 
