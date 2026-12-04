@@ -23,8 +23,22 @@
     "appId": "group.rebornwave.meistudio",
     "productName": "Mei Studio",
     "artifactName": "MeiStudio-Setup.${ext}",
-    "files": ["main.cjs", "preload.cjs", "app/**/*", "package.json"],
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true, "createDesktopShortcut": true, "createStartMenuShortcut": true }
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "app/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "npmRebuild": false
   }
 }
