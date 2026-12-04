@@ -1,0 +1,91 @@
+// Who the streamer is: name, age, personality, face picture, voice. Saved in data/ (git-ignored).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const DATA_DIR = process.env.MEI_DATA_DIR || path.join(here, 'data');
+const PROFILE_FILE = () => path.join(DATA_DIR, 'profile.json');
+const FACE_FILE = () => path.join(DATA_DIR, 'face.bin');
+const FACE_MAX_BYTES = 3.5 * 1024 * 1024;
+export const MIN_AGE = 18;
+
+export const DEFAULT_PROFILE = {
+  name: 'Mei',
+  age: 21,
+  personality: 'Cheerful, playful and a little teasing. Warm to everyone, loves games, music, food and late-night chats.',
+  language: 'auto', // auto | en | zh | id
+  mode: 'mei', // mei = the drawn character, image = the uploaded face
+  face: { eyeL: [0.38, 0.4], eyeR: [0.62, 0.4], mouth: [0.5, 0.66], mouthW: 0.16, eyeScale: 1, blink: true },
+  voice: { pitch: 1.3, rate: 1.05, openaiVoice: 'nova' },
+  faceType: '',
+};
+
+const num = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const pt = (v, d) => (Array.isArray(v) && v.length === 2 ? [num(v[0], 0, 1, d[0]), num(v[1], 0, 1, d[1])] : d);
+const text = (v, max, d) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, max) : d);
+
+// Returns a clean profile or throws Error(message) the setup page can show.
+export function cleanProfile(input, base = DEFAULT_PROFILE) {
+  const i = input || {};
+  const age = i.age === undefined ? base.age : Math.round(Number(i.age));
+  if (!Number.isFinite(age) || age < MIN_AGE) throw new Error(`The host must be an adult: age ${MIN_AGE} or older.`);
+  const name = text(i.name, 30, base.name);
+  if (!name) throw new Error('Give her a name.');
+  const f = i.face || {};
+  return {
+    name,
+    age: Math.min(age, 99),
+    personality: text(i.personality, 600, base.personality),
+    language: ['auto', 'en', 'zh', 'id'].includes(i.language) ? i.language : base.language,
+    mode: i.mode === 'image' && base.faceType ? 'image' : i.mode === 'mei' ? 'mei' : base.mode,
+    face: {
+      eyeL: pt(f.eyeL, base.face.eyeL),
+      eyeR: pt(f.eyeR, base.face.eyeR),
+      mouth: pt(f.mouth, base.face.mouth),
+      mouthW: num(f.mouthW, 0.04, 0.5, base.face.mouthW),
+      eyeScale: num(f.eyeScale, 0.5, 3, base.face.eyeScale ?? 1),
+      blink: f.blink === undefined ? base.face.blink : !!f.blink,
+    },
+    voice: {
+      pitch: num(i.voice?.pitch, 0.5, 2, base.voice.pitch),
+      rate: num(i.voice?.rate, 0.6, 1.6, base.voice.rate),
+      openaiVoice: ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'].includes(i.voice?.openaiVoice) ? i.voice.openaiVoice : base.voice.openaiVoice,
+    },
+    faceType: base.faceType || '',
+  };
+}
+
+export function loadProfile() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(PROFILE_FILE(), 'utf8'));
+    const withType = { ...DEFAULT_PROFILE, ...saved, faceType: saved.faceType || '' };
+    if (withType.faceType && !fs.existsSync(FACE_FILE())) withType.faceType = '';
+    return cleanProfile({ ...withType, mode: saved.mode }, withType);
+  } catch {
+    return { ...DEFAULT_PROFILE };
+  }
+}
+
+export function saveProfile(p) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PROFILE_FILE(), JSON.stringify(p, null, 2));
+}
+
+// dataUrl: "data:image/png;base64,...."  -> stores the bytes, returns the mime type.
+export function saveFaceImage(dataUrl) {
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('Use a PNG, JPG or WebP picture.');
+  const bytes = Buffer.from(m[2], 'base64');
+  if (bytes.length > FACE_MAX_BYTES) throw new Error('That picture is too big (max 3.5 MB).');
+  if (bytes.length < 200) throw new Error('That picture looks empty.');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(FACE_FILE(), bytes);
+  return m[1];
+}
+export function readFaceImage() {
+  try { return fs.readFileSync(FACE_FILE()); } catch { return null; }
+}
+export function removeFaceImage() {
+  try { fs.unlinkSync(FACE_FILE()); } catch { /* none */ }
+}

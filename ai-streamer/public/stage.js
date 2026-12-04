@@ -23,9 +23,10 @@
     sad:       { brow: 2,   tilt: 9,  eye: 0.95, smile: -0.7, blush: 0.15, arcs: false, wink: false, gazeY: 3 },
   };
   let face = FACES.neutral, faceName = 'neutral';
-  const cur = { brow: 0, tilt: 0, eye: 1, smile: 0.35, blush: 0.32, gazeY: 0, gazeX: 0, mouth: 0 };
+  const cur = { brow: 0, tilt: 0, eye: 1, smile: 0.35, blush: 0.32, gazeY: 0, gazeX: 0, mouth: 0, wide: 0 };
+  let sync = null, profile = null, puppet = null;
   let blinkAt = performance.now() + 2500, blinkT = -1;
-  let mouthTarget = 0, pulse = 0, speakingNow = false;
+  let speakingNow = false;
   let gazeTX = 0, gazeNext = 0;
   let happyHold = 0; // arcs ("^ ^") shown for a moment on happy
 
@@ -38,7 +39,7 @@
   const lerp = (a, b, k) => a + (b - a) * k;
   function drawMouth(open, smile, wide) {
     const y = 414;
-    const w = 11 + open * 7 + (wide ? 2 : 0);
+    const w = 11 + open * 7 + wide * 3.5;
     if (open < 0.06) {
       mFill.setAttribute('d', ''); mTongue.setAttribute('d', '');
       const lift = smile * 10;
@@ -65,13 +66,12 @@
     // gaze wander
     if (now > gazeNext) { gazeTX = speakingNow ? 0 : (Math.random() - 0.5) * 8; gazeNext = now + 1500 + Math.random() * 2500; }
 
-    // mouth
-    if (speakingNow) {
-      pulse *= 0.86;
-      const chatter = 0.28 + 0.34 * Math.abs(Math.sin(now / 95)) * (0.6 + 0.4 * Math.sin(now / 410));
-      mouthTarget = Math.min(1, Math.max(chatter, pulse));
-    } else mouthTarget = 0;
-    cur.mouth = lerp(cur.mouth, mouthTarget, 0.35);
+    // mouth: from the speech (words or real audio)
+    let tgt = { o: 0, w: 0 };
+    if (speakingNow && sync) tgt = sync.frame(now);
+    else if (speakingNow) tgt = { o: 0.3 + 0.3 * Math.abs(Math.sin(now / 110)), w: 0 };
+    cur.mouth = lerp(cur.mouth, tgt.o, 0.5);
+    cur.wide = lerp(cur.wide, tgt.w, 0.4);
 
     const k = 0.14;
     cur.brow = lerp(cur.brow, face.brow, k); cur.tilt = lerp(cur.tilt, face.tilt, k);
@@ -92,11 +92,12 @@
     browL.setAttribute('transform', `translate(0,${cur.brow.toFixed(2)}) rotate(${(-cur.tilt).toFixed(2)} 251 284)`);
     browR.setAttribute('transform', `translate(0,${cur.brow.toFixed(2)}) rotate(${cur.tilt.toFixed(2)} 349 284)`);
     blushL.setAttribute('opacity', cur.blush.toFixed(2)); blushR.setAttribute('opacity', cur.blush.toFixed(2));
-    drawMouth(cur.mouth, cur.smile, face.wide);
+    drawMouth(cur.mouth, cur.smile, cur.wide + (face.wide ? 0.6 : 0));
 
     const bob = speakingNow ? Math.sin(now / 210) * 2.2 : Math.sin(now / 1300) * 1.2;
     const roll = speakingNow ? Math.sin(now / 520) * 1.6 : Math.sin(now / 2100) * 1.1;
     head.setAttribute('transform', `translate(0,${bob.toFixed(2)}) rotate(${roll.toFixed(2)} 300 470)`);
+    if (puppet) puppet.draw(now, { open: cur.mouth, wide: cur.wide, blush: Math.max(0, cur.blush - 0.25) * 1.4, tilt: roll * 0.8 + cur.tilt * 0.35, bob: bob * 2 });
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -118,7 +119,7 @@
   let busy = false;
   let ws;
 
-  function finish() { speakingNow = false; setEmotion('neutral'); caption.classList.remove('on'); busy = false; if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'done' })); next(); }
+  function finish() { speakingNow = false; sync = null; setEmotion('neutral'); caption.classList.remove('on'); busy = false; if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'done' })); next(); }
 
   function next() {
     if (busy || !sayQueue.length) return;
@@ -131,18 +132,33 @@
     const estimate = 900 + m.text.length * (m.lang === 'zh' ? 260 : 75);
     let ended = false;
     const end = () => { if (!ended) { ended = true; clearTimeout(timer); finish(); } };
-    const timer = setTimeout(end, estimate + 6000);
-    const v = started ? voiceFor(m.lang) : null;
-    if (synth && v) {
-      const u = new SpeechSynthesisUtterance(m.text);
-      u.voice = v; u.lang = v.lang; u.pitch = 1.3; u.rate = 1.05;
-      u.onboundary = () => { pulse = 1; };
-      u.onend = end; u.onerror = end;
-      synth.cancel(); synth.speak(u);
-    } else {
-      // no voice on this machine: still animate and show the caption
-      setTimeout(end, estimate);
-    }
+    const timer = setTimeout(end, estimate + 8000);
+    const v = profile || { voice: { pitch: 1.3, rate: 1.05 } };
+
+    const browserVoice = () => {
+      const voice = started ? voiceFor(m.lang) : null;
+      sync = new LipSync.TextLipSync(m.text, m.lang, estimate / (v.voice.rate || 1));
+      if (synth && voice) {
+        const u = new SpeechSynthesisUtterance(m.text);
+        u.voice = voice; u.lang = voice.lang; u.pitch = v.voice.pitch; u.rate = v.voice.rate;
+        u.onboundary = (e) => sync && sync.boundary(e.charIndex);
+        u.onend = end; u.onerror = end;
+        synth.cancel(); synth.speak(u);
+      } else setTimeout(end, estimate); // no voice here: still animate and caption
+    };
+
+    if (started && profile && profile.tts) {
+      fetch('/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: m.text, lang: m.lang }) })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('tts'))))
+        .then(async (blob) => {
+          const audio = new Audio(URL.createObjectURL(blob));
+          sync = new LipSync.AudioLipSync(audio);
+          await sync.resume();
+          audio.onended = end; audio.onerror = end;
+          await audio.play();
+        })
+        .catch(() => { if (!ended) browserVoice(); });
+    } else browserVoice();
   }
 
   // ---------- chat bubbles ----------
@@ -165,6 +181,7 @@
       const m = JSON.parse(e.data);
       if (m.type === 'say') { sayQueue.push(m); next(); }
       else if (m.type === 'chat') bubble(m.user, m.text);
+      else if (m.type === 'profile') loadProfile();
     };
     ws.onclose = () => setTimeout(connect, 2000);
   }
@@ -178,6 +195,25 @@
   startBtn.addEventListener('click', wake);
   if (q.get('autostart') === '1') wake();
   if (synth) synth.onvoiceschanged = () => {};
+
+  // ---------- who she is ----------
+  const photo = $('#photo'), svg = $('#mei');
+  async function loadProfile() {
+    try { profile = await (await fetch('/api/profile', { cache: 'no-store' })).json(); } catch { return; }
+    $('#liveName').textContent = profile.name;
+    document.title = profile.name + ' - live';
+    if (profile.mode === 'image' && profile.hasFace) {
+      const img = new Image();
+      img.onload = () => {
+        if (puppet) { puppet.img = img; puppet.setFace(profile.face); } else puppet = new FacePuppet(photo, img, profile.face);
+        photo.style.display = 'block'; svg.style.display = 'none'; document.body.classList.add('photo');
+      };
+      img.src = '/api/face?t=' + Date.now();
+    } else {
+      puppet = null; photo.style.display = 'none'; svg.style.display = ''; document.body.classList.remove('photo');
+    }
+  }
+  loadProfile();
 
   window.__mei = { setEmotion, say: (text, emotion = 'happy', lang = 'en') => { sayQueue.push({ text, emotion, lang }); next(); } };
 })();

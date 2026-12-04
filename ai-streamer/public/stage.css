@@ -54,3 +54,7 @@ body.nochat #bubbles{display:none}
 #start:focus-visible{outline:3px solid var(--plum);outline-offset:3px}
 #start.hide{display:none}
 @media (prefers-reduced-motion:reduce){.breathe,.sway,.sway2,#live i{animation:none}.bubble{animation:none}}
+
+#photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+body.photo .sun,body.photo .horizon{display:none}
+body.photo #caption{background:rgba(255,244,230,.96)}

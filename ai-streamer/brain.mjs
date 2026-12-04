@@ -21,9 +21,14 @@ const SCRIPT = {
     id: ['Halo {n}! Senang kamu mampir!', 'Hai {n}, selamat datang di live aku!'],
   },
   who: {
-    en: ["I'm Mei, an AI virtual streamer. I'm here every night to chat with you!"],
-    zh: ['我是小美Mei，一个AI虚拟主播，每天晚上都陪你们聊天！'],
-    id: ['Aku Mei, streamer virtual berbasis AI. Aku di sini tiap malam buat ngobrol sama kalian!'],
+    en: ["I'm {me}, an AI virtual streamer. I'm here every night to chat with you!"],
+    zh: ['我是{me}，一个AI虚拟主播，每天晚上都陪你们聊天！'],
+    id: ['Aku {me}, streamer virtual berbasis AI. Aku di sini tiap malam buat ngobrol sama kalian!'],
+  },
+  age: {
+    en: ["I'm {age} years old, and forever online!"],
+    zh: ['我今年{age}岁啦，永远在线！'],
+    id: ['Aku {age} tahun, dan selalu online!'],
   },
   thanks: {
     en: ["Aww, thank you {n}! You're the sweetest."],
@@ -62,7 +67,7 @@ const SCRIPT = {
   },
 };
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const fill = (s, ev) => s.replace('{n}', ev.user || '').replace('{g}', ev.gift || '');
+const fill = (s, ev) => s.replace('{n}', ev.user || '').replace('{g}', ev.gift || '').replaceAll('{me}', ev.me || 'Mei').replaceAll('{age}', ev.age || '');
 
 function offlineReply(ev) {
   const text = ev.text || '';
@@ -74,6 +79,7 @@ function offlineReply(ev) {
   else if (ev.kind === 'idle') { kind = 'idle'; }
   else if (/who are you|your name|are you (real|a bot|ai)|你是谁|你是机器人|siapa kamu|kamu bot/i.test(text)) kind = 'who';
   else if (/^(hi|hello|hey|halo|hai|你好|嗨|哈喽)/i.test(text.trim())) kind = 'hello';
+  else if (/how old|your age|几岁|多大|年龄|umur|usia/i.test(text)) { kind = 'age'; emotion = 'wink'; }
   else if (/thank|thx|谢谢|terima kasih|makasih/i.test(text)) { kind = 'thanks'; emotion = 'shy'; }
   else if (/[?？]|\b(how|why|what|when|bagaimana|kenapa|apa)\b|吗|什么|怎么/i.test(text)) { kind = 'question'; emotion = 'neutral'; }
   return { text: fill(pick(SCRIPT[kind][lang] || SCRIPT[kind].en), ev), emotion, lang };
@@ -90,11 +96,23 @@ export function cleanReply(raw, fallbackLang) {
   return { text, emotion, lang };
 }
 
-export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.log } = {}) {
-  const persona = fs.readFileSync(path.join(here, 'persona.md'), 'utf8');
+const LANG_NAME = { en: 'English', zh: '中文 (Chinese)', id: 'Bahasa Indonesia' };
+
+export function buildPersona(template, p) {
+  const languageRule = p.language && p.language !== 'auto'
+    ? `- Always answer in ${LANG_NAME[p.language]}, whatever language the viewer writes in.`
+    : '- Answer in the same language the viewer wrote in (English, 中文 or Bahasa Indonesia).';
+  return template
+    .replaceAll('{name}', p.name).replaceAll('{age}', String(p.age))
+    .replaceAll('{personality}', p.personality).replaceAll('{languageRule}', languageRule);
+}
+
+export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.log, getProfile = () => ({ name: 'Mei', age: 21, personality: '', language: 'auto' }) } = {}) {
+  const template = fs.readFileSync(path.join(here, 'persona.md'), 'utf8');
   const extra = process.env.STREAM_TOPIC ? `\nTonight's stream topic: ${process.env.STREAM_TOPIC}\n` : '';
   const history = [];
   let client = null;
+  const reset = () => { history.length = 0; };
 
   async function getClient() {
     if (!apiKey) return null;
@@ -119,14 +137,17 @@ export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.
   async function reply(ev) {
     const lang = ev.lang || detectLang(ev.text || ev.user || '');
     const c = await getClient();
-    if (!c) return offlineReply({ ...ev, lang });
+    const prof = getProfile();
+    const forced = prof.language && prof.language !== 'auto' ? prof.language : lang;
+    const evx = { ...ev, lang: forced, me: prof.name, age: prof.age };
+    if (!c) return offlineReply(evx);
     try {
       history.push({ role: 'user', content: describe(ev) });
       while (history.length > 12) history.shift();
       const res = await c.messages.create({
         model,
         max_tokens: 220,
-        system: persona + extra,
+        system: buildPersona(template, getProfile()) + extra,
         messages: history,
       });
       const raw = res.content.map((b) => b.text || '').join('');
@@ -138,8 +159,8 @@ export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.
     } catch (e) {
       history.pop();
       log('[brain] Claude failed, using the built-in script:', e.message);
-      return offlineReply({ ...ev, lang });
+      return offlineReply(evx);
     }
   }
-  return { reply, hasModel: !!apiKey };
+  return { reply, reset, hasModel: !!apiKey };
 }

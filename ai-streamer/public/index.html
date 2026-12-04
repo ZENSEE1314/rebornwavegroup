@@ -13,6 +13,7 @@
   <div class="sun"></div>
   <div class="horizon"></div>
 
+  <canvas id="photo" style="display:none" aria-label="Host"></canvas>
   <svg id="mei" viewBox="0 0 600 900" aria-label="Mei, the virtual host">
     <defs>
       <linearGradient id="hairG" x1="0" y1="0" x2="1" y2="1">
@@ -133,9 +134,11 @@
 
   <div id="bubbles"></div>
   <div id="caption" aria-live="polite"><span id="captionText"></span></div>
-  <div id="live"><i></i>Mei · AI host</div>
+  <div id="live"><i></i><span id="liveName">Mei</span> · AI host</div>
   <button id="start">Tap to wake Mei up (turns the voice on)</button>
 </div>
+<script src="lipsync.js"></script>
+<script src="puppet.js"></script>
 <script src="stage.js"></script>
 </body>
 </html>

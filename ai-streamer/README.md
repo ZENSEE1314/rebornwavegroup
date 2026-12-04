@@ -21,6 +21,28 @@ npm start
 With no key she uses a small built-in script, so you can see the picture and the voice working.
 For real conversation copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`.
 
+## Make her yours: setup page
+
+Open **http://localhost:8787/setup.html** (only the computer running Mei can change it).
+
+- **Name, age, personality.** She acts them out in every answer (age must be 18 or older). Pick a
+  personality idea or write your own. Also choose a fixed language, or "same as the viewer".
+  Without `ANTHROPIC_API_KEY` the built-in script only uses her name and age; the personality needs Claude.
+- **Her face.** Choose "My own picture", upload any front-facing face (photo, drawing or render),
+  drag the two coral dots onto the eyes and the dark dot onto the closed mouth, set the mouth width,
+  and press "Try the lip sync" to preview. Save, and the stage changes at once.
+- **Her voice.** Pitch and speed of the computer's voice.
+
+How the lip sync works: the lower lip and chin slide down, and a mouth with teeth and tongue opens
+behind them. The shape follows what she says: wide for "ee", round for "oh/oo", open for "ah",
+closed for m / b / p. With browser voices the shapes follow the words and re-sync on each word she
+speaks. With `OPENAI_API_KEY` set she uses a natural voice and the shapes follow the real sound.
+She also blinks, sways and blushes with her mood. It is a 2D puppet, so it works best on a
+front-facing picture with a closed mouth; it does not turn her head.
+
+Only use a picture you made or have permission to use. The setup page asks you to confirm this, and
+the stage always shows the "AI host" badge. Do not use it to pass someone off as a real person.
+
 ## Going live
 
 | Platform | How |
@@ -54,15 +76,16 @@ She is portrait (9:16), made for phone live streams.
 ## Make her yours
 
 - Personality, rules and tone: `persona.md`.
-- Looks: the SVG in `public/index.html` (hair `#hairG`, eyes `#irisG`, outfit `#knitG`) and colours
+- Looks (drawn character): the SVG in `public/index.html` (hair `#hairG`, eyes `#irisG`, outfit `#knitG`) and colours
   in `public/stage.css`.
-- Voice: `pitch` and `rate` in `public/stage.js`. A studio-quality voice (ElevenLabs, OpenAI TTS)
-  would replace the `speechSynthesis` call there.
+- Voice: the setup page, or `OPENAI_API_KEY` for a natural voice (`OPENAI_TTS_MODEL` to change the model).
 
 ## Not included yet
 
 - Her answers are spoken and captioned on the stream; they are not typed back into TikTok's chat
   (TikTok has no public API for that).
-- Lip movement follows the speech rhythm, not exact mouth shapes per sound.
+- Browser-voice lip sync follows the letters of the text, not the sound, so it can drift a little;
+  the OpenAI voice is exact. The server voice has not been run against a real key yet.
+- Faces are placed by hand (no automatic face finder).
 
 Tests: `npm test`.

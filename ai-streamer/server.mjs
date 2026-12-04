@@ -8,6 +8,7 @@ import { WebSocketServer } from 'ws';
 import { createBrain } from './brain.mjs';
 import { accept, priority } from './moderation.mjs';
 import { connectTikTok, connectTwitch } from './sources.mjs';
+import { loadProfile, saveProfile, cleanProfile, saveFaceImage, readFaceImage, removeFaceImage, MIN_AGE } from './profile.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -15,7 +16,21 @@ const IDLE_MS = Number(process.env.IDLE_SECONDS || 45) * 1000;
 const MAX_QUEUE = 8;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-const brain = createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log });
+let profile = loadProfile();
+const brain = createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log, getProfile: () => profile });
+const OPENAI_KEY = process.env.OPENAI_API_KEY || '';
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+  (!!process.env.SETUP_TOKEN && req.headers['x-setup-token'] === process.env.SETUP_TOKEN);
+const publicProfile = () => ({ ...profile, hasFace: !!profile.faceType, tts: !!OPENAI_KEY, minAge: MIN_AGE });
+const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
+function readBody(req, max) {
+  return new Promise((resolve, reject) => {
+    let body = '', n = 0;
+    req.on('data', (c) => { n += c.length; if (n > max) { reject(new Error('too big')); req.destroy(); } else body += c; });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+}
 const queue = [];
 const recent = [];
 let speaking = false;
@@ -40,10 +55,60 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.pathname === '/status') {
-    return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ queue: queue.length, speaking, model: brain.hasModel }));
+  if (url.pathname === '/status') return json(res, 200, { queue: queue.length, speaking, model: brain.hasModel, tts: !!OPENAI_KEY });
+  if (url.pathname === '/api/profile' && req.method === 'GET') return json(res, 200, publicProfile());
+  if (url.pathname === '/api/profile' && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Setup can only be changed from the computer running Mei.' });
+    readBody(req, 20000).then((b) => {
+      try {
+        profile = cleanProfile(JSON.parse(b), profile);
+        saveProfile(profile); brain.reset();
+        send({ type: 'profile' });
+        log(`profile saved: ${profile.name}, ${profile.age}, mode ${profile.mode}`);
+        json(res, 200, publicProfile());
+      } catch (e) { json(res, 400, { error: e.message }); }
+    }).catch(() => json(res, 413, { error: 'Too much data.' }));
+    return;
   }
-  let rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  if (url.pathname === '/api/face' && req.method === 'GET') {
+    const img = readFaceImage();
+    if (!img || !profile.faceType) return void res.writeHead(404).end();
+    return void res.writeHead(200, { 'content-type': profile.faceType, 'cache-control': 'no-store' }).end(img);
+  }
+  if (url.pathname === '/api/face' && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Setup can only be changed from the computer running Mei.' });
+    readBody(req, 5 * 1024 * 1024).then((b) => {
+      try {
+        const j = JSON.parse(b);
+        if (j.remove) { removeFaceImage(); profile = { ...profile, faceType: '', mode: 'mei' }; }
+        else {
+          if (j.rights !== true) throw new Error('Confirm that you have the right to use this picture.');
+          profile = { ...profile, faceType: saveFaceImage(j.image) };
+        }
+        saveProfile(profile); send({ type: 'profile' });
+        json(res, 200, publicProfile());
+      } catch (e) { json(res, 400, { error: e.message }); }
+    }).catch(() => json(res, 413, { error: 'That picture is too big.' }));
+    return;
+  }
+  if (url.pathname === '/tts' && req.method === 'POST') {
+    if (!OPENAI_KEY) return json(res, 404, { error: 'No server voice set up.' });
+    readBody(req, 4000).then(async (b) => {
+      const { text } = JSON.parse(b);
+      const r = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + OPENAI_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts', voice: profile.voice.openaiVoice, response_format: 'mp3',
+          input: String(text).slice(0, 400), instructions: `Speak as ${profile.name}: ${profile.personality}`.slice(0, 500),
+        }),
+      });
+      if (!r.ok) throw new Error('voice service answered ' + r.status);
+      res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' }).end(Buffer.from(await r.arrayBuffer()));
+    }).catch((e) => { log('[tts]', e.message); json(res, 502, { error: 'voice failed' }); });
+    return;
+  }
+  const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   const file = path.join(here, 'public', path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(path.join(here, 'public'))) return void res.writeHead(403).end();
   fs.readFile(file, (err, data) => {
@@ -54,9 +119,11 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server, path: '/ws' });
 const send = (obj) => { const s = JSON.stringify(obj); for (const c of wss.clients) if (c.readyState === 1) c.send(s); };
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const local = isLocal(req);
   ws.on('message', (m) => {
     let j; try { j = JSON.parse(m); } catch { return; }
+    if (j.type === 'test-say' && local) { send({ type: 'say', text: String(j.text || '').slice(0, 220), emotion: 'happy', lang: j.lang || 'en' }); return; }
     if (j.type === 'done' && doneResolve) doneResolve();
     if (j.type === 'chat') enqueue({ kind: j.kind || 'chat', user: String(j.user || 'viewer').slice(0, 40), text: String(j.text || ''), gift: j.gift, count: j.count });
   });
@@ -116,5 +183,7 @@ if (process.env.TWITCH_CHANNEL) connectTwitch(process.env.TWITCH_CHANNEL, enqueu
 
 server.listen(PORT, () => {
   log(`Mei is ready: stage http://localhost:${PORT}/   test chat http://localhost:${PORT}/control.html`);
+  log(OPENAI_KEY ? 'Voice: OpenAI speech (lip sync follows the real audio)' : 'Voice: browser voices (lip sync follows the words)');
+  log(`Host: ${profile.name}, ${profile.age}  setup http://localhost:${PORT}/setup.html`);
   log(brain.hasModel ? `Brain: Claude (${process.env.MEI_MODEL || 'claude-haiku-5-5'})` : 'Brain: built-in script (set ANTHROPIC_API_KEY for real conversation)');
 });

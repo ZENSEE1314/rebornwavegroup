@@ -1,0 +1,143 @@
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const CHIPS = {
+    'Sweet and a little shy': 'Sweet, gentle and a little shy. Blushes at compliments, speaks softly, loves cute things, tea and cats.',
+    'Sassy gamer girl': 'Confident, sassy gamer. Trash-talks playfully, hypes up good plays, uses gaming slang, never mean.',
+    'Calm night-radio host': 'Calm, warm and thoughtful, like a late-night radio host. Listens first, gives kind, grounded advice, tells short stories.',
+    'Energetic hype host': 'Loud, bouncy and endlessly positive. Celebrates every message, asks viewers questions, keeps the energy high.',
+  };
+  const els = { name: $('#name'), age: $('#age'), language: $('#language'), personality: $('#personality'), mouthW: $('#mouthW'), eyeScale: $('#eyeScale'), blink: $('#blink'), pitch: $('#pitch'), rate: $('#rate') };
+  const cv = $('#cv'), box = $('#box');
+  let profile = null, puppet = null, img = null, newImageData = null, face = null, trying = null, playing = false;
+
+  CHIPS && Object.entries(CHIPS).forEach(([label, text]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
+    b.onclick = () => { els.personality.value = text; };
+    $('#chips').append(b);
+  });
+
+  const say = (t, bad) => { const m = $('#msg'); m.textContent = t; m.className = bad ? 'bad' : ''; };
+  const mode = () => document.querySelector('input[name=mode]:checked').value;
+  const toggleTools = () => $('#imageTools').classList.toggle('hide', mode() !== 'image');
+  document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => { toggleTools(); showPreview(); }));
+
+  async function load() {
+    profile = await (await fetch('/api/profile', { cache: 'no-store' })).json();
+    els.name.value = profile.name; els.age.value = profile.age; els.language.value = profile.language;
+    els.personality.value = profile.personality; els.mouthW.value = profile.face.mouthW; els.eyeScale.value = profile.face.eyeScale ?? 1; els.blink.checked = profile.face.blink;
+    els.pitch.value = profile.voice.pitch; els.rate.value = profile.voice.rate;
+    face = JSON.parse(JSON.stringify(profile.face));
+    document.querySelector(`input[name=mode][value=${profile.mode}]`).checked = true;
+    toggleTools();
+    if (profile.hasFace) await loadImage('/api/face?t=' + Date.now());
+    showPreview();
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve) => { const i = new Image(); i.onload = () => { img = i; resolve(); }; i.onerror = resolve; i.src = src; });
+  }
+
+  function showPreview() {
+    const on = mode() === 'image' && img;
+    cv.classList.toggle('hide', !on); $('#empty').classList.toggle('hide', !!on);
+    ['#hL', '#hR', '#hM'].forEach((h) => { $(h).style.display = on ? 'block' : 'none'; });
+    if (!on) return;
+    face.mouthW = Number(els.mouthW.value); face.eyeScale = Number(els.eyeScale.value); face.blink = els.blink.checked;
+    if (!puppet) puppet = new FacePuppet(cv, img, face); else { puppet.img = img; puppet.setFace(face); }
+    placeHandles();
+  }
+
+  // the canvas is drawn "contain" inside the box: find where the picture really sits
+  function imageRect() {
+    const bw = box.clientWidth, bh = box.clientHeight, ar = cv.width / cv.height;
+    let w = bw, h = bw / ar;
+    if (h > bh) { h = bh; w = bh * ar; }
+    return { x: (bw - w) / 2, y: (bh - h) / 2, w, h };
+  }
+  function placeHandles() {
+    const r = imageRect();
+    const set = (el, p) => { el.style.left = r.x + p[0] * r.w + 'px'; el.style.top = r.y + p[1] * r.h + 'px'; };
+    set($('#hL'), face.eyeL); set($('#hR'), face.eyeR); set($('#hM'), face.mouth);
+  }
+  function drag(el, key) {
+    el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing';
+      const move = (ev) => {
+        const r = imageRect(), b = box.getBoundingClientRect();
+        face[key] = [Math.min(1, Math.max(0, (ev.clientX - b.left - r.x) / r.w)), Math.min(1, Math.max(0, (ev.clientY - b.top - r.y) / r.h))];
+        placeHandles(); puppet.setFace(face);
+      };
+      const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.style.cursor = ''; };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+    });
+  }
+  drag($('#hL'), 'eyeL'); drag($('#hR'), 'eyeR'); drag($('#hM'), 'mouth');
+  window.addEventListener('resize', () => img && placeHandles());
+  els.mouthW.addEventListener('input', showPreview); els.eyeScale.addEventListener('input', showPreview); els.blink.addEventListener('change', showPreview);
+
+  $('#file').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f);
+    await loadImage(url);
+    if (!img || !img.naturalWidth) return say('That file is not a picture we can read.', true);
+    const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    newImageData = c.toDataURL('image/jpeg', 0.92);
+    face = { eyeL: [0.38, 0.4], eyeR: [0.62, 0.4], mouth: [0.5, 0.66], mouthW: 0.16, eyeScale: 1, blink: true };
+    els.mouthW.value = face.mouthW; els.eyeScale.value = 1; els.blink.checked = true;
+    document.querySelector('input[name=mode][value=image]').checked = true; toggleTools();
+    await loadImage(newImageData);
+    puppet = null; showPreview(); say('Now place the dots on her eyes and mouth.');
+  });
+
+  // plays a sentence through the same lip-sync the stage uses, silently
+  $('#try').onclick = () => {
+    if (!puppet) return;
+    cancelAnimationFrame(trying); playing = true;
+    const text = 'Hello everyone, welcome to my stream! Thank you for coming, I love talking with you.';
+    const sync = new LipSync.TextLipSync(text, 'en', 5200);
+    let o = 0, w = 0;
+    const loop = (now) => {
+      const t = sync.frame(now);
+      o += (t.o - o) * 0.5; w += (t.w - w) * 0.4;
+      puppet.draw(now, { open: o, wide: w, blush: 0.2, tilt: 0, bob: 0 });
+      if (!t.done) trying = requestAnimationFrame(loop); else playing = false;
+    };
+    trying = requestAnimationFrame(loop);
+  };
+  (function idle() { if (puppet && mode() === 'image' && !playing) puppet.draw(performance.now(), { open: 0, wide: 0, blush: 0, tilt: 0, bob: 0 }); requestAnimationFrame(idle); })();
+
+  $('#remove').onclick = async () => {
+    const r = await fetch('/api/face', { method: 'POST', body: JSON.stringify({ remove: true }) });
+    if (r.ok) { img = null; puppet = null; newImageData = null; document.querySelector('input[name=mode][value=mei]').checked = true; toggleTools(); showPreview(); say('Picture removed.'); }
+  };
+
+  $('#hello').onclick = () => {
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onopen = () => { ws.send(JSON.stringify({ type: 'test-say', text: `Hi everyone, I'm ${els.name.value || 'your host'}! Nice to meet you.`, lang: 'en' })); setTimeout(() => ws.close(), 500); };
+    say('Open the stage page to see her say it.');
+  };
+
+  $('#save').onclick = async () => {
+    say('Saving...');
+    try {
+      if (mode() === 'image' && newImageData) {
+        if (!$('#rights').checked) throw new Error('Tick the box to confirm you have the right to use this picture.');
+        const r = await fetch('/api/face', { method: 'POST', body: JSON.stringify({ image: newImageData, rights: true }) });
+        const j = await r.json(); if (!r.ok) throw new Error(j.error);
+        newImageData = null;
+      }
+      if (mode() === 'image' && !img) throw new Error('Choose a picture first.');
+      const body = {
+        name: els.name.value, age: Number(els.age.value), personality: els.personality.value, language: els.language.value, mode: mode(),
+        face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked },
+        voice: { pitch: Number(els.pitch.value), rate: Number(els.rate.value), openaiVoice: profile.voice.openaiVoice },
+      };
+      const r = await fetch('/api/profile', { method: 'POST', body: JSON.stringify(body) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error);
+      profile = j; say('Saved. The stage has updated.');
+    } catch (e) { say(e.message, true); }
+  };
+  load();
+})();
