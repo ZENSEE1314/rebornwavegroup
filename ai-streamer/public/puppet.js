@@ -45,9 +45,30 @@
       this.libSrc = sheet && meta ? { sheet, meta } : null;
       this.buildLib();
     }
+    // The two real blink frames (half shut, shut) from the video, with soft edges and the still's skin tone.
+    buildEyes() {
+      const { sheet, meta } = this.libSrc, e = meta.eyes;
+      if (!e || !this.eyes) return;
+      const pw = e.pw * this.eyeDist, ph = e.ph * this.eyeDist;
+      const mk = (n) => {
+        const cv = document.createElement('canvas'); cv.width = e.w; cv.height = e.h;
+        const g = cv.getContext('2d');
+        g.drawImage(sheet, n * e.w, e.y, e.w, e.h, 0, 0, e.w, e.h);
+        g.globalCompositeOperation = 'destination-in';
+        const gx = g.createLinearGradient(0, 0, e.w, 0);
+        gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(0.12, 'rgba(0,0,0,1)'); gx.addColorStop(0.88, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gx; g.fillRect(0, 0, e.w, e.h);
+        const gy = g.createLinearGradient(0, 0, 0, e.h);
+        gy.addColorStop(0, 'rgba(0,0,0,0)'); gy.addColorStop(0.18, 'rgba(0,0,0,1)'); gy.addColorStop(0.82, 'rgba(0,0,0,1)'); gy.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gy; g.fillRect(0, 0, e.w, e.h);
+        return cv;
+      };
+      this.eyeLib = { half: mk(0), shut: mk(1), pw, ph };
+    }
     buildLib() {
-      this.lib = null;
+      this.lib = null; this.eyeLib = null;
       if (!this.libSrc) return;
+      this.buildEyes();
       const { sheet, meta } = this.libSrc, { cw, ch, cols } = meta;
       const pw = meta.pw * this.eyeDist, ph = meta.ph * this.eyeDist;
       // average colour of the still's skin around where the mouth will sit, to match the patches to it
@@ -114,9 +135,13 @@
       }
       let lid = 0;
       if (this.blinkT >= 0) {
-        const t = (now - this.blinkT) / 170;
-        lid = t < 0.5 ? t * 2 : 1 - (t - 0.5) * 2;
-        if (t >= 1) { this.blinkT = -1; lid = 0; this.blinkAt = now + 2200 + Math.random() * 3200; }
+        const t = (now - this.blinkT) / 230;          // close ~70 ms, hold, open ~120 ms
+        const ease = (x) => x * x * (3 - 2 * x);
+        lid = t < 0.3 ? ease(t / 0.3) : t < 0.42 ? 1 : ease(Math.max(0, 1 - (t - 0.42) / 0.58));
+        if (t >= 1) {
+          this.blinkT = -1; lid = 0;
+          this.blinkAt = now + (Math.random() < 0.18 ? 260 : 2200 + Math.random() * 3200); // now and then a double blink
+        }
       }
       ctx.save();
       ctx.clearRect(0, 0, W, H);
@@ -130,14 +155,30 @@
       }
       const at = (x, y) => this.map(y, s);
 
-      if (lid > 0.02) {
+      if (lid > 0.02 && this.eyeLib) {
+        // the real eyes of the video: half shut, then shut, faded over the still
+        const L = this.eyeLib, mid = { x: (this.eyes[0].x + this.eyes[1].x) / 2, y: (this.eyes[0].y + this.eyes[1].y) / 2 };
+        const m = at(mid.x, mid.y);
+        ctx.save(); ctx.translate(mid.x + m.dx, mid.y + m.dy); ctx.rotate(this.angle);
+        ctx.globalAlpha = Math.min(1, lid * 2.2); ctx.drawImage(L.half, -L.pw / 2, -L.ph / 2, L.pw, L.ph);
+        if (lid > 0.45) { ctx.globalAlpha = Math.min(1, (lid - 0.45) / 0.4); ctx.drawImage(L.shut, -L.pw / 2, -L.ph / 2, L.pw, L.ph); }
+        ctx.restore(); ctx.globalAlpha = 1;
+      } else if (lid > 0.02) {
+        // no blink in the video: a soft lid slides down from the top of the eye, with a lash line
         this.eyes.forEach((e, i) => {
-          const m = at(e.x, e.y);
-          ctx.save(); ctx.translate(m.dx, m.dy);
-          ctx.fillStyle = this.skin[i];
-          ctx.beginPath(); ctx.ellipse(e.x, e.y, this.ew * 1.15, this.eh * 1.35 * lid, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = 'rgba(30,15,30,0.75)'; ctx.lineWidth = Math.max(1.5, this.eh * 0.22); ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.ellipse(e.x, e.y + this.eh * 1.35 * lid * 0.5, this.ew * 1.0, this.eh * 0.35 * lid, 0, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+          const m = at(e.x, e.y), ew = this.ew * 1.2, eh = this.eh * 1.5;
+          ctx.save(); ctx.translate(e.x + m.dx, e.y + m.dy); ctx.rotate(this.angle);
+          const lash = -eh + 2 * eh * lid;
+          ctx.beginPath(); ctx.rect(-ew * 1.2, -eh * 2, ew * 2.4, eh * 2 + lash); ctx.clip();
+          ctx.scale(1, eh / ew);
+          const g = ctx.createRadialGradient(0, 0, 0, 0, 0, ew);
+          g.addColorStop(0, this.skin[i]); g.addColorStop(0.72, this.skin[i]); g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ew, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+          ctx.save(); ctx.translate(e.x + m.dx, e.y + m.dy); ctx.rotate(this.angle);
+          ctx.strokeStyle = 'rgba(40,24,30,0.55)'; ctx.lineWidth = Math.max(1.2, this.eh * 0.16); ctx.lineCap = 'round';
+          ctx.shadowColor = 'rgba(40,24,30,0.4)'; ctx.shadowBlur = this.eh * 0.3;
+          ctx.beginPath(); ctx.moveTo(-ew * 0.9, lash - eh * 0.05); ctx.quadraticCurveTo(0, lash + eh * 0.28, ew * 0.9, lash - eh * 0.05); ctx.stroke();
           ctx.restore();
         });
       }

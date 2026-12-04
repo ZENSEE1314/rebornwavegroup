@@ -226,6 +226,7 @@
       const img = new Image();
       img.onload = async () => {
         if (puppet) { puppet.img = img; puppet.setFace(profile.face); } else puppet = new FacePuppet(photo, img, profile.face);
+        window.__puppet = puppet; // handy for checking the blink in the browser console
         puppet.setMouthLib(null, null);
         if (profile.hasMouths) { // real mouth shapes captured from her video
           try {

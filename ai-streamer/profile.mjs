@@ -98,7 +98,9 @@ export function cleanMouthMeta(m) {
   const n = (v, lo, hi) => { const x = Number(v); if (!Number.isFinite(x) || x < lo || x > hi) throw new Error('Bad mouth data.'); return x; };
   const cols = Math.round(n(m?.cols, 1, 8)), rows = Math.round(n(m?.rows, 1, 8));
   if (!Array.isArray(m.cells) || m.cells.length !== cols * rows) throw new Error('Bad mouth data.');
+  const eyes = m.eyes ? { y: Math.round(n(m.eyes.y, 0, 4000)), w: Math.round(n(m.eyes.w, 20, 800)), h: Math.round(n(m.eyes.h, 20, 400)), pw: n(m.eyes.pw, 0.5, 4), ph: n(m.eyes.ph, 0.2, 2) } : undefined;
   return {
+    ...(eyes ? { eyes } : {}),
     cw: Math.round(n(m.cw, 20, 400)), ch: Math.round(n(m.ch, 20, 400)), cols, rows,
     pw: n(m.pw, 0.5, 3), ph: n(m.ph, 0.4, 3),
     cells: m.cells.map((c) => ({ open: n(c.open, 0, 1), wide: n(c.wide, 0, 1) })),

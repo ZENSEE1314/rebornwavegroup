@@ -42,7 +42,9 @@ Open **http://localhost:8787/setup.html** (only the computer running Mei can cha
   blends the real mouth that matches each sound into the picture instead of the drawn one. By default
   the calmest frame of the video becomes her picture, so the mouth shapes match it. You must confirm the
   video is yours or that you have permission; it is processed in your browser and only the 18 mouth
-  crops are saved (in `data/`), never the video itself. "Go back to the drawn mouth" removes them.
+  crops are saved (in `data/`), never the video itself. If the person blinks in the video, two real blink
+  frames (half shut, shut) are kept too and used for her blinks; with no blink in the video a soft drawn
+  lid is used. "Go back to the drawn mouth" removes them.
 
 How the lip sync works: the lower lip and chin slide down, and a mouth with teeth and tongue opens
 behind them. The shape follows what she says: wide for "ee", round for "oh/oo", open for "ah",

@@ -54,3 +54,22 @@ test('mouth shapes are stored and validated', () => {
   P.removeMouths();
   assert.equal(P.hasMouths(), false);
 });
+
+test('a real blink in the video is found; no blink means no eye frames', () => {
+  const { pickBlink } = globalThis.MouthCap;
+  const mk = (vals) => vals.map((eyeOpen) => ({ eyeOpen, yaw: 0 }));
+  const withBlink = mk([0.1, 0.1, 0.1, 0.1, 0.09, 0.1, 0.1, 0.05, 0.01, 0.06, 0.1, 0.1]);
+  const b = pickBlink(withBlink);
+  assert.equal(b.shut, 8);
+  assert.ok(withBlink[b.half].eyeOpen > 0.02 && withBlink[b.half].eyeOpen < 0.09);
+  assert.equal(pickBlink(mk([0.1, 0.1, 0.09, 0.1, 0.1, 0.09, 0.1, 0.1, 0.095, 0.1])), null);
+  assert.equal(pickBlink(mk([0.1, 0.01])), null);
+});
+
+test('eye strip data in the mouth meta is checked', () => {
+  const cells = Array.from({ length: 18 }, () => ({ open: 0.5, wide: 0.5 }));
+  const base = { cw: 200, ch: 146, cols: 6, rows: 3, pw: 1.3, ph: 0.95, cells };
+  assert.equal(P.cleanMouthMeta({ ...base, eyes: { y: 438, w: 380, h: 140, pw: 1.9, ph: 0.7 } }).eyes.h, 140);
+  assert.equal(P.cleanMouthMeta(base).eyes, undefined);
+  assert.throws(() => P.cleanMouthMeta({ ...base, eyes: { y: 438, w: 9999, h: 140, pw: 1.9, ph: 0.7 } }));
+});

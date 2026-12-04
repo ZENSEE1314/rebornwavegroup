@@ -4,6 +4,8 @@
   const PW = 1.3, PH = 0.95; // a mouth patch is this many eye-distances wide / tall
   const CW = 200, CH = 146;  // pixels of one stored mouth
   const COLS = 6, ROWS = 3;  // 6 degrees of "open" x 3 of "wide"
+  const EPW = 1.9, EPH = 0.7; // an eye strip (both eyes) is this many eye-distances wide / tall
+  const EW = 380, EH = 140;   // pixels of one stored eye strip: open, half shut, shut
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const pct = (arr, p) => { const a = [...arr].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * (a.length - 1)))]; };
 
@@ -16,7 +18,10 @@
     const [L, R] = a.x <= b.x ? [a, b] : [b, a];
     const eyeDist = Math.hypot(R.x - L.x, R.y - L.y) || 1;
     const cA = P(61), cB = P(291), top = P(13), bot = P(14), nose = P(1);
+    const gap = (u, l) => Math.hypot(P(u).x - P(l).x, P(u).y - P(l).y);
+    const eyeOpen = pts.length > 386 ? (gap(159, 145) + gap(386, 374)) / 2 / eyeDist : 0;
     return {
+      eyeMid: { x: (L.x + R.x) / 2, y: (L.y + R.y) / 2 }, eyeOpen,
       eyeDist, angle: Math.atan2(R.y - L.y, R.x - L.x),
       center: { x: (cA.x + cB.x) / 2, y: (top.y + bot.y) / 2 },
       open: Math.hypot(bot.x - top.x, bot.y - top.y) / eyeDist,
@@ -40,6 +45,18 @@
       cells.push({ frame: best, open: rel[best].o, wide: rel[best].w });
     }
     return cells;
+  }
+
+  // Which captured frames show the eyes open, half shut and shut. Needs a real blink in the video:
+  // the shut frame must be clearly more closed than the usual open eye, else null (the drawn lid is used).
+  function pickBlink(frames) {
+    const e = frames.map((f) => f.eyeOpen).filter((v) => v > 0);
+    if (e.length < 8) return null;
+    const usual = pct(e, 0.6), lowest = Math.min(...e);
+    if (!(usual > 0.03) || lowest > usual * 0.45) return null;
+    const near = (target) => { let best = -1, bd = Infinity; frames.forEach((f, k) => { if (!(f.eyeOpen > 0) || Math.abs(f.yaw) > 0.25) return; const d = Math.abs(f.eyeOpen - target); if (d < bd) { bd = d; best = k; } }); return best; };
+    const shut = near(lowest), half = near((usual + lowest) / 2);
+    return shut < 0 || half < 0 ? null : { half, shut };
   }
 
   // lower = calmer, straighter, mouth shut: the best still picture of her
@@ -70,7 +87,12 @@
               g.translate(CW / 2, CH / 2); g.rotate(-m.angle);
               const s = CW / (PW * m.eyeDist); g.scale(s, s); g.translate(-m.center.x, -m.center.y);
               g.drawImage(v, 0, 0, W, H);
-              frames.push({ open: m.open, wide: m.wide, angle: m.angle, yaw: m.yaw, patch: p });
+              const q = document.createElement('canvas'); q.width = EW; q.height = EH;
+              const eg = q.getContext('2d');
+              eg.translate(EW / 2, EH / 2); eg.rotate(-m.angle);
+              const es = EW / (EPW * m.eyeDist); eg.scale(es, es); eg.translate(-m.eyeMid.x, -m.eyeMid.y);
+              eg.drawImage(v, 0, 0, W, H);
+              frames.push({ open: m.open, wide: m.wide, angle: m.angle, yaw: m.yaw, eyeOpen: m.eyeOpen, patch: p, eyePatch: q });
               const sc = neutralScore(m);
               if (!neutral || sc < neutral.score) {
                 wctx.drawImage(v, 0, 0, W, H);
@@ -94,13 +116,16 @@
     if (frames.length < 8) throw new Error(`Only found a face in ${frames.length} frames. Use a clear, front-facing video of one person.`);
 
     const cells = pickCells(frames);
-    const sheet = document.createElement('canvas'); sheet.width = COLS * CW; sheet.height = ROWS * CH;
+    const blink = pickBlink(frames);
+    const sheet = document.createElement('canvas'); sheet.width = Math.max(COLS * CW, 3 * EW); sheet.height = ROWS * CH + (blink ? EH : 0);
     const sg = sheet.getContext('2d');
     cells.forEach((c, n) => sg.drawImage(frames[c.frame].patch, (n % COLS) * CW, Math.floor(n / COLS) * CH));
+    if (blink) [blink.half, blink.shut].forEach((k, n) => sg.drawImage(frames[k].eyePatch, n * EW, ROWS * CH));
     const meta = { cw: CW, ch: CH, cols: COLS, rows: ROWS, pw: PW, ph: PH, cells: cells.map((c) => ({ open: +c.open.toFixed(3), wide: +c.wide.toFixed(3) })) };
+    if (blink) meta.eyes = { y: ROWS * CH, w: EW, h: EH, pw: EPW, ph: EPH };
     const face = root.FaceFind.fromLandmarks(neutral.pts, neutral.canvas.width, neutral.canvas.height);
-    return { frames: frames.length, sheet, meta, neutral: { canvas: neutral.canvas, face } };
+    return { frames: frames.length, blink: !!blink, sheet, meta, neutral: { canvas: neutral.canvas, face } };
   }
 
-  root.MouthCap = { metrics, pickCells, neutralScore, capture, PW, PH, CW, CH, COLS, ROWS };
+  root.MouthCap = { metrics, pickCells, pickBlink, neutralScore, capture, PW, PH, CW, CH, COLS, ROWS };
 })(typeof window !== 'undefined' ? window : globalThis);
