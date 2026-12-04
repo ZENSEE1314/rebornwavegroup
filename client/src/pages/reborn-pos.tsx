@@ -1610,8 +1610,8 @@ function useQuote(body: any, enabled: boolean) {
 }
 // Bill numbers for the pay panel: the server quote when there is one, else the local estimate.
 function quoteTotals(q: any, local: { taxable: number; serviceFee: number; tax: number; total: number }) {
-  if (!q) return { ...local, perkAmount: 0, perkPercent: 0, appDiscount: 0, appPercent: 0, creditUse: 0, payable: local.total };
-  return { servicePercent: q.serviceFeePercent, taxPercent: q.taxPercent, taxable: q.subtotal - q.discount, serviceFee: q.serviceFee, tax: q.tax, total: q.total, perkAmount: q.perkAmount, perkPercent: q.perkPercent, appDiscount: q.appDiscount || 0, appPercent: q.appPercent || 0, creditUse: q.creditUse, payable: q.due };
+  if (!q) return { ...local, perkAmount: 0, perkPercent: 0, appDiscount: 0, appPercent: 0, creditUse: 0, fullPriceUse: 0, payable: local.total };
+  return { servicePercent: q.serviceFeePercent, taxPercent: q.taxPercent, taxable: q.subtotal - q.discount, serviceFee: q.serviceFee, tax: q.tax, total: q.total, perkAmount: q.perkAmount, perkPercent: q.perkPercent, appDiscount: q.appDiscount || 0, appPercent: q.appPercent || 0, creditUse: q.creditUse, fullPriceUse: q.fullPriceUse || 0, payable: q.due };
 }
 // The tax and service fee of this bill, changed by the cashier. Only offered when the admin switched it on (Admin › Accounting › Tax and service fee); 0 leaves that charge off.
 function BillFeeEditor({ service, tax, onApply }: { service: number; tax: number; onApply: (rates: { taxPercent: number; serviceFeePercent: number }) => void }) {
@@ -1652,6 +1652,7 @@ function BillSummary({ due, settings, onRates, appRemoved = false, onToggleApp }
       <div className="flex justify-between text-sm font-black text-amber-300"><span>{t("pos.total")}</span><span>{rp(due.total)}</span></div>
       {due.creditUse > 0 && <>
         <div className="flex justify-between text-sky-200"><span>{t("pos.rc.packageCredit")}</span><span>- {rp(due.creditUse)}</span></div>
+        {due.fullPriceUse > 0 && <p className="text-[11px] text-amber-200">{t("pos.pkg.noDiscountPart", { n: rp(due.fullPriceUse) })}</p>}
         <div className="flex justify-between text-sm font-black text-emerald-300"><span>{t("pos.rc.toPay")}</span><span>{rp(due.payable)}</span></div>
       </>}
     </div>

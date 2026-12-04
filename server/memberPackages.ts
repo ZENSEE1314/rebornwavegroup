@@ -76,7 +76,7 @@ export async function quoteBill(o: {
   const ids = Array.from(new Set(o.lines.map((l) => Number(l.productId)).filter(Boolean)));
   const products = ids.length ? await db.select({ id: posProducts.id, packageKind: posProducts.packageKind, creditOk: posProducts.creditOk, bundleItemId: posProducts.bundleItemId, appDiscountOk: posProducts.appDiscountOk, noDiscount: posProducts.noDiscount, cost: posProducts.cost, price: posProducts.price }).from(posProducts).where(inArray(posProducts.id, ids)) : [];
   const byId = new Map(products.map((p) => [p.id, p]));
-  let subtotal = 0, packageBase = 0, creditBase = 0, fullPriceBase = 0, appBase = 0, noDiscountBase = 0;
+  let subtotal = 0, packageBase = 0, creditBase = 0, fullPriceBase = 0, appBase = 0, appFullBase = 0, noDiscountBase = 0;
   for (const l of o.lines) {
     const amt = Number(l.lineTotal) || 0, p = byId.get(Number(l.productId));
     subtotal = money(subtotal + amt);
@@ -86,31 +86,43 @@ export async function quoteBill(o: {
       if (p && p.creditOk !== false) creditBase += amt;
       const qty = Number(l.qty) || 1;
       const isPromo = !!p && amt / qty < Number(p.price) - 0.005; // a happy-hour price or a free unit is not discounted again
-      if (p && p.creditOk !== false && !isPromo && !p.bundleItemId && !p.noDiscount) fullPriceBase += amt; // what top-up credit may pay: the item at its full price, not a bundle, not a promotion
-      if (l.fromApp && !isPromo && p?.appDiscountOk !== false && !p?.noDiscount) appBase += amt;
+      const isFullPrice = !!p && p.creditOk !== false && !isPromo && !p.bundleItemId && !p.noDiscount; // what top-up credit may pay: the item at its full price, not a bundle, not a promotion
+      const getsAppDiscount = !!l.fromApp && !isPromo && p?.appDiscountOk !== false && !p?.noDiscount;
+      if (isFullPrice) fullPriceBase += amt;
+      if (getsAppDiscount) appBase += amt;
+      if (isFullPrice && getsAppDiscount) appFullBase += amt;
     }
   }
   const costTotal = o.atCost ? money(o.lines.reduce((sum, l) => { const p = byId.get(Number(l.productId)); return sum + (p ? Number(p.cost || 0) * (Number(l.qty) || 1) : Number(l.lineTotal) || 0); }, 0)) : 0;
   const noFees = !!(o.atCost || o.staffHalf);
   const staffPercent = Math.max(0, Math.min(100, Number(o.staffPercent) || 0));
-  const manualDiscount = o.atCost ? Math.min(subtotal, Math.max(0, money(subtotal - costTotal))) : o.staffHalf ? money(subtotal / 2) : staffPercent > 0 ? money(subtotal * staffPercent / 100) : Math.min(subtotal - noDiscountBase, Math.max(0, Number(o.manualDiscount) || 0));
   const wallet = o.userId ? await memberWallet(o.userId) : null;
-  const perkPercent = noFees || staffPercent > 0 ? 0 : wallet?.perk?.percent || 0;
-  const perkAmount = money(Math.max(0, subtotal - packageBase - noDiscountBase - manualDiscount) * perkPercent / 100);
-  const appPercent = noFees || staffPercent > 0 ? 0 : Math.max(0, Math.min(100, Number(o.appPercent) || 0));
-  const appDiscount = money(Math.max(0, appBase) * appPercent / 100);
+  const creditBalance = wallet?.creditBalance || 0;
+  const fullPriceCredit = Math.min(wallet?.fullPriceCredit || 0, creditBalance);
+  const isStaffPrice = noFees || staffPercent > 0;
+  // Full-price-only (spending) credit is spent first and buys at the full price: what it pays gets no bill, member or app
+  // discount. A staff price discounts every line, so that credit is not used with it.
+  const withFees = (value: number) => money(value + money(value * o.serviceFeePercent / 100) + money(value * o.taxPercent / 100));
+  const fullPriceMost = withFees(fullPriceBase);
+  const fullPriceWanted = o.usePackageCredit && !isStaffPrice ? Math.min(fullPriceMost, fullPriceCredit) : 0;
+  const undiscounted = fullPriceWanted >= fullPriceMost && fullPriceWanted > 0 ? fullPriceBase : fullPriceWanted / (1 + (o.serviceFeePercent + o.taxPercent) / 100); // the line value that credit buys
+  const manualDiscount = o.atCost ? Math.min(subtotal, Math.max(0, money(subtotal - costTotal))) : o.staffHalf ? money(subtotal / 2) : staffPercent > 0 ? money(subtotal * staffPercent / 100) : Math.min(Math.max(0, money(subtotal - noDiscountBase - undiscounted)), Math.max(0, Number(o.manualDiscount) || 0));
+  const perkPercent = isStaffPrice ? 0 : wallet?.perk?.percent || 0;
+  const perkAmount = money(Math.max(0, subtotal - packageBase - noDiscountBase - undiscounted - manualDiscount) * perkPercent / 100);
+  const appPercent = isStaffPrice ? 0 : Math.max(0, Math.min(100, Number(o.appPercent) || 0));
+  const appCovered = Math.max(0, undiscounted - (fullPriceBase - appFullBase)); // the credit takes the lines without an app discount first
+  const appDiscount = money(Math.max(0, appBase - appCovered) * appPercent / 100);
   const discount = Math.min(subtotal, manualDiscount + perkAmount + appDiscount);
   const taxable = money(subtotal - discount);
   const serviceFee = noFees ? 0 : money(taxable * o.serviceFeePercent / 100);
   const tax = noFees ? 0 : money(taxable * o.taxPercent / 100);
   const total = money(taxable + serviceFee + tax);
-  const creditable = subtotal > 0 ? money(total * creditBase / subtotal) : 0;
-  const creditBalance = wallet?.creditBalance || 0;
-  const fullPriceCredit = Math.min(wallet?.fullPriceCredit || 0, creditBalance);
-  const creditableFull = subtotal > 0 ? money(total * fullPriceBase / subtotal) : 0;
-  // Full-price-only credit is spent first, and only on the full-price part of the bill; the other credit pays any credit item.
-  const fullPriceUse = o.usePackageCredit ? Math.min(creditableFull, fullPriceCredit, creditable) : 0;
-  const creditUse = o.usePackageCredit ? money(fullPriceUse + Math.min(creditable - fullPriceUse, creditBalance - fullPriceCredit)) : 0;
+  const fullPriceUse = Math.min(fullPriceWanted, total);
+  // The other package credit pays any credit item in what is left.
+  const restValue = subtotal - undiscounted;
+  const creditableRest = restValue > 0 ? money((total - fullPriceUse) * Math.max(0, creditBase - undiscounted) / restValue) : 0;
+  const creditable = money(fullPriceUse + creditableRest);
+  const creditUse = o.usePackageCredit ? money(fullPriceUse + Math.min(creditableRest, creditBalance - fullPriceCredit)) : 0;
   return { subtotal, manualDiscount, perkPercent, perkAmount, appPercent: appDiscount > 0 ? appPercent : 0, appDiscount, discount, serviceFee, tax, total, creditBalance, fullPriceCredit, fullPriceUse, creditable, creditUse, due: money(total - creditUse), hasPackages: packageBase > 0 };
 }
 

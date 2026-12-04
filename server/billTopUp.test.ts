@@ -38,11 +38,11 @@ describe("top-up on a bill", () => {
 
 describe("spending credit given with a top-up", () => {
   it("should leave out bundles, promotions and happy-hour lines", () => {
-    assert.ok(quote.includes("!isPromo && !p.bundleItemId && !p.noDiscount) fullPriceBase += amt"));
+    assert.ok(quote.includes("!isPromo && !p.bundleItemId && !p.noDiscount;") && quote.includes("if (isFullPrice) fullPriceBase += amt"));
   });
 
   it("should pay the full-price part first from the full-price-only credit", () => {
-    assert.ok(quote.includes("Math.min(creditableFull, fullPriceCredit, creditable)") && server.includes("q.creditUse, id, staffId, q.fullPriceUse"));
+    assert.ok(quote.includes("Math.min(fullPriceMost, fullPriceCredit)") && server.includes("q.creditUse, id, staffId, q.fullPriceUse"));
   });
 
   it("should always show the top-up box, with the amounts locked until a member is on the bill", () => {
