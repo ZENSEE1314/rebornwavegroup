@@ -121,12 +121,21 @@ function lineCommission(it: Item, showCommission: boolean) {
   return `<div class="row muted"><span>↳ ${esc(tr("pos.rc.commission"))} · ${esc(it.commissionStaffName)} ${percent}%</span><span>${rp(Math.round(Number(it.lineTotal) * percent) / 100)}</span></div>`;
 }
 
+// A top-up taken with a bill shows as an item and counts in the receipt's total (it is paid money). In the accounts it stays
+// prepaid credit, not a sale: the stored bill total leaves it out.
+function topUpLine(o: Order) {
+  if (!(Number(o.topupCash) > 0)) return "";
+  const name = Number(o.topupCredit) > 0 ? tr("pos.rc.promoPackage", { paid: rp(o.topupCash), bonus: rp(o.topupCredit) }) : tr("pos.rc.topupItem");
+  return `<div class="row"><span>1× ${esc(name)}</span><span>${rp(o.topupCash)}</span></div>`;
+}
+
 function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false, showCommission = false, duplicate = false) {
   const when = new Date(o.paidAt || o.createdAt || Date.now()).toLocaleString(localeTag());
   const items = (o.items || []).filter((it) => !OFF_RECEIPT.includes(String(it.status))).map((it) => `<div class="row"><span>${it.qty}× ${esc(it.name)}</span><span>${rp(it.lineTotal)}</span></div>${lineCommission(it, showCommission)}`).join("");
   const disc = Number(o.discount) > 0 ? `<div class="row"><span>${tr("pos.rc.discount")}${o.discountReason ? ` (${esc(o.discountReason)})` : ""}</span><span>- ${rp(o.discount)}</span></div>` : "";
+  const topUp = Number(o.topupCash) || 0;
   // Part of the bill paid with the member's package credit, and what was left to pay.
-  const pkg = Number(o.packageCreditUsed) > 0 ? `<div class="row"><span>${tr("pos.rc.packageCredit")}</span><span>- ${rp(o.packageCreditUsed)}</span></div><div class="row b"><span>${tr("pos.rc.toPay")}</span><span>${rp(Number(o.total) - Number(o.packageCreditUsed))}</span></div>` : "";
+  const pkg = Number(o.packageCreditUsed) > 0 ? `<div class="row"><span>${tr("pos.rc.packageCredit")}</span><span>- ${rp(o.packageCreditUsed)}</span></div><div class="row b"><span>${tr("pos.rc.toPay")}</span><span>${rp(Number(o.total) + topUp - Number(o.packageCreditUsed))}</span></div>` : "";
   const billBase = Number(o.subtotal ?? o.total) - Number(o.discount || 0);
   const servicePct = percentOf(o.serviceFeePercent, Number(o.serviceFee), billBase, m.serviceFeePercent ?? 0);
   const taxPct = percentOf(o.taxPercent, Number(o.tax), billBase, m.taxPercent ?? 0);
@@ -153,11 +162,11 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
     ${o.salesStaffName ? `<div class="row"><span>${tr("pos.rc.servedBy")}</span><span>${esc(o.salesStaffName)}</span></div>` : ""}
     <div class="row"><span>${tr("pos.rc.date")}</span><span>${esc(when)}</span></div>
     <hr/>
-    ${items}
+    ${items}${topUpLine(o)}
     <hr/>
-    <div class="row"><span>${tr("pos.rc.subtotal")}</span><span>${rp(o.subtotal ?? o.total)}</span></div>
+    <div class="row"><span>${tr("pos.rc.subtotal")}</span><span>${rp(Number(o.subtotal ?? o.total) + topUp)}</span></div>
     ${disc}${service}${tax}
-    <div class="row big"><span>${tr("pos.rc.total")}</span><span>${rp(o.total)}</span></div>
+    <div class="row big"><span>${tr("pos.rc.total")}</span><span>${rp(Number(o.total) + topUp)}</span></div>
     ${pkg}
     ${Number(o.extraMoney) > 0 ? `<div class="row"><span>${tr("pos.rc.extraMoney")}</span><span>+ ${rp(o.extraMoney)}</span></div><div class="row b"><span>${tr("pos.rc.extraToPay")}</span><span>${rp(Number(o.total) - Number(o.packageCreditUsed || 0) + Number(o.extraMoney))}</span></div>` : ""}
     ${o.paymentMethod ? `<div class="row"><span>${tr("pos.rc.paid")}</span><span class="b">${esc(payLabel(String(o.paymentMethod)).toUpperCase())}</span></div>` : ""}
