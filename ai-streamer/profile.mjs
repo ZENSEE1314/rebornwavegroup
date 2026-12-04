@@ -137,6 +137,25 @@ export function saveClip(buf) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(CLIP(), buf);
 }
+const BANK_JPG = () => path.join(DATA_DIR, 'bank.jpg');
+const BANK_JSON = () => path.join(DATA_DIR, 'bank.json');
+export function cleanBankMeta(m) {
+  const n = (v, lo, hi) => { const x = Number(v); if (!Number.isFinite(x) || x < lo || x > hi) throw new Error('Bad frame data.'); return x; };
+  if (!Array.isArray(m?.frames) || m.frames.length < 12 || m.frames.length > 400) throw new Error('Bad frame data.');
+  return {
+    cw: Math.round(n(m.cw, 40, 1000)), ch: Math.round(n(m.ch, 40, 1800)), cols: Math.round(n(m.cols, 1, 20)), fps: n(m.fps, 4, 60), neutral: Math.round(n(m.neutral, 0, m.frames.length - 1)),
+    frames: m.frames.map((f) => ({ o: n(f.o, 0, 5), w: n(f.w, 0, 5), e: n(f.e, 0, 5), x: n(f.x, -100, 100), y: n(f.y, -100, 100), l: n(f.l, -3, 3), a: n(f.a, -3.2, 3.2), yw: n(f.yw, -10, 10) })),
+  };
+}
+export function saveBankSheet(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 2000 || buf.length > MAX_CLIP || !(buf[0] === 0xff && buf[1] === 0xd8)) throw new Error('Bad frame picture.');
+  fs.mkdirSync(DATA_DIR, { recursive: true }); try { fs.unlinkSync(BANK_JSON()); } catch { /* none */ } fs.writeFileSync(BANK_JPG(), buf); // the old numbers go: they would not match the new picture
+}
+export function saveBankMeta(meta) { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(BANK_JSON(), JSON.stringify(cleanBankMeta(meta))); }
+export const hasBank = () => fs.existsSync(BANK_JPG()) && fs.existsSync(BANK_JSON());
+export const readBankSheet = () => { try { return fs.readFileSync(BANK_JPG()); } catch { return null; } };
+export const readBankMeta = () => { try { return JSON.parse(fs.readFileSync(BANK_JSON(), 'utf8')); } catch { return null; } };
+export function removeBank() { for (const f of [BANK_JPG(), BANK_JSON()]) { try { fs.unlinkSync(f); } catch { /* none */ } } }
 export const hasClip = () => fs.existsSync(CLIP());
 export const readClip = () => { try { return fs.readFileSync(CLIP()); } catch { return null; } };
 export function removeClip() { try { fs.unlinkSync(CLIP()); } catch { /* none */ } }

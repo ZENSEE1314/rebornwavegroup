@@ -17,7 +17,7 @@
   });
 
   const say = (t, bad) => { const m = $('#msg'); m.textContent = t; m.className = bad ? 'bad' : ''; };
-  let clipFile = null, clipUrl = '', clipStamp = 0, clipT = 0, clipFromFrame = false;
+  let bankNew = null, clipFile = null, clipUrl = '', clipStamp = 0, clipT = 0, clipFromFrame = false;
   const mode = () => document.querySelector('input[name=mode]:checked').value;
   const toggleTools = () => $('#imageTools').classList.toggle('hide', mode() !== 'image');
   document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => { toggleTools(); showPreview(); }));
@@ -46,6 +46,13 @@
     return new Promise((resolve) => { const i = new Image(); i.onload = () => { img = i; resolve(); }; i.onerror = resolve; i.src = src; });
   }
 
+  async function loadSavedBank(p) {
+    try {
+      const meta = await (await fetch('/api/bank.json', { cache: 'no-store' })).json();
+      const sheet = new Image(); sheet.src = '/api/bank.jpg?t=' + Date.now(); await sheet.decode();
+      if (p.bankKey === 'saved') p.setBank(sheet, meta);
+    } catch { /* no saved frames */ }
+  }
   function showPreview() {
     const on = mode() === 'image' && img;
     cv.classList.toggle('hide', !on); $('#empty').classList.toggle('hide', !!on);
@@ -54,7 +61,14 @@
     face.mouthW = Number(els.mouthW.value); face.eyeScale = Number(els.eyeScale.value); face.blink = els.blink.checked;
     if (!puppet) { puppet = new FacePuppet(cv, img, face); if (lib) puppet.setMouthLib(lib.sheet, lib.meta); } else { puppet.img = img; puppet.setFace(face); }
     // video mode: her own video plays while she talks (the new file from this page, else the saved one)
-    const clipSrc = !els.videoMode.checked ? '' : clipFile ? (clipUrl = clipUrl || URL.createObjectURL(clipFile)) : profile.hasClip ? '/api/clip?t=' + (clipStamp = clipStamp || Date.now()) : '';
+    const bankKey = !els.videoMode.checked ? '' : bankNew ? 'new' : profile.hasBank ? 'saved' : '';
+    if (puppet.bankKey !== bankKey) {
+      puppet.bankKey = bankKey;
+      if (bankKey === 'new') puppet.setBank(bankNew.sheet, bankNew.meta);
+      else if (bankKey === 'saved') loadSavedBank(puppet);
+      else puppet.setBank(null, null);
+    }
+    const clipSrc = !els.videoMode.checked || bankKey ? '' : clipFile ? (clipUrl = clipUrl || URL.createObjectURL(clipFile)) : profile.hasClip ? '/api/clip?t=' + (clipStamp = clipStamp || Date.now()) : '';
     if (puppet.clipKey !== clipSrc) { puppet.clipKey = clipSrc; puppet.setClip(clipSrc || null, clipT); }
     placeHandles();
   }
@@ -117,7 +131,7 @@
     try {
       say('Watching the video and learning the mouth shapes. This takes about twice the length of the video.');
       const r = await MouthCap.capture(f, { onProgress: (p, n) => { prog.value = p; say(`Learning mouth shapes... ${n} frames with a face`); } });
-      clipFile = f; clipT = r.neutral.t || 0; clipFromFrame = $('#useFrame').checked; if (clipUrl) URL.revokeObjectURL(clipUrl); clipUrl = '';
+      bankNew = r.bank || null; if (puppet) puppet.bankKey = null; clipFile = f; clipT = r.neutral.t || 0; clipFromFrame = $('#useFrame').checked; if (clipUrl) URL.revokeObjectURL(clipUrl); clipUrl = '';
       lib = { sheet: r.sheet, meta: r.meta }; libChanged = true; libRemoved = false; showSheet(r.sheet);
       if ($('#useFrame').checked) {
         newImageData = r.neutral.canvas.toDataURL('image/jpeg', 0.92);
@@ -209,19 +223,26 @@
         const j = await r.json(); if (!r.ok) throw new Error(j.error);
         libChanged = false;
       } else if (libRemoved) { await fetch('/api/mouths', { method: 'POST', body: JSON.stringify({ remove: true }) }); libRemoved = false; }
-      let hasClip = !!profile.hasClip;
-      if (clipFile && els.videoMode.checked) {
+      let hasClip = !!profile.hasClip, hasBank = !!profile.hasBank;
+      if (els.videoMode.checked && (bankNew || clipFile)) {
         if (!$('#vrights').checked) throw new Error('Tick the box to confirm the video is yours or you have permission.');
         if (!clipFromFrame) throw new Error('Video mode needs her picture to be a frame of the same video: capture again with "Use the calmest frame of the video" ticked.');
-        if (clipFile.size > 12 * 1024 * 1024) throw new Error('The video must be under 12 MB for video mode.');
-        say('Saving the video...');
-        const r = await fetch('/api/clip', { method: 'POST', headers: { 'x-rights': '1' }, body: clipFile });
-        const j = await r.json(); if (!r.ok) throw new Error(j.error);
-        hasClip = true; profile = j; clipFile = null; clipStamp = 0; clipUrl = '';
+        say('Saving the frames from your video...');
+        const up = async (url, body) => { const r = await fetch(url, { method: 'POST', headers: { 'x-rights': '1' }, body }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+        if (bankNew) {
+          const blob = await new Promise((res) => bankNew.sheet.toBlob(res, 'image/jpeg', 0.85));
+          if (!blob) throw new Error('Could not prepare the frames.');
+          await up('/api/bank?part=sheet', blob);
+          profile = await up('/api/bank?part=meta', JSON.stringify(bankNew.meta));
+          hasBank = true; bankNew = null; if (puppet) puppet.bankKey = null;
+        } else {
+          if (clipFile.size > 12 * 1024 * 1024) throw new Error('The video must be under 12 MB for video mode.');
+          profile = await up('/api/clip', clipFile); hasClip = true; clipFile = null; clipStamp = 0; clipUrl = '';
+        }
       }
       const body = {
         name: els.name.value, age: Number(els.age.value), personality: els.personality.value, language: els.language.value, mode: mode(),
-        face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked, videoMode: els.videoMode.checked && hasClip, clipT },
+        face: { ...face, mouthW: Number(els.mouthW.value), eyeScale: Number(els.eyeScale.value), blink: els.blink.checked, videoMode: els.videoMode.checked && (hasClip || hasBank), clipT },
         voice: { pitch: Number(els.pitch.value), rate: Number(els.rate.value), openaiVoice: profile.voice.openaiVoice },
       };
       const r = await fetch('/api/profile', { method: 'POST', body: JSON.stringify(body) });

@@ -140,3 +140,12 @@ A one-click app that runs everything for you: no terminal, no `.env` file.
   overlap at the loop point), so the blinks, mouth and head movement are all real. When she stops it fades back to her still picture,
   which blinks with the video's own eye frames. Trade-off: the mouth is real but does not follow her exact words. Untick it to go back
   to the word-synced mouth shapes. The clip is stored only on this computer (`data/clip.bin`).
+- **Cut from the video (frame bank):** capturing with "Most natural" ticked now cuts the video into a bank of her own frames (a JPEG sheet,
+  up to ~200 frames, smaller and lower detail when the video is long) and measures each one: lip gap, mouth width, eye gap, head
+  position, size, roll and turn (`data/bank.jpg`, `data/bank.json`). While she talks, `public/framebank.js` picks, 24 times a second, the
+  frame whose mouth fits what the word-timing model asks for, with a cost that prefers the next frame of the clip and frames with
+  the same head pose, so the head does not jump; a jump that is needed is faded over 0.1 s. The clip's own blinks are kept out of normal
+  choosing and played whole every 2 to 5 seconds. It can run for any length (the picking never runs out). The mouth is real and matches
+  the syllables, not the exact sounds, so a clip with only a few mouth shapes gives only those shapes: film 20 to 30 seconds of varied talking
+  (wide "ah", "ee", "oo", closed lips) for the best match. A video longer than about 8 seconds is thinned to 200 frames.
+  If no frame bank was saved, the older seamless video loop is used.

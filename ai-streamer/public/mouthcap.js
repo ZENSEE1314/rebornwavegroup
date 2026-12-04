@@ -62,6 +62,25 @@
   // lower = calmer, straighter, mouth shut: the best still picture of her
   function neutralScore(m) { return m.open * 4 + Math.abs(m.angle) * 2 + Math.abs(m.yaw) * 2; }
 
+  // The frames as one picture sheet + what was measured on each (in eye-distances), for re-sequencing while she talks.
+  function buildBank(raw, neutralT, BW, BH) {
+    if (raw.length < 12) return null;
+    const eds = raw.map((r) => r.m.eyeDist).sort((a, b) => a - b), ed0 = eds[eds.length >> 1];
+    const cols = 10, rows = Math.ceil(raw.length / cols);
+    const sheet = document.createElement('canvas'); sheet.width = cols * BW; sheet.height = rows * BH;
+    const g = sheet.getContext('2d');
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    let neutral = 0, nd = Infinity;
+    const frames = raw.map((r, i) => {
+      g.drawImage(r.bc, (i % cols) * BW, Math.floor(i / cols) * BH); r.bc = null;
+      const d = Math.abs(r.t - neutralT); if (d < nd) { nd = d; neutral = i; }
+      const m = r.m;
+      return { o: r3(m.open), w: r3(m.wide), e: r3(m.eyeOpen), x: r3(m.center.x / ed0), y: r3(m.center.y / ed0), l: r3(Math.log(m.eyeDist / ed0)), a: r3(m.angle), yw: r3(m.yaw) };
+    });
+    const span = raw[raw.length - 1].t - raw[0].t;
+    return { sheet, meta: { cw: BW, ch: BH, cols, fps: span > 0 ? Math.min(60, Math.max(8, (raw.length - 1) / span)) : 24, neutral, frames } };
+  }
+
   async function capture(file, { onProgress = () => {}, maxSeconds = 60 } = {}) {
     const url = URL.createObjectURL(file);
     const v = document.createElement('video');
@@ -70,6 +89,11 @@
     const W = v.videoWidth, H = v.videoHeight;
     const frames = [];
     let neutral = null, busy = false, tried = 0;
+    // the bank of frames ("cut from the video"): every frame up to ~200, smaller when the video is long
+    const dur = v.duration || 0, many = dur * 24 > 150;
+    const BW = many ? 288 : 360, BH = Math.round((BW * H) / W / 2) * 2;
+    const keepEvery = dur * 24 > 200 ? dur / 200 : 0;
+    const bankRaw = []; let lastKept = -1;
     const work = document.createElement('canvas'); work.width = W; work.height = H;
     const wctx = work.getContext('2d', { willReadFrequently: true });
     const done = new Promise((resolve) => {
@@ -92,6 +116,12 @@
               eg.translate(EW / 2, EH / 2); eg.rotate(-m.angle);
               const es = EW / (EPW * m.eyeDist); eg.scale(es, es); eg.translate(-m.eyeMid.x, -m.eyeMid.y);
               eg.drawImage(v, 0, 0, W, H);
+              const tNow = meta && meta.mediaTime != null ? meta.mediaTime : v.currentTime;
+              if (lastKept < 0 || tNow - lastKept >= keepEvery - 1e-3) {
+                const bc = document.createElement('canvas'); bc.width = BW; bc.height = BH;
+                bc.getContext('2d').drawImage(v, 0, 0, BW, BH);
+                bankRaw.push({ t: tNow, m, bc }); lastKept = tNow;
+              }
               frames.push({ open: m.open, wide: m.wide, angle: m.angle, yaw: m.yaw, eyeOpen: m.eyeOpen, patch: p, eyePatch: q });
               const sc = neutralScore(m);
               if (!neutral || sc < neutral.score) {
@@ -115,6 +145,7 @@
     await done; v.pause(); URL.revokeObjectURL(url);
     if (frames.length < 8) throw new Error(`Only found a face in ${frames.length} frames. Use a clear, front-facing video of one person.`);
 
+    const bank = buildBank(bankRaw, neutral.t, BW, BH);
     const cells = pickCells(frames);
     const blink = pickBlink(frames);
     const sheet = document.createElement('canvas'); sheet.width = Math.max(COLS * CW, 3 * EW); sheet.height = ROWS * CH + (blink ? EH : 0);
@@ -124,7 +155,7 @@
     const meta = { cw: CW, ch: CH, cols: COLS, rows: ROWS, pw: PW, ph: PH, cells: cells.map((c) => ({ open: +c.open.toFixed(3), wide: +c.wide.toFixed(3) })) };
     if (blink) meta.eyes = { y: ROWS * CH, w: EW, h: EH, pw: EPW, ph: EPH };
     const face = root.FaceFind.fromLandmarks(neutral.pts, neutral.canvas.width, neutral.canvas.height);
-    return { frames: frames.length, blink: !!blink, sheet, meta, neutral: { canvas: neutral.canvas, face, t: neutral.t } };
+    return { frames: frames.length, blink: !!blink, bank, sheet, meta, neutral: { canvas: neutral.canvas, face, t: neutral.t } };
   }
 
   root.MouthCap = { metrics, pickCells, pickBlink, neutralScore, capture, PW, PH, CW, CH, COLS, ROWS };

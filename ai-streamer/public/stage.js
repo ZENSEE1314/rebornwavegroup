@@ -239,7 +239,15 @@
             puppet.setMouthLib(sheet, meta);
           } catch { /* keep the drawn mouth */ }
         }
-        puppet.setClip(profile.hasClip && profile.face.videoMode ? '/api/clip?t=' + Date.now() : null, profile.face.clipT); // her own video while she talks
+        puppet.setBank(null, null); puppet.setClip(null, 0);
+        if (profile.face.videoMode && profile.hasBank) { // frames cut from her video, matched to her words
+          try {
+            const meta = await (await fetch('/api/bank.json', { cache: 'no-store' })).json();
+            const sheet = new Image(); sheet.src = '/api/bank.jpg?t=' + Date.now(); await sheet.decode();
+            puppet.setBank(sheet, meta);
+          } catch { /* fall back to the clip below */ }
+        }
+        if (!puppet.bank && profile.hasClip && profile.face.videoMode) puppet.setClip('/api/clip?t=' + Date.now(), profile.face.clipT); // her own video while she talks
         photo.style.display = 'block'; svg.style.display = 'none'; document.body.classList.add('photo');
       };
       img.src = '/api/face?t=' + Date.now();

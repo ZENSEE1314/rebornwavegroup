@@ -46,6 +46,11 @@
       this.vidA = 0;
       if (url && window.VideoLoop) this.vid = new VideoLoop(url, startT || 0);
     }
+    // "Cut from the video": a bank of her own frames, re-sequenced to the words while she talks (see framebank.js)
+    setBank(sheet, meta) {
+      this.bank = null; this.vidA = 0;
+      if (sheet && meta && window.FrameBank) this.bank = { sheet, meta, player: new FrameBank.FrameBankPlayer(FrameBank.prepare(meta)) };
+    }
     // Real mouth shapes captured from a video (see mouthcap.js). sheet: image, meta: {cw,ch,cols,rows,pw,ph,cells}
     setMouthLib(sheet, meta) {
       this.libSrc = sheet && meta ? { sheet, meta } : null;
@@ -200,7 +205,17 @@
       ctx.save(); ctx.translate(mm.dx, mm.dy);
       this.drawMouth(s.open || 0, s.wide || 0);
       ctx.restore();
-      if (this.vid) { // her own video, faded in while she talks and out when she stops
+      if (this.bank) { // frames cut from her video, chosen to fit what she is saying
+        const dt = Math.min(0.1, (now - (this.lastT || now)) / 1000);
+        const want = s.talking ? 1 : 0, P = this.bank.player;
+        this.vidA = Math.min(1, Math.max(0, (this.vidA || 0) + (want ? dt : -dt) / 0.3));
+        if (want && !P.active) P.start(now);
+        if (P.active) {
+          P.update(now, Math.min(1, Math.max(0, s.open || 0) / 0.6) * 0.9, (Math.max(-1, Math.min(1, s.wide || 0)) + 1) / 2);
+          P.draw(ctx, this.bank.sheet, this.bank.meta, W, H, this.vidA);
+          if (!want && this.vidA <= 0) P.stop();
+        }
+      } else if (this.vid) { // her own video, faded in while she talks and out when she stops
         const dt = Math.min(0.1, (now - (this.lastT || now)) / 1000);
         const want = s.talking ? 1 : 0;
         this.vidA = Math.min(1, Math.max(0, (this.vidA || 0) + (want ? dt : -dt) / 0.3));
