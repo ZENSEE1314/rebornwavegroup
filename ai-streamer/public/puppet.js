@@ -157,18 +157,21 @@
     }
     drawRealMouth(open, wide) {
       const { ctx, mx, my } = this, { cells, pw, ph } = this.lib;
-      const to = Math.max(0, Math.min(1, open)), tw = (Math.max(-1, Math.min(1, wide)) + 1) / 2;
+      const to = Math.min(1, Math.max(0, open) / 0.6) * 0.9, tw = (Math.max(-1, Math.min(1, wide)) + 1) / 2;
       const ds = cells.map((c, i) => ({ i, d: (c.open - to) ** 2 * 4 + (c.wide - tw) ** 2 })).sort((a, b) => a.d - b.d);
       const [a, b] = ds; // blend the two nearest real mouths so it never snaps
       ctx.save(); ctx.translate(mx, my); ctx.rotate(this.angle);
-      ctx.globalAlpha = 1; ctx.drawImage(cells[b.i].cv, -pw / 2, -ph / 2, pw, ph);
-      ctx.globalAlpha = a.d + b.d > 0 ? b.d / (a.d + b.d) : 1; ctx.drawImage(cells[a.i].cv, -pw / 2, -ph / 2, pw, ph);
+      const r = a.d + b.d > 0 ? a.d / (a.d + b.d) : 0;
+      const sm = Math.min(1, Math.max(0, (r - 0.3) / 0.2)); // mostly the nearest real mouth; fade only near the middle of two
+      ctx.globalAlpha = 1; ctx.drawImage(cells[a.i].cv, -pw / 2, -ph / 2, pw, ph);
+      if (sm > 0) { ctx.globalAlpha = sm * 0.5; ctx.drawImage(cells[b.i].cv, -pw / 2, -ph / 2, pw, ph); }
+      ctx.globalAlpha = 1;
       ctx.restore();
     }
     drawMouth(open, wide) {
       if (this.lib) return this.drawRealMouth(open, wide);
       const { ctx, mx, my, mw, band } = this;
-      const d = open * mw * 0.85;
+      const d = open * mw * 0.9;
       if (d < 1.2) return;
       const shape = 0.78 + 0.32 * ((wide + 1) / 2);           // round -> narrow, wide -> broad
       const rx = mw * 0.42 * shape * (1 + open * 0.06);

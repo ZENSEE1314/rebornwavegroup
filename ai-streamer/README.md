@@ -105,7 +105,7 @@ She is portrait (9:16), made for phone live streams.
 
 - Her answers are spoken and captioned on the stream; they are not typed back into TikTok's chat
   (TikTok has no public API for that).
-- Browser-voice lip sync follows the letters of the text, not the sound, so it can drift a little;
+- Browser-voice lip sync follows the syllables of the text (about 4-5 openings a second, re-synced on each spoken word), not the sound, so it can drift a little;
   the OpenAI voice is exact. The server voice has not been run against a real key yet.
 - The face finder expects one clear, mostly front-facing face with a closed mouth; it warns when the
   mouth is open in the picture.
