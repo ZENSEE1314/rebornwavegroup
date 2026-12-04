@@ -107,7 +107,7 @@ export function buildPersona(template, p) {
     .replaceAll('{personality}', p.personality).replaceAll('{languageRule}', languageRule);
 }
 
-export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.log, getProfile = () => ({ name: 'Mei', age: 21, personality: '', language: 'auto' }) } = {}) {
+export function createBrain({ apiKey, model = 'claude-haiku-5-5', llm = null, log = console.log, getProfile = () => ({ name: 'Mei', age: 21, personality: '', language: 'auto' }) } = {}) {
   const template = fs.readFileSync(path.join(here, 'persona.md'), 'utf8');
   const extra = process.env.STREAM_TOPIC ? `\nTonight's stream topic: ${process.env.STREAM_TOPIC}\n` : '';
   const history = [];
@@ -134,23 +134,31 @@ export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.
     }
   }
 
+  // Any OpenAI-compatible chat endpoint (free LLM services, Groq, OpenRouter, Ollama ...): POST {baseUrl}/chat/completions
+  async function askCompatible(system) {
+    const r = await fetch(llm.baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(llm.apiKey ? { authorization: 'Bearer ' + llm.apiKey } : {}) },
+      body: JSON.stringify({ model: llm.model, max_tokens: 220, temperature: 0.8, messages: [{ role: 'system', content: system }, ...history] }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 160)}`);
+    const j = await r.json();
+    return String(j.choices?.[0]?.message?.content ?? '');
+  }
+
   async function reply(ev) {
     const lang = ev.lang || detectLang(ev.text || ev.user || '');
-    const c = await getClient();
+    const c = llm ? null : await getClient();
     const prof = getProfile();
     const forced = prof.language && prof.language !== 'auto' ? prof.language : lang;
     const evx = { ...ev, lang: forced, me: prof.name, age: prof.age };
-    if (!c) return offlineReply(evx);
+    if (!c && !llm) return offlineReply(evx);
     try {
       history.push({ role: 'user', content: describe(ev) });
       while (history.length > 12) history.shift();
-      const res = await c.messages.create({
-        model,
-        max_tokens: 220,
-        system: buildPersona(template, getProfile()) + extra,
-        messages: history,
-      });
-      const raw = res.content.map((b) => b.text || '').join('');
+      const system = buildPersona(template, getProfile()) + extra;
+      const raw = llm ? await askCompatible(system) : (await c.messages.create({ model, max_tokens: 220, system, messages: history })).content.map((b) => b.text || '').join('');
       const out = cleanReply(raw, lang);
       if (!out) throw new Error('empty reply');
       history.push({ role: 'assistant', content: JSON.stringify({ reply: out.text, emotion: out.emotion, lang: out.lang }) });
@@ -158,9 +166,9 @@ export function createBrain({ apiKey, model = 'claude-haiku-5-5', log = console.
       return out;
     } catch (e) {
       history.pop();
-      log('[brain] Claude failed, using the built-in script:', e.message);
+      log(`[brain] ${llm ? 'the AI service' : 'Claude'} failed, using the built-in script:`, e.message);
       return offlineReply(evx);
     }
   }
-  return { reply, reset, hasModel: !!apiKey };
+  return { reply, reset, hasModel: !!apiKey || !!llm, provider: llm ? 'compatible' : apiKey ? 'claude' : 'script' };
 }

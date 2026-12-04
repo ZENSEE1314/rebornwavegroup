@@ -131,3 +131,7 @@ A one-click app that runs everything for you: no terminal, no `.env` file.
 - Her face, mouths and settings live in the user's app-data folder (`%APPDATA%\Mei Studio\mei-data`), so an update never wipes them.
 - TikTok chat is read through the unofficial `tiktok-live-connector`: it can break when TikTok changes, and it only
   connects while the account is live. It does not send anything to TikTok; her voice reaches viewers through the capture.
+- **Free / other AI service:** in the Studio window (or `.env`: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`) she can use any
+  OpenAI-compatible service (`POST {address}/chat/completions`), for example a free LLM site, Groq, OpenRouter or a local Ollama.
+  When it is set it is used instead of Claude; if the service fails she falls back to the built-in script. Free services are
+  often slow or rate-limited, so a reply can take a few seconds.

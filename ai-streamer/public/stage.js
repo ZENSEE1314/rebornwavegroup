@@ -130,8 +130,11 @@
   function voiceFor(lang) {
     if (!synth) return null;
     const vs = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith(LANG_TAG[lang] || 'en'));
-    return vs.find((v) => FEMALE.test(v.name)) || vs[0] || null;
+    // no voice for that language (common on a fresh Windows): use any voice rather than staying silent
+    const any = synth.getVoices();
+    return vs.find((v) => FEMALE.test(v.name)) || vs[0] || any.find((v) => /^en/i.test(v.lang)) || any[0] || null;
   }
+  window.__stageState = () => ({ started, voices: synth ? synth.getVoices().length : 0 });
 
   // ---------- say ----------
   const caption = $('#caption'), captionText = $('#captionText');

@@ -22,7 +22,8 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 let profile = loadProfile();
 applySettings();
 let OPENAI_KEY = '', brain = null;
-const makeBrain = () => createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log, getProfile: () => profile });
+const llmFromEnv = () => (process.env.LLM_BASE_URL && process.env.LLM_MODEL ? { baseUrl: process.env.LLM_BASE_URL, apiKey: process.env.LLM_API_KEY || '', model: process.env.LLM_MODEL } : null);
+const makeBrain = () => createBrain({ llm: llmFromEnv(), apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.MEI_MODEL || undefined, log, getProfile: () => profile });
 OPENAI_KEY = process.env.OPENAI_API_KEY || ''; brain = makeBrain();
 const link = { tiktok: 'off', twitch: 'off' }; let tiktokSrc = null, twitchSrc = null;
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
@@ -61,7 +62,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.pathname === '/status') return json(res, 200, { queue: queue.length, speaking, model: brain.hasModel, tts: !!OPENAI_KEY, clients: wss.clients.size, tiktok: link.tiktok, twitch: link.twitch });
+  if (url.pathname === '/status') return json(res, 200, { queue: queue.length, speaking, model: brain.hasModel, provider: brain.provider, tts: !!OPENAI_KEY, clients: wss.clients.size, tiktok: link.tiktok, twitch: link.twitch });
   if (url.pathname === '/api/settings' && req.method === 'GET') {
     if (!isLocal(req)) return json(res, 403, { error: 'Settings can only be changed from the computer running Mei.' });
     return json(res, 200, publicSettings());
@@ -242,5 +243,5 @@ server.listen(PORT, () => {
   log(`Mei is ready: stage http://localhost:${PORT}/   test chat http://localhost:${PORT}/control.html`);
   log(OPENAI_KEY ? 'Voice: OpenAI speech (lip sync follows the real audio)' : 'Voice: browser voices (lip sync follows the words)');
   log(`Host: ${profile.name}, ${profile.age}  setup http://localhost:${PORT}/setup.html`);
-  log(brain.hasModel ? `Brain: Claude (${process.env.MEI_MODEL || 'claude-haiku-5-5'})` : 'Brain: built-in script (set ANTHROPIC_API_KEY for real conversation)');
+  log(brain.provider === 'compatible' ? `Brain: ${process.env.LLM_MODEL} at ${process.env.LLM_BASE_URL}` : brain.hasModel ? `Brain: Claude (${process.env.MEI_MODEL || 'claude-haiku-5-5'})` : 'Brain: built-in script (set ANTHROPIC_API_KEY for real conversation)');
 });

@@ -8,6 +8,7 @@ const FILE = () => path.join(DATA_DIR, 'settings.json');
 const FIELDS = {
   tiktokUser: { env: 'TIKTOK_USER', max: 40 }, twitchChannel: { env: 'TWITCH_CHANNEL', max: 40 },
   anthropicApiKey: { env: 'ANTHROPIC_API_KEY', max: 200, secret: true }, openaiApiKey: { env: 'OPENAI_API_KEY', max: 200, secret: true },
+  llmBaseUrl: { env: 'LLM_BASE_URL', max: 200 }, llmApiKey: { env: 'LLM_API_KEY', max: 300, secret: true }, llmModel: { env: 'LLM_MODEL', max: 100 },
   topic: { env: 'STREAM_TOPIC', max: 200 }, blockedWords: { env: 'BLOCKED_WORDS', max: 500 },
 };
 const startEnv = Object.fromEntries(Object.values(FIELDS).map((f) => [f.env, process.env[f.env] || '']));
@@ -17,6 +18,7 @@ export function loadSettings() {
 }
 const clean = (k, v) => {
   const f = FIELDS[k]; let s = String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, f.max);
+  if (k === 'llmBaseUrl' && s && !/^https?:\/\/[^\s]+$/i.test(s)) throw new Error('The AI service address must start with http:// or https://');
   if (k === 'tiktokUser' || k === 'twitchChannel') s = s.replace(/^.*(tiktok\.com\/|twitch\.tv\/)/i, '').replace(/^[@#]+/, '').replace(/[/?&#].*$/, '').replace(/[^\w.]/g, '');
   return s;
 };

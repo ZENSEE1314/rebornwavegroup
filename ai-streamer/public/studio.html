@@ -41,7 +41,7 @@ iframe.chat{width:100%;height:330px;border:2px solid var(--plum);border-radius:.
   </div>
 </header>
 <main>
-  <aside><div class="preview"><iframe id="pv" title="Stage preview (silent)" src="/?preview=1&chat=0"></iframe></div></aside>
+  <aside><div class="preview"><iframe id="pv" title="Stage preview" allow="autoplay"></iframe></div></aside>
   <section>
     <div class="card">
       <h2><b>1</b>Her face, name and voice</h2>
@@ -54,6 +54,11 @@ iframe.chat{width:100%;height:330px;border:2px solid var(--plum);border-radius:.
         <label>TikTok username <small>Your own account, without the @. She reads the chat of your live when you are live.</small>
           <input type="text" id="tiktokUser" placeholder="yourname" autocomplete="off"></label>
         <label>Twitch channel <small>Optional.</small><input type="text" id="twitchChannel" autocomplete="off"></label>
+        <label>Free / other AI service address <small id="hLlm">Any OpenAI-compatible service, e.g. https://api.example.com/v1. If set, she uses it instead of Claude.</small>
+          <input type="text" id="llmBaseUrl" placeholder="https://.../v1" autocomplete="off"></label>
+        <label>Its model name <small>Exactly as the service lists it.</small><input type="text" id="llmModel" autocomplete="off"></label>
+        <label>Its API key <small id="hLlmKey">Leave empty if the service needs none.</small>
+          <input type="password" id="llmApiKey" placeholder="paste to set or replace" autocomplete="off"></label>
         <label>Claude key <small id="hAnt">For real conversation. Without it she answers from a simple built-in script.</small>
           <input type="password" id="anthropicApiKey" placeholder="paste to set or replace" autocomplete="off"></label>
         <label>OpenAI key <small id="hOai">Optional. A nicer voice than the computer's voices.</small>
@@ -73,6 +78,7 @@ iframe.chat{width:100%;height:330px;border:2px solid var(--plum);border-radius:.
         <li>Add <b>desktop audio</b> as a source, so your viewers hear her voice.</li>
         <li>Check the voice in the stage window (press its wake button once if it asks), then go live.</li>
       </ol>
+      <p class="note">Until the stage window is open, the picture on the left speaks (the app only). In a normal browser, open the stage window to hear her.</p>
       <p class="note">Keep the stage window open (it can sit behind other windows on most setups, but do not minimise it).
       "Stage with no background" shows only her, for a chroma key or your own background.</p>
     </div>
@@ -89,18 +95,19 @@ const pill = (id, text, state) => { const e = $(id); e.className = 'pill ' + (st
 async function loadSettings() {
   try {
     const s = await (await fetch('/api/settings', { cache: 'no-store' })).json();
-    for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords']) $('#' + k).value = s[k] || '';
+    for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords', 'llmBaseUrl', 'llmModel']) $('#' + k).value = s[k] || '';
     if (s.hasAnthropicApiKey) $('#hAnt').textContent = 'A key is saved. Paste a new one to replace it.';
+    if (s.hasLlmApiKey) $('#hLlmKey').textContent = 'A key is saved. Paste a new one to replace it.';
     if (s.hasOpenaiApiKey) $('#hOai').textContent = 'A key is saved. Paste a new one to replace it.';
   } catch { say('Settings can only be changed on the computer that runs Mei.', 'bad'); }
 }
 $('#f').onsubmit = async (e) => {
   e.preventDefault(); say('Saving...');
-  const body = {}; for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords', 'anthropicApiKey', 'openaiApiKey']) body[k] = $('#' + k).value;
+  const body = {}; for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords', 'llmBaseUrl', 'llmModel', 'llmApiKey', 'anthropicApiKey', 'openaiApiKey']) body[k] = $('#' + k).value;
   try {
     const r = await fetch('/api/settings', { method: 'POST', body: JSON.stringify(body) });
     const j = await r.json(); if (!r.ok) throw new Error(j.error);
-    $('#anthropicApiKey').value = $('#openaiApiKey').value = ''; await loadSettings();
+    $('#anthropicApiKey').value = $('#openaiApiKey').value = $('#llmApiKey').value = ''; await loadSettings();
     say('Saved. ' + (body.tiktokUser ? 'Linking to TikTok now. She reads chat once you are live.' : 'Add your TikTok username to read your live chat.'), 'good');
     status();
   } catch (err) { say(err.message || 'Could not save.', 'bad'); }
@@ -116,12 +123,22 @@ async function status() {
     const s = await (await fetch('/status', { cache: 'no-store' })).json();
     const t = { live: ['TikTok: connected, reading chat', 'on'], connecting: ['TikTok: connecting...', 'wait'], waiting: ['TikTok: waiting for your live to start', 'wait'], off: ['TikTok: not linked', ''] }[s.tiktok] || ['TikTok', ''];
     pill('#pTik', t[0], t[1]);
-    pill('#pBrain', s.model ? 'Brain: Claude' : 'Brain: simple script', s.model ? 'on' : 'wait');
+    pill('#pBrain', s.provider === 'compatible' ? 'Brain: your AI service' : s.model ? 'Brain: Claude' : 'Brain: simple script', s.model ? 'on' : 'wait');
     pill('#pVoice', s.tts ? 'Voice: OpenAI' : 'Voice: computer voice', 'on');
     const open = Math.max(0, (s.clients || 0) - 1); // the preview on this page is one of them
     pill('#pStage', open ? 'Stage: open' : 'Stage: not open yet', open ? 'on' : 'wait');
+    if (window.meiStudio) { // switch only after two polls agree, so the preview reloading does not flip it back
+      const want = !open; if (want === lastWant) { if (++same >= 2) setPreview(want); } else { lastWant = want; same = 1; }
+    }
   } catch { pill('#pTik', 'Server not reachable', 'wait'); }
 }
+// In the app the preview talks (so the test chat has a voice at once); once the real Mei Stage window is open it goes silent, so she is never heard twice.
+let pvMode = '', lastWant = null, same = 0;
+function setPreview(talk) {
+  const mode = talk ? 'talk' : 'mute'; if (mode === pvMode) return; pvMode = mode;
+  $('#pv').src = talk ? '/?preview=1&chat=0&autostart=1' : '/?preview=1&chat=0';
+}
+setPreview(!!window.meiStudio);
 loadSettings(); status(); setInterval(status, 3000);
 </script>
 </body></html>
