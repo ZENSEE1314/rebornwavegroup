@@ -257,8 +257,15 @@ function SongSystem() {
   });
   const qi = useSongQueueInfo();
   // The server decides whether the table was scanned: a copy of "not checked in" kept on the phone must never stop a request from being sent.
-  const ask = (x: any) => req.mutate(x);
-  const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={req.isPending} />;
+  // Only the song being sent is locked (not every button), so a member can pick the next song while the first is still going through on a slow line.
+  const [sending, setSending] = useState<string[]>([]);
+  const keyOf = (x: any) => String(x.karaokeCode || x.code || x.id || `${x.title}-${x.artist}`);
+  const ask = (x: any) => {
+    const k = keyOf(x);
+    setSending((l) => (l.includes(k) ? l : [...l, k]));
+    req.mutate(x, { onSettled: () => setSending((l) => l.filter((v) => v !== k)) });
+  };
+  const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={sending.includes(keyOf(x))} />;
 
   return (
     <div>
@@ -288,7 +295,7 @@ function SongSystem() {
           {songsAnswer && songPage < songsAnswer.maxPage && <button onClick={() => setSongPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
         </>
       ) : isOffline ? (
-        <div className="space-y-2">{library.slice(0, LIBRARY_SHOWN).map((x) => <SongRow key={x.id} s={x} onRequest={ask} pending={req.isPending} />)}</div>
+        <div className="space-y-2">{library.slice(0, LIBRARY_SHOWN).map((x) => <SongRow key={x.id} s={x} onRequest={ask} pending={sending.includes(keyOf(x))} />)}</div>
       ) : (
         <>
           <p className="mb-3 text-xs text-white/40">{t("vn.song.singersHint")}</p>
