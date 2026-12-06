@@ -1003,7 +1003,7 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.red.empty': { en: "No prizes waiting to be redeemed right now.", zh: "目前没有待兑换的奖品。", id: "Tidak ada hadiah yang menunggu ditukar saat ini." },
   'admin.pill.title': { en: "Grant revival pill", zh: "发放复活药", id: "Berikan pil kebangkitan" },
   'admin.pill.hint': { en: "After a member spends 300,000 RP, grant them a pill to revive/extend their pet 15 days. Enter their user ID (from their profile).", zh: "会员消费满 300,000 RP 后，可发放一颗复活药，让宠物复活/延长 15 天。请输入其用户 ID（在个人资料中）。", id: "Setelah anggota belanja 300.000 RP, berikan pil untuk menghidupkan/memperpanjang peliharaan 15 hari. Masukkan ID penggunanya (dari profil)." },
-  'admin.pill.userId': { en: "user id", zh: "用户 ID", id: "ID pengguna" },
+  'admin.pill.userId': { en: "Type a name, username or user id", zh: "输入姓名、用户名或用户 ID", id: "Ketik nama, username, atau ID pengguna" },
   'admin.pill.grant': { en: "Grant pill", zh: "发放复活药", id: "Berikan pil" },
   'admin.faq.newQ': { en: "New question", zh: "新问题", id: "Pertanyaan baru" },
   'admin.faq.answer': { en: "Answer", zh: "答案", id: "Jawaban" },

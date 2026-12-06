@@ -1,4 +1,5 @@
 import { EditKeptBottle } from "@/components/EditKeptBottle";
+import { MemberSearchBox, type MemberMatch } from "@/components/MemberSearchBox";
 import { printBottleSlip } from "@/lib/receipt";
 import { savedReceiptMeta } from "@/lib/offline-sales";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
@@ -1799,10 +1800,12 @@ function PetLook() {
 function Pills() {
   const { toast } = useToast();
   const { t } = useTranslation();
-  const [userId, setUserId] = useState("");
+  const [typed, setTyped] = useState("");
+  const [member, setMember] = useState<MemberMatch | null>(null);
+  const userId = member ? member.id : typed;
   const grant = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reborn/admin/grant-pill", { userId: userId.trim() }).then((r) => r.json()),
-    onSuccess: (d) => { toast({ title: d.message }); setUserId(""); },
+    onSuccess: (d) => { toast({ title: d.message }); setTyped(""); setMember(null); },
     onError: (e: any) => toast({ title: t("admin.c.failed"), description: e.message, variant: "destructive" }),
   });
   return (
@@ -1810,7 +1813,7 @@ function Pills() {
       <h3 className="font-bold mb-2 flex items-center gap-2"><Pill className="w-4 h-4 text-rose-400" /> {t("admin.pill.title")}</h3>
       <p className="text-sm text-white/60 mb-3">{t("admin.pill.hint")}</p>
       <div className="flex gap-2">
-        <input value={userId} onChange={(e) => setUserId(e.target.value)} placeholder={t("admin.pill.userId")} className={inp + " flex-1"} />
+        <MemberSearchBox value={member ? member.name : typed} onChange={(text) => { setMember(null); setTyped(text); }} onPick={setMember} picked={!!member} placeholder={t("admin.pill.userId")} className={inp} />
         <button onClick={() => grant.mutate()} disabled={!userId.trim()} className={btn}>{t("admin.pill.grant")}</button>
       </div>
     </Card>
