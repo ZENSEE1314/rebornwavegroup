@@ -129,7 +129,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
         <div className="space-y-3 border-t border-white/10 p-3">
           <div>
             <p className="text-xs text-white/60">{data.hasId ? t("admin.ctr.idDone", { d: date(data.idUploadedAt) }) : t("admin.ctr.noId")}{data.idNumber ? ` · ${data.idNumber}` : ""}</p>
-            <label className="mt-1 ml-2 inline-block cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-xs font-bold">{uploadId.isPending ? t("admin.ctr.uploading") : t("admin.ctr.uploadFor")}<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) uploadId.mutate(file); e.target.value = ""; }} /></label>
+            <label className="mt-1 ml-2 inline-block cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-xs font-bold">{uploadId.isPending ? t("admin.ctr.uploading") : t("admin.ctr.uploadFor")}<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) uploadId.mutate(file); e.target.value = ""; }} /></label>
             {data.hasId && <button type="button" onClick={() => (idImage ? setIdImage(null) : viewId.mutate())} className="mt-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold">{idImage ? t("admin.ctr.hideId") : t("admin.ctr.viewId")}</button>}
             {idImage && <img src={idImage} alt="" className="mt-2 max-h-72 rounded-lg" />}
           </div>

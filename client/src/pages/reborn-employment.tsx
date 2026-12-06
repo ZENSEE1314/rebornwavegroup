@@ -91,7 +91,7 @@ export default function RebornEmployment() {
           <>
             <label className="block rounded-xl border border-dashed border-white/25 p-3 text-center text-sm text-white/70">
               {photo ? <img src={photo} alt="" className="mx-auto max-h-48 rounded-lg" /> : (data?.hasId ? t("emp.idReplace") : t("emp.idPick"))}
-              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
             </label>
             <input value={idNumber} onChange={(e) => setIdNumber(e.target.value)} maxLength={60} placeholder={t("emp.idNumber")} className="mt-2 w-full rounded-xl bg-white/10 px-3 py-2.5 text-sm" />
             <button onClick={() => upload.mutate()} disabled={!photo || upload.isPending} className="mt-2 w-full rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black disabled:opacity-40">{t("emp.idUpload")}</button>
