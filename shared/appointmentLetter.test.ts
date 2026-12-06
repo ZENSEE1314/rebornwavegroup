@@ -40,3 +40,13 @@ test("should keep the plain contract free of a status clause when there is no pr
 test("should put the probation in the plain contract when there is one", () => {
   assert.match(buildContractText("en", { ...FIELDS, probationMonths: 2 }).clauses.map((c) => c.heading).join("|"), /Probation/);
 });
+const clausesOf = (l: { clauses: { heading: string; body: string }[] }) => l.clauses.map((c) => c.heading + ": " + c.body).join("\n");
+test("should let the company end the letter's employment without notice for breaking its rules", () => assert.match(clausesOf(buildAppointmentText("en", FIELDS, "ID")), /does not follow the Company's rules[\s\S]*without notice[\s\S]*Indonesia/));
+test("should make MC and leave unpaid during probation, in line with the country's law", () => assert.match(clausesOf(buildAppointmentText("en", { ...FIELDS, probationMonths: 3 }, "ID")), /Leave during probation: During probation, medical leave \(MC\)[^\n]*unpaid[^\n]*Indonesia/));
+test("should not talk about unpaid probation leave for a confirmed staff member", () => assert.doesNotMatch(clausesOf(buildAppointmentText("en", FIELDS, "ID")), /Leave during probation/));
+test("should carry both rules in the plain contract too", () => {
+  const text = clausesOf(buildContractText("id", { ...FIELDS, probationMonths: 3, countryCode: "ID" }));
+  assert.match(text, /Pelanggaran aturan Perusahaan[\s\S]*tanpa pemberitahuan/);
+  assert.match(text, /Cuti selama masa percobaan[\s\S]*tidak dibayar/);
+});
+test("should write the breach rule in Chinese", () => assert.match(clausesOf(buildAppointmentText("zh", FIELDS, "ID")), /无需提前通知/));

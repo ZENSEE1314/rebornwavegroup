@@ -3,6 +3,8 @@
 // signs it in the app, the admin approves it, and the PDF is e-mailed to both. This is a general template: a company should have a
 // lawyer check the wording for its own country.
 import { probationClause } from "./probation";
+import { breachClause, probationLeaveClause } from "./companyRules";
+import { lawPhrase } from "./appointmentLetter";
 
 export type ContractLang = "en" | "zh" | "id";
 export const CONTRACT_LANGS: ContractLang[] = ["en", "zh", "id"];
@@ -27,6 +29,8 @@ export interface ContractFields {
   /** The duties, one per line (written by the AI from the admin's job scope, or the admin's own lines). */
   jobScope?: string;
   idNumber: string;
+  /** The company's country code (SG, ID, MY…): the law the contract's rules follow. */
+  countryCode?: string;
   /** 0 = confirmed full-time staff; more = months of probation from the start date. */
   probationMonths?: number;
 }
@@ -99,6 +103,9 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   clauses.push({ heading: t.role, body: fill(t.roleBody, { job: f.jobTitle || "—", type, start: f.startDate || "—" }) });
   const probation = probationClause(lang, f, false);
   if (probation) clauses.push(probation);
+  const law = lawPhrase(lang, f.countryCode || "");
+  const probationLeave = probationLeaveClause(lang, law, f.probationMonths);
+  if (probationLeave) clauses.push(probationLeave);
   if (f.jobScope?.trim()) clauses.push({ heading: t.scope, body: f.jobScope.trim() });
   if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
   else clauses.push({ heading: t.paySalary, body: fill(t.paySalaryBody, { amount: f.baseSalary }) });
@@ -110,5 +117,6 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   clauses.push({ heading: t.id, body: fill(t.idBody, { idno: f.idNumber ? ` ID: ${f.idNumber}.` : "" }) });
   if (f.extraTerms.trim()) clauses.push({ heading: t.extra, body: f.extraTerms.trim() });
   clauses.push({ heading: t.end, body: t.endBody });
+  clauses.push(breachClause(lang, law));
   return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName }), clauses, closing: t.closing };
 }

@@ -85,7 +85,10 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form]);
-  const send = useMutation({ mutationFn: () => post("send", f), onSuccess: (d: any) => { toast({ title: d.message }); setForm(null); refresh(); }, onError: fail });
+  const [preview, setPreview] = useState<any>(null);
+  useEffect(() => setPreview(null), [form]);
+  const showPreview = useMutation({ mutationFn: () => post("preview", f), onSuccess: (d: any) => setPreview(d.text), onError: fail });
+  const send = useMutation({ mutationFn: () => post("send", f), onSuccess: (d: any) => { toast({ title: d.message }); setForm(null); setPreview(null); refresh(); }, onError: fail });
   const approve = useMutation({
     mutationFn: () => post("approve"),
     onSuccess: (d: any) => {
@@ -147,7 +150,22 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
                 {chosen && <button type="button" onClick={() => saveScope.mutate()} disabled={saveScope.isPending} className="mt-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold disabled:opacity-40">{scopes[String(chosen.id)] ? t("admin.ctr.saveScopeUpdate", { job: chosen.name }) : t("admin.ctr.saveScope", { job: chosen.name })}</button>}</label>
               <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.extra")}<textarea value={f.extraTerms} rows={3} maxLength={4000} onChange={(e) => set({ extraTerms: e.target.value })} placeholder={t("admin.ctr.extraPh")} className={inp + " w-full"} /></label>
               <p className="col-span-2 text-[11px] text-white/40">{t("admin.ctr.fromPayroll")}{draftSaved ? ` · ✓ ${t("admin.ctr.draftSaved")}` : ""}</p>
-              <button type="button" onClick={() => send.mutate()} disabled={!f.jobTitle.trim() || send.isPending} className="col-span-2 rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black disabled:opacity-40">{status === "none" ? t("admin.ctr.send") : t("admin.ctr.resend")}</button>
+              {!preview && <button type="button" onClick={() => showPreview.mutate()} disabled={!f.jobTitle.trim() || showPreview.isPending} className="col-span-2 rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black disabled:opacity-40">{showPreview.isPending ? "…" : t("admin.ctr.preview")}</button>}
+              {preview && (
+                <div className="col-span-2 space-y-2">
+                  <p className="text-[11px] font-bold text-amber-200">{t("admin.ctr.previewNote")}</p>
+                  <div className="max-h-80 overflow-auto rounded-xl bg-white/5 p-3 text-xs space-y-1.5">
+                    <p className="font-bold">{preview.title}</p>
+                    <p className="whitespace-pre-line">{preview.intro}</p>
+                    {preview.clauses.map((c: any, i: number) => <div key={i}><p className="font-semibold">{i + 1}. {c.heading}</p><p className="text-white/70 whitespace-pre-line">{c.body}</p></div>)}
+                    <p className="pt-1 text-white/60">{preview.closing}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setPreview(null)} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("admin.ctr.previewEdit")}</button>
+              <button type="button" onClick={() => send.mutate()} disabled={!f.jobTitle.trim() || send.isPending} className="flex-1 rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black disabled:opacity-40">{status === "none" ? t("admin.ctr.send") : t("admin.ctr.resend")}</button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

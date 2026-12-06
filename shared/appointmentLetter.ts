@@ -3,6 +3,7 @@
 // general wording), in the language chosen (the staff member's own language by default). A general template: have a lawyer check it for the country.
 import { countryOf } from "./countries";
 import { probationClause } from "./probation";
+import { breachClause, probationLeaveClause } from "./companyRules";
 import type { ContractFields, ContractLang, ContractText } from "./staffContract";
 
 // The letter's own language for a country: Indonesia writes in Bahasa Indonesia, the Chinese-speaking places in 中文, everywhere else in English.
@@ -111,18 +112,29 @@ const T = {
 
 const fill = (text: string, values: Record<string, string | number>) => Object.keys(values).reduce((out, key) => out.split(`{${key}}`).join(String(values[key])), text);
 
+// "the law that applies" as a phrase for the country: the clauses of the contract and the letter say they follow it.
+export function lawPhrase(lang: ContractLang, countryCode: string): string {
+  const country = countryOf(countryCode);
+  const rules = RULES[country.code];
+  if (rules) return rules.law[lang];
+  const name = country.name[lang];
+  return { en: `the labour law of ${name}`, zh: `${name}的劳动法律`, id: `hukum ketenagakerjaan ${name}` }[lang];
+}
+
 export function buildAppointmentText(lang: ContractLang, f: ContractFields, countryCode: string): ContractText {
   const t = T[lang];
   const country = countryOf(countryCode);
   const countryName = country.name[lang];
   const rules = RULES[country.code];
-  const law = rules ? rules.law[lang] : { en: `the labour law of ${countryName}`, zh: `${countryName}的劳动法律`, id: `hukum ketenagakerjaan ${countryName}` }[lang];
+  const law = lawPhrase(lang, countryCode);
   const typeWords = country.code === "ID" ? t.idTypes : t.types;
   const type = (typeWords as Record<string, string>)[f.employmentType] || typeWords.full_time;
   const clauses: { heading: string; body: string }[] = [];
   clauses.push({ heading: t.appoint, body: fill(t.appointBody, { job: f.jobTitle || "—", type, start: f.startDate || "—" }) });
   const probation = probationClause(lang, f);
   if (probation) clauses.push(probation);
+  const probationLeave = probationLeaveClause(lang, law, f.probationMonths);
+  if (probationLeave) clauses.push(probationLeave);
   if (f.jobScope?.trim()) clauses.push({ heading: t.scope, body: f.jobScope.trim() });
   if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
   else clauses.push({ heading: t.paySalary, body: fill(t.paySalaryBody, { amount: f.baseSalary }) });
@@ -135,6 +147,7 @@ export function buildAppointmentText(lang: ContractLang, f: ContractFields, coun
   clauses.push({ heading: t.conduct, body: t.conductBody });
   if (f.extraTerms.trim()) clauses.push({ heading: t.extra, body: f.extraTerms.trim() });
   clauses.push({ heading: t.notice, body: fill(t.noticeBody, { law }) });
+  clauses.push(breachClause(lang, law));
   clauses.push({ heading: t.law, body: fill(t.lawBody, { law }) });
   return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName, country: countryName }), clauses, closing: t.closing };
 }

@@ -94,7 +94,7 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     return {
       company: await deps.companyName(), staffName: p.name, jobTitle: input.jobTitle, employmentType: p.employmentType, startDate: input.startDate,
       payType: p.payType, baseSalary: deps.money(p.baseSalary), hourlyRate: deps.money(p.hourlyRate), commissionRate: p.commissionRate,
-      deposit: p.deposit > 0 ? deps.money(p.deposit) : "", depositNote: p.depositNote, extraTerms: input.extraTerms, idNumber: input.idNumber, jobScope: input.jobScope, probationMonths: input.probationMonths,
+      deposit: p.deposit > 0 ? deps.money(p.deposit) : "", depositNote: p.depositNote, extraTerms: input.extraTerms, idNumber: input.idNumber, jobScope: input.jobScope, probationMonths: input.probationMonths, countryCode: companyCountry(),
     };
   }
 
@@ -211,9 +211,8 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     res.json({ image: row.idImage, idNumber: row.idNumber || "", uploadedAt: row.idUploadedAt });
   }));
 
-  // Write the letter from the payroll profile and the role the admin set, and send it to the staff member to sign.
-  app.post("/api/reborn/admin/contracts/:userId/send", deps.requireAdmin(async (req, res) => {
-    const cid = await deps.companyId(req); const userId = String(req.params.userId);
+  // The letter as it will be written from the form, the payroll profile and the company's country (nothing is saved or sent).
+  async function writeLetter(req: Request, userId: string, existing: Row | undefined) {
     const jobTitle = String(req.body?.jobTitle || "").trim().slice(0, 120);
     const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.startDate || "")) ? String(req.body.startDate) : "";
     const extraTerms = String(req.body?.extraTerms || "").slice(0, 4000);
@@ -221,12 +220,29 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const kind = asContractKind(req.body?.kind);
     const probationMonths = cleanProbationMonths(req.body?.probationMonths);
     const jobScope = String(req.body?.jobScope || "").slice(0, MAX_JOB_SCOPE_CHARS);
-    if (!jobTitle) return res.status(400).json({ message: tr(req, { en: "Set the role (job title) first.", zh: "请先填写职位。", id: "Isi jabatan terlebih dahulu." }) });
-    const existing = await find(cid, userId);
-    if (existing?.status === "approved") return res.status(409).json({ message: tr(req, { en: "This contract is already approved.", zh: "该合同已批准。", id: "Kontrak ini sudah disetujui." }) });
+    if (!jobTitle) return { error: { status: 400, message: tr(req, { en: "Set the role (job title) first.", zh: "请先填写职位。", id: "Isi jabatan terlebih dahulu." }) } };
+    if (existing?.status === "approved") return { error: { status: 409, message: tr(req, { en: "This contract is already approved.", zh: "该合同已批准。", id: "Kontrak ini sudah disetujui." }) } };
     const fields = await fieldsFor(userId, { jobTitle, startDate, extraTerms, idNumber: existing?.idNumber || "", jobScope: await dutiesFrom(lang, jobTitle, jobScope), probationMonths });
-    if (!fields) return res.status(404).json({ message: tr(req, { en: "Staff member not found", zh: "找不到该员工", id: "Staf tidak ditemukan" }) });
-    const text = JSON.stringify(kind === "appointment" ? buildAppointmentText(lang, fields, companyCountry()) : buildContractText(lang, fields));
+    if (!fields) return { error: { status: 404, message: tr(req, { en: "Staff member not found", zh: "找不到该员工", id: "Staf tidak ditemukan" }) } };
+    const letter = kind === "appointment" ? buildAppointmentText(lang, fields, companyCountry()) : buildContractText(lang, fields);
+    return { error: undefined, letter, fields, lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope };
+  }
+
+  app.post("/api/reborn/admin/contracts/:userId/preview", deps.requireAdmin(async (req, res) => {
+    const userId = String(req.params.userId);
+    const written = await writeLetter(req, userId, await find(await deps.companyId(req), userId));
+    if (written.error) return res.status(written.error.status).json({ message: written.error.message });
+    res.json({ text: written.letter });
+  }));
+
+  // Write the letter from the payroll profile and the role the admin set, and send it to the staff member to sign.
+  app.post("/api/reborn/admin/contracts/:userId/send", deps.requireAdmin(async (req, res) => {
+    const cid = await deps.companyId(req); const userId = String(req.params.userId);
+    const existing = await find(cid, userId);
+    const written = await writeLetter(req, userId, existing);
+    if (written.error) return res.status(written.error.status).json({ message: written.error.message });
+    const { fields, lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope } = written;
+    const text = JSON.stringify(written.letter);
     const now = new Date();
     const patch = { status: "awaiting_staff", lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope: jobScope || null, terms: text, signature: null, signedName: null, signedAt: null, returnNote: null, updatedAt: now };
     if (existing) await db.update(staffContracts).set(patch).where(eq(staffContracts.id, existing.id));
