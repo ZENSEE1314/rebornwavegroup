@@ -9,6 +9,7 @@ import { appSettings, staffContracts } from "@shared/schema";
 import { asContractLang, buildContractText, type ContractFields, type ContractLang, type ContractText } from "@shared/staffContract";
 import { asContractKind, buildAppointmentText, languageOfCountry } from "@shared/appointmentLetter";
 import { cleanProbationMonths } from "@shared/probation";
+import { cleanPayBasis, usesTargetPay } from "@shared/payBasis";
 import { companyCountry } from "./companyMoney";
 import { logoBuffer, renderContractPdf } from "./contractPdf";
 import { tr, pick, userLang, type Tri } from "./i18n";
@@ -20,7 +21,7 @@ type Wrap = (handler: Handler) => (req: Request, res: Response) => unknown;
 
 export interface StaffProfileInfo {
   name: string; email: string | null; employmentType: string; payType: string; baseSalary: number; hourlyRate: number;
-  commissionRate: number; deposit: number; depositNote: string;
+  commissionRate: number; deposit: number; depositNote: string; salesTarget: number;
 }
 export interface StaffContractDeps {
   requireStaff: Wrap;
@@ -84,7 +85,7 @@ function summary(row: Row | undefined) {
   if (!row) return { status: "none" as const, hasId: false, kind: "contract" as const };
   return {
     ref: `HR/${(row.createdAt || new Date()).getUTCFullYear()}/${String(row.id).padStart(4, "0")}`, createdAt: row.createdAt,
-    status: row.status, kind: asContractKind(row.kind), probationMonths: row.probationMonths, hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
+    status: row.status, kind: asContractKind(row.kind), probationMonths: row.probationMonths, legalName: row.legalName || "", address: row.address || "", payBasis: row.payBasis || "", hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
     startDate: row.startDate || "", extraTerms: row.extraTerms || "", text: parseText(row.terms), signedAt: row.signedAt, signedName: row.signedName || "",
     approvedAt: row.approvedAt, returnNote: row.returnNote || "", emailedAt: row.emailedAt,
   };
@@ -94,13 +95,16 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
   const find = async (cid: number, userId: string): Promise<Row | undefined> =>
     (await db.select().from(staffContracts).where(and(eq(staffContracts.companyId, cid), eq(staffContracts.userId, userId))).limit(1))[0];
 
-  async function fieldsFor(userId: string, input: { jobTitle: string; startDate: string; extraTerms: string; idNumber: string; jobScope: string; probationMonths: number }): Promise<ContractFields | null> {
+  async function fieldsFor(userId: string, input: { jobTitle: string; startDate: string; extraTerms: string; idNumber: string; jobScope: string; probationMonths: number; legalName: string; address: string; payBasis: string }): Promise<ContractFields | null> {
     const p = await deps.profile(userId);
     if (!p) return null;
+    const targetPay = usesTargetPay(input.payBasis, input.jobTitle);
     return {
       company: await deps.companyName(), staffName: p.name, jobTitle: input.jobTitle, employmentType: p.employmentType, startDate: input.startDate,
       payType: p.payType, baseSalary: deps.money(p.baseSalary), hourlyRate: deps.money(p.hourlyRate), commissionRate: p.commissionRate,
       deposit: p.deposit > 0 ? deps.money(p.deposit) : "", depositNote: p.depositNote, extraTerms: input.extraTerms, idNumber: input.idNumber, jobScope: input.jobScope, probationMonths: input.probationMonths, countryCode: companyCountry(),
+      legalName: input.legalName, address: input.address, payBasis: input.payBasis,
+      salesTarget: targetPay && p.salesTarget > 0 ? deps.money(p.salesTarget) : "", targetSalary: targetPay && p.baseSalary > 0 ? deps.money(p.baseSalary) : "",
     };
   }
 
@@ -172,6 +176,10 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
       lang: asContractLang(req.body?.lang),
       kind: asContractKind(req.body?.kind),
       probationMonths: cleanProbationMonths(req.body?.probationMonths),
+      legalName: String(req.body?.legalName || "").trim().slice(0, 120) || null,
+      address: String(req.body?.address || "").trim().slice(0, 300) || null,
+      payBasis: cleanPayBasis(req.body?.payBasis),
+      ...(String(req.body?.idNumber || "").trim() ? { idNumber: String(req.body.idNumber).trim().slice(0, 60) } : {}),
       extraTerms: String(req.body?.extraTerms || "").slice(0, 4000) || null,
       jobScope: String(req.body?.jobScope || "").slice(0, MAX_JOB_SCOPE_CHARS) || null,
       updatedAt: new Date(),
@@ -258,13 +266,17 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const lang = asContractLang(req.body?.lang);
     const kind = asContractKind(req.body?.kind);
     const probationMonths = cleanProbationMonths(req.body?.probationMonths);
+    const legalName = String(req.body?.legalName || "").trim().slice(0, 120);
+    const address = String(req.body?.address || "").trim().slice(0, 300);
+    const payBasis = cleanPayBasis(req.body?.payBasis);
+    const idNumber = String(req.body?.idNumber || "").trim().slice(0, 60) || existing?.idNumber || "";
     const jobScope = String(req.body?.jobScope || "").slice(0, MAX_JOB_SCOPE_CHARS);
     if (!jobTitle) return { error: { status: 400, message: tr(req, { en: "Set the role (job title) first.", zh: "请先填写职位。", id: "Isi jabatan terlebih dahulu." }) } };
     if (existing?.status === "approved") return { error: { status: 409, message: tr(req, { en: "This contract is already approved.", zh: "该合同已批准。", id: "Kontrak ini sudah disetujui." }) } };
-    const fields = await fieldsFor(userId, { jobTitle, startDate, extraTerms, idNumber: existing?.idNumber || "", jobScope: await dutiesFrom(lang, jobTitle, jobScope), probationMonths });
+    const fields = await fieldsFor(userId, { jobTitle, startDate, extraTerms, idNumber, jobScope: await dutiesFrom(lang, jobTitle, jobScope), probationMonths, legalName, address, payBasis });
     if (!fields) return { error: { status: 404, message: tr(req, { en: "Staff member not found", zh: "找不到该员工", id: "Staf tidak ditemukan" }) } };
     const letter = kind === "appointment" ? buildAppointmentText(lang, fields, companyCountry()) : buildContractText(lang, fields);
-    return { error: undefined, letter, fields, lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope };
+    return { error: undefined, letter, fields, lang, kind, probationMonths, legalName, address, payBasis, idNumber, jobTitle, startDate, extraTerms, jobScope };
   }
 
   app.post("/api/reborn/admin/contracts/:userId/preview", deps.requireAdmin(async (req, res) => {
@@ -292,10 +304,10 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const existing = await find(cid, userId);
     const written = await writeLetter(req, userId, existing);
     if (written.error) return res.status(written.error.status).json({ message: written.error.message });
-    const { fields, lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope } = written;
+    const { fields, lang, kind, probationMonths, legalName, address, payBasis, idNumber, jobTitle, startDate, extraTerms, jobScope } = written;
     const text = JSON.stringify(written.letter);
     const now = new Date();
-    const patch = { status: "awaiting_staff", lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope: jobScope || null, terms: text, signature: null, signedName: null, signedAt: null, returnNote: null, updatedAt: now };
+    const patch = { status: "awaiting_staff", lang, kind, probationMonths, legalName: legalName || null, address: address || null, payBasis, idNumber: idNumber || null, jobTitle, startDate, extraTerms, jobScope: jobScope || null, terms: text, signature: null, signedName: null, signedAt: null, returnNote: null, updatedAt: now };
     if (existing) await db.update(staffContracts).set(patch).where(eq(staffContracts.id, existing.id));
     else await db.insert(staffContracts).values({ companyId: cid, userId, ...patch });
     void deps.notifyUser(userId, "staff_contract", { en: "📄 Your employment contract is ready. Open Profile › My employment to read and sign it.", zh: "📄 您的雇佣合同已准备好。请打开 我的 › 我的雇佣 阅读并签名。", id: "📄 Kontrak kerja Anda sudah siap. Buka Profil › Pekerjaan saya untuk membaca dan menandatangani." }).catch(() => {});

@@ -5,6 +5,7 @@
 import { probationClause } from "./probation";
 import { breachClause, probationLeaveClause, responsibilityClause, rulesClause } from "./companyRules";
 import { lawPhrase } from "./appointmentLetter";
+import { employeeDetailsClause, staffDisplayName, targetPayClause, usesTargetPay } from "./payBasis";
 
 export type ContractLang = "en" | "zh" | "id";
 export const CONTRACT_LANGS: ContractLang[] = ["en", "zh", "id"];
@@ -29,6 +30,13 @@ export interface ContractFields {
   /** The duties, one per line (written by the AI from the admin's job scope, or the admin's own lines). */
   jobScope?: string;
   idNumber: string;
+  /** The real name, address and pay basis the admin sets in the contract form (all optional). */
+  legalName?: string;
+  address?: string;
+  payBasis?: string;
+  /** Formatted money, "" when there is none: the monthly sales target and the target salary of a target-based job. */
+  salesTarget?: string;
+  targetSalary?: string;
   /** The company's country code (SG, ID, MY…): the law the contract's rules follow. */
   countryCode?: string;
   /** 0 = confirmed full-time staff; more = months of probation from the start date. */
@@ -100,6 +108,8 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   const t = T[lang];
   const type = (t.types as Record<string, string>)[f.employmentType] || t.types.full_time;
   const clauses: { heading: string; body: string }[] = [];
+  const details = employeeDetailsClause(lang, f);
+  if (details) clauses.push(details);
   clauses.push({ heading: t.role, body: fill(t.roleBody, { job: f.jobTitle || "—", type, start: f.startDate || "—" }) });
   const probation = probationClause(lang, f, false);
   if (probation) clauses.push(probation);
@@ -107,7 +117,8 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   const probationLeave = probationLeaveClause(lang, law, f.probationMonths);
   if (probationLeave) clauses.push(probationLeave);
   if (f.jobScope?.trim()) clauses.push({ heading: t.scope, body: f.jobScope.trim() });
-  if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
+  if (usesTargetPay(f.payBasis, f.jobTitle)) clauses.push(targetPayClause(lang, f));
+  else if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
   else clauses.push({ heading: t.paySalary, body: fill(t.paySalaryBody, { amount: f.baseSalary }) });
   if (f.commissionRate > 0) clauses.push({ heading: t.commission, body: fill(t.commissionBody, { pct: f.commissionRate }) });
   clauses.push({ heading: t.statutory, body: t.statutoryBody });
@@ -120,5 +131,5 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   clauses.push(rulesClause(lang));
   clauses.push(responsibilityClause(lang, law));
   clauses.push(breachClause(lang, law));
-  return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName }), clauses, closing: t.closing };
+  return { title: t.title, intro: fill(t.intro, { company: f.company, staff: staffDisplayName(f) }), clauses, closing: t.closing };
 }

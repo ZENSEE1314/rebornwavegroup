@@ -8890,7 +8890,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       return {
         name: p?.realName?.trim() || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "Staff", email: u.email || null,
         employmentType: p?.employmentType || "full_time", payType: p?.payType || "salary", baseSalary: Number(p?.baseSalary) || 0, hourlyRate: Number(p?.hourlyRate) || 0,
-        commissionRate: Number(p?.commissionRate) || 0, deposit: Number(p?.deposit) || 0, depositNote: p?.depositNote || "",
+        commissionRate: Number(p?.commissionRate) || 0, deposit: Number(p?.deposit) || 0, depositNote: p?.depositNote || "", salesTarget: Number(p?.salesTarget) || 0,
       };
     },
     notifyUser: (userId, type, text, data) => notifyUserI18n(userId, type, (lang) => ({ title: pick(lang, { en: "Employment", zh: "雇佣", id: "Pekerjaan" }), body: pick(lang, text) }), data),

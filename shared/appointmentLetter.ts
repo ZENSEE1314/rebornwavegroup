@@ -3,6 +3,7 @@
 // general wording), in the language chosen (the staff member's own language by default). A general template: have a lawyer check it for the country.
 import { countryOf } from "./countries";
 import { probationClause } from "./probation";
+import { employeeDetailsClause, staffDisplayName, targetPayClause, usesTargetPay } from "./payBasis";
 import { breachClause, probationLeaveClause, responsibilityClause, rulesClause } from "./companyRules";
 import type { ContractFields, ContractLang, ContractText } from "./staffContract";
 
@@ -130,13 +131,16 @@ export function buildAppointmentText(lang: ContractLang, f: ContractFields, coun
   const typeWords = country.code === "ID" ? t.idTypes : t.types;
   const type = (typeWords as Record<string, string>)[f.employmentType] || typeWords.full_time;
   const clauses: { heading: string; body: string }[] = [];
+  const details = employeeDetailsClause(lang, f);
+  if (details) clauses.push(details);
   clauses.push({ heading: t.appoint, body: fill(t.appointBody, { job: f.jobTitle || "—", type, start: f.startDate || "—" }) });
   const probation = probationClause(lang, f);
   if (probation) clauses.push(probation);
   const probationLeave = probationLeaveClause(lang, law, f.probationMonths);
   if (probationLeave) clauses.push(probationLeave);
   if (f.jobScope?.trim()) clauses.push({ heading: t.scope, body: f.jobScope.trim() });
-  if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
+  if (usesTargetPay(f.payBasis, f.jobTitle)) clauses.push(targetPayClause(lang, f));
+  else if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
   else clauses.push({ heading: t.paySalary, body: fill(t.paySalaryBody, { amount: f.baseSalary }) });
   if (f.commissionRate > 0) clauses.push({ heading: t.commission, body: fill(t.commissionBody, { pct: f.commissionRate }) });
   clauses.push({ heading: t.statutory, body: rules ? rules.statutory[lang] : fill(GENERAL_STATUTORY[lang], { country: countryName }) });
@@ -151,5 +155,5 @@ export function buildAppointmentText(lang: ContractLang, f: ContractFields, coun
   clauses.push(responsibilityClause(lang, law));
   clauses.push(breachClause(lang, law));
   clauses.push({ heading: t.law, body: fill(t.lawBody, { law }) });
-  return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName, country: countryName }), clauses, closing: t.closing };
+  return { title: t.title, intro: fill(t.intro, { company: f.company, staff: staffDisplayName(f), country: countryName }), clauses, closing: t.closing };
 }

@@ -595,6 +595,9 @@ export async function ensureBridgeXSchema() {
     ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS job_scope text;
     ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS kind varchar NOT NULL DEFAULT 'contract';
     ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS probation_months integer NOT NULL DEFAULT 0;
+    ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS legal_name varchar;
+    ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS address text;
+    ALTER TABLE staff_contracts ADD COLUMN IF NOT EXISTS pay_basis varchar NOT NULL DEFAULT '';
     DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pos_ticket_items' AND column_name='printed_at') THEN ALTER TABLE pos_ticket_items ADD COLUMN printed_at timestamp; UPDATE pos_ticket_items SET printed_at = now(); END IF; END $$;
     ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS bundle_item_id integer; ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS bundle_qty integer;
     ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS recommended boolean NOT NULL DEFAULT false;

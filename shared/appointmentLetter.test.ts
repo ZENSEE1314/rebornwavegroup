@@ -60,3 +60,19 @@ test("should say the company bears no consequence for false details, drugs, crim
   assert.match(text, /fake ID, name or age[\s\S]*drugs[\s\S]*crime[\s\S]*debts[\s\S]*vice[\s\S]*Company is not responsible/);
 });
 test("should carry the personal-responsibility clause in the plain contract and in Bahasa Indonesia", () => assert.match(clausesOf(buildContractText("id", FIELDS)), /Data pribadi dan tanggung jawab pribadi[\s\S]*narkoba[\s\S]*utang/));
+test("should write the real name, ID number and address the admin filled in", () => {
+  const l = buildAppointmentText("en", { ...FIELDS, legalName: "Wati Susanti", idNumber: "2171000000000001", address: "Jl. Mawar 5, Batam" }, "ID");
+  assert.match(l.intro, /Wati Susanti/);
+  assert.match(clausesOf(l), /Employee details: Name: Wati Susanti\nID number: 2171000000000001\nAddress: Jl\. Mawar 5, Batam/);
+});
+test("should add no employee-details clause when nothing was filled in", () => assert.doesNotMatch(clausesOf(buildAppointmentText("en", FIELDS, "ID")), /Employee details/));
+test("should give a Sales job target-based pay with no basic salary", () => {
+  const text = clausesOf(buildAppointmentText("en", { ...FIELDS, jobTitle: "Sales", salesTarget: "RP 20.000.000" }, "ID"));
+  assert.match(text, /no basic salary[\s\S]*target-based[\s\S]*RP 20\.000\.000/);
+  assert.doesNotMatch(text, /basic salary is/);
+});
+test("should give a PR job target-based pay too", () => assert.match(clausesOf(buildAppointmentText("id", { ...FIELDS, jobTitle: "PR" }, "ID")), /tidak memiliki gaji pokok/));
+test("should write a base salary entered for a target job as the target salary", () => assert.match(clausesOf(buildAppointmentText("en", { ...FIELDS, jobTitle: "Sales", targetSalary: "RP 3.000.000" }, "ID")), /target salary of RP 3\.000\.000/));
+test("should keep a basic salary for a Cashier", () => assert.match(clausesOf(buildAppointmentText("en", { ...FIELDS, jobTitle: "Cashier" }, "ID")), /basic salary is RP 5\.000\.000/));
+test("should let the admin force a basic salary for Sales", () => assert.match(clausesOf(buildAppointmentText("en", { ...FIELDS, jobTitle: "Sales", payBasis: "basic" }, "ID")), /basic salary is/));
+test("should let the admin force target-based pay for a Cashier", () => assert.match(clausesOf(buildContractText("en", { ...FIELDS, jobTitle: "Cashier", payBasis: "target" })), /no basic salary/));
