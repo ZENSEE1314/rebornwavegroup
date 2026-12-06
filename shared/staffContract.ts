@@ -2,6 +2,8 @@
 // from the staff member's payroll profile. It is written in English, 中文 or Bahasa Indonesia (chosen per contract). The staff member
 // signs it in the app, the admin approves it, and the PDF is e-mailed to both. This is a general template: a company should have a
 // lawyer check the wording for its own country.
+import { probationClause } from "./probation";
+
 export type ContractLang = "en" | "zh" | "id";
 export const CONTRACT_LANGS: ContractLang[] = ["en", "zh", "id"];
 export const asContractLang = (v: unknown): ContractLang => (v === "zh" || v === "id" ? v : "en");
@@ -25,6 +27,8 @@ export interface ContractFields {
   /** The duties, one per line (written by the AI from the admin's job scope, or the admin's own lines). */
   jobScope?: string;
   idNumber: string;
+  /** 0 = confirmed full-time staff; more = months of probation from the start date. */
+  probationMonths?: number;
 }
 
 export interface ContractText { title: string; intro: string; clauses: { heading: string; body: string }[]; closing: string }
@@ -93,6 +97,8 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   const type = (t.types as Record<string, string>)[f.employmentType] || t.types.full_time;
   const clauses: { heading: string; body: string }[] = [];
   clauses.push({ heading: t.role, body: fill(t.roleBody, { job: f.jobTitle || "—", type, start: f.startDate || "—" }) });
+  const probation = probationClause(lang, f, false);
+  if (probation) clauses.push(probation);
   if (f.jobScope?.trim()) clauses.push({ heading: t.scope, body: f.jobScope.trim() });
   if (f.payType === "hourly") clauses.push({ heading: t.payHourly, body: fill(t.payHourlyBody, { amount: f.hourlyRate }) });
   else clauses.push({ heading: t.paySalary, body: fill(t.paySalaryBody, { amount: f.baseSalary }) });

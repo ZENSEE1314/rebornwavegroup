@@ -2693,6 +2693,8 @@ export const staffContracts = pgTable("staff_contracts", {
   userId: varchar("user_id").notNull(),
   status: varchar("status").notNull().default("awaiting_staff"), // awaiting_staff → awaiting_approval → approved
   lang: varchar("lang").notNull().default("en"),
+  probationMonths: integer("probation_months").notNull().default(0), // 0 = confirmed full-time staff; more = months of probation from the start date
+  kind: varchar("kind").notNull().default("contract"), // contract | appointment (letter of appointment, with the country's wording)
   jobTitle: varchar("job_title"),
   startDate: varchar("start_date"),
   extraTerms: text("extra_terms"),

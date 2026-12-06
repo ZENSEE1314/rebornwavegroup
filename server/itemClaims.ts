@@ -19,8 +19,13 @@ interface ClaimDeps {
   userNameOf: (companyId: number, userId: string) => Promise<string>;
 }
 
-// Makes the claim rows a paid bill is owed: one per unit of every claim-QR line. Safe to run twice (a line only gets what it is still missing).
+// Makes the claim rows a paid bill is owed. A failure here is logged and never stops the sale: the QRs can be made later from "Claim QRs" on the bill.
 export async function issueItemClaims(ticketId: number): Promise<void> {
+  try { await makeClaims(ticketId); } catch (error) { console.error("[itemClaims] issue", error); }
+}
+
+// One row per unit of every claim-QR line. Safe to run twice (a line only gets what it is still missing).
+async function makeClaims(ticketId: number): Promise<void> {
   const [ticket] = await db.select({ orderNo: posTickets.orderNo, companyId: posTickets.companyId }).from(posTickets).where(eq(posTickets.id, ticketId));
   if (!ticket?.companyId) return;
   const lines = await db.select({ id: posTicketItems.id, productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty })
@@ -73,6 +78,8 @@ export function registerItemClaimRoutes(app: Express, deps: ClaimDeps) {
   app.get("/api/reborn/pos/orders/:id/claims", requireStaff(async (req, res) => {
     try {
       const companyId = await companyIdOf(req);
+      const [ticket] = await db.select({ status: posTickets.status }).from(posTickets).where(and(eq(posTickets.id, Number(req.params.id)), eq(posTickets.companyId, companyId)));
+      if (ticket?.status === "paid") await issueItemClaims(Number(req.params.id)); // a bill whose QRs could not be made at payment gets them now
       const claims = await db.select().from(itemClaims)
         .where(and(eq(itemClaims.companyId, companyId), eq(itemClaims.ticketId, Number(req.params.id)), inArray(itemClaims.status, ["open", "claimed"])))
         .orderBy(asc(itemClaims.id));

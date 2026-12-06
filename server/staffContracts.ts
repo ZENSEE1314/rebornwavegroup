@@ -7,6 +7,9 @@ import { and, eq } from "drizzle-orm";
 import { db } from "./db";
 import { staffContracts } from "@shared/schema";
 import { asContractLang, buildContractText, type ContractFields, type ContractLang, type ContractText } from "@shared/staffContract";
+import { asContractKind, buildAppointmentText, languageOfCountry } from "@shared/appointmentLetter";
+import { cleanProbationMonths } from "@shared/probation";
+import { companyCountry } from "./companyMoney";
 import { renderContractPdf } from "./contractPdf";
 import { tr, pick, userLang, type Tri } from "./i18n";
 import { sendEmailDetailed } from "./emailService";
@@ -73,9 +76,9 @@ async function dutiesFrom(lang: ContractLang, jobTitle: string, jobScope: string
 type Row = typeof staffContracts.$inferSelect;
 
 function summary(row: Row | undefined) {
-  if (!row) return { status: "none" as const, hasId: false };
+  if (!row) return { status: "none" as const, hasId: false, kind: "contract" as const };
   return {
-    status: row.status, hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
+    status: row.status, kind: asContractKind(row.kind), probationMonths: row.probationMonths, hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
     startDate: row.startDate || "", extraTerms: row.extraTerms || "", text: parseText(row.terms), signedAt: row.signedAt, signedName: row.signedName || "",
     approvedAt: row.approvedAt, returnNote: row.returnNote || "", emailedAt: row.emailedAt,
   };
@@ -85,13 +88,13 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
   const find = async (cid: number, userId: string): Promise<Row | undefined> =>
     (await db.select().from(staffContracts).where(and(eq(staffContracts.companyId, cid), eq(staffContracts.userId, userId))).limit(1))[0];
 
-  async function fieldsFor(userId: string, input: { jobTitle: string; startDate: string; extraTerms: string; idNumber: string; jobScope: string }): Promise<ContractFields | null> {
+  async function fieldsFor(userId: string, input: { jobTitle: string; startDate: string; extraTerms: string; idNumber: string; jobScope: string; probationMonths: number }): Promise<ContractFields | null> {
     const p = await deps.profile(userId);
     if (!p) return null;
     return {
       company: await deps.companyName(), staffName: p.name, jobTitle: input.jobTitle, employmentType: p.employmentType, startDate: input.startDate,
       payType: p.payType, baseSalary: deps.money(p.baseSalary), hourlyRate: deps.money(p.hourlyRate), commissionRate: p.commissionRate,
-      deposit: p.deposit > 0 ? deps.money(p.deposit) : "", depositNote: p.depositNote, extraTerms: input.extraTerms, idNumber: input.idNumber, jobScope: input.jobScope,
+      deposit: p.deposit > 0 ? deps.money(p.deposit) : "", depositNote: p.depositNote, extraTerms: input.extraTerms, idNumber: input.idNumber, jobScope: input.jobScope, probationMonths: input.probationMonths,
     };
   }
 
@@ -128,6 +131,8 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
       jobTitle: String(req.body?.jobTitle || "").trim().slice(0, 120) || null,
       startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.startDate || "")) ? String(req.body.startDate) : null,
       lang: asContractLang(req.body?.lang),
+      kind: asContractKind(req.body?.kind),
+      probationMonths: cleanProbationMonths(req.body?.probationMonths),
       extraTerms: String(req.body?.extraTerms || "").slice(0, 4000) || null,
       jobScope: String(req.body?.jobScope || "").slice(0, MAX_JOB_SCOPE_CHARS) || null,
       updatedAt: new Date(),
@@ -196,7 +201,7 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
   }));
 
   app.get("/api/reborn/admin/contracts/:userId", deps.requireAdmin(async (req, res) => {
-    res.json(summary(await find(await deps.companyId(req), String(req.params.userId))));
+    res.json({ ...summary(await find(await deps.companyId(req), String(req.params.userId))), countryLang: languageOfCountry(companyCountry()) });
   }));
 
   app.get("/api/reborn/admin/contracts/:userId/id", deps.requireAdmin(async (req, res) => {
@@ -213,15 +218,17 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.startDate || "")) ? String(req.body.startDate) : "";
     const extraTerms = String(req.body?.extraTerms || "").slice(0, 4000);
     const lang = asContractLang(req.body?.lang);
+    const kind = asContractKind(req.body?.kind);
+    const probationMonths = cleanProbationMonths(req.body?.probationMonths);
     const jobScope = String(req.body?.jobScope || "").slice(0, MAX_JOB_SCOPE_CHARS);
     if (!jobTitle) return res.status(400).json({ message: tr(req, { en: "Set the role (job title) first.", zh: "请先填写职位。", id: "Isi jabatan terlebih dahulu." }) });
     const existing = await find(cid, userId);
     if (existing?.status === "approved") return res.status(409).json({ message: tr(req, { en: "This contract is already approved.", zh: "该合同已批准。", id: "Kontrak ini sudah disetujui." }) });
-    const fields = await fieldsFor(userId, { jobTitle, startDate, extraTerms, idNumber: existing?.idNumber || "", jobScope: await dutiesFrom(lang, jobTitle, jobScope) });
+    const fields = await fieldsFor(userId, { jobTitle, startDate, extraTerms, idNumber: existing?.idNumber || "", jobScope: await dutiesFrom(lang, jobTitle, jobScope), probationMonths });
     if (!fields) return res.status(404).json({ message: tr(req, { en: "Staff member not found", zh: "找不到该员工", id: "Staf tidak ditemukan" }) });
-    const text = JSON.stringify(buildContractText(lang, fields));
+    const text = JSON.stringify(kind === "appointment" ? buildAppointmentText(lang, fields, companyCountry()) : buildContractText(lang, fields));
     const now = new Date();
-    const patch = { status: "awaiting_staff", lang, jobTitle, startDate, extraTerms, jobScope: jobScope || null, terms: text, signature: null, signedName: null, signedAt: null, returnNote: null, updatedAt: now };
+    const patch = { status: "awaiting_staff", lang, kind, probationMonths, jobTitle, startDate, extraTerms, jobScope: jobScope || null, terms: text, signature: null, signedName: null, signedAt: null, returnNote: null, updatedAt: now };
     if (existing) await db.update(staffContracts).set(patch).where(eq(staffContracts.id, existing.id));
     else await db.insert(staffContracts).values({ companyId: cid, userId, ...patch });
     void deps.notifyUser(userId, "staff_contract", { en: "📄 Your employment contract is ready. Open Profile › My employment to read and sign it.", zh: "📄 您的雇佣合同已准备好。请打开 我的 › 我的雇佣 阅读并签名。", id: "📄 Kontrak kerja Anda sudah siap. Buka Profil › Pekerjaan saya untuk membaca dan menandatangani." }).catch(() => {});
@@ -248,10 +255,13 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const adminTo = await deps.adminEmail(req);
     const lang = asContractLang(row.lang);
     const company = await deps.companyName();
-    const subject = pick(lang, { en: "Your employment contract — {company}", zh: "您的雇佣合同 — {company}", id: "Kontrak kerja Anda — {company}" }, { company });
+    const isLetter = asContractKind(row.kind) === "appointment";
+    const subject = isLetter
+      ? pick(lang, { en: "Your letter of appointment — {company}", zh: "您的任命书 — {company}", id: "Surat pengangkatan Anda — {company}" }, { company })
+      : pick(lang, { en: "Your employment contract — {company}", zh: "您的雇佣合同 — {company}", id: "Kontrak kerja Anda — {company}" }, { company });
     const body = pick(lang, { en: "Dear {name},\n\nYour employment contract with {company} is approved. The signed contract is attached as a PDF.", zh: "{name} 您好，\n\n您与 {company} 的雇佣合同已获批准，已签署的合同见附件 PDF。", id: "Yth. {name},\n\nKontrak kerja Anda dengan {company} telah disetujui. Kontrak yang sudah ditandatangani terlampir dalam PDF." }, { name: staff?.name || "", company });
     const html = `<div style="font-family:Arial,sans-serif;max-width:560px">${body.split("\n").map((l) => `<p>${l.replace(/[<>&]/g, "")}</p>`).join("")}</div>`;
-    const attachments = [{ filename: "employment-contract.pdf", content: pdf, contentType: "application/pdf" }];
+    const attachments = [{ filename: isLetter ? "letter-of-appointment.pdf" : "employment-contract.pdf", content: pdf, contentType: "application/pdf" }];
     if (staff?.email) out.staff = (await sendEmailDetailed({ to: staff.email, subject, text: body, html, attachments })).ok;
     if (adminTo) out.admin = (await sendEmailDetailed({ to: adminTo, subject: `${subject} (${staff?.name || ""})`, text: body, html, attachments })).ok;
     if (out.staff || out.admin) await db.update(staffContracts).set({ emailedAt: new Date() }).where(eq(staffContracts.id, row.id));

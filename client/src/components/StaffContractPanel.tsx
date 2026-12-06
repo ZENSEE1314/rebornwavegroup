@@ -1,3 +1,6 @@
+import { dutiesForRole } from "@shared/jobDuties";
+import { PROBATION_CHOICES } from "@shared/probation";
+import type { ContractLang } from "@shared/staffContract";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -5,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useTranslation, localeTag } from "@/lib/i18n";
 
 const DRAFT_DELAY_MS = 800;
+const DEFAULT_PROBATION_MONTHS = 3;
 const OTHER_JOB = "__other__";
 const MAX_PHOTO_SIDE = 1400;
 const PHOTO_QUALITY = 0.8;
@@ -39,7 +43,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [idImage, setIdImage] = useState<string | null>(null);
-  const [form, setForm] = useState<{ jobTitle: string; startDate: string; lang: string; extraTerms: string; jobScope: string } | null>(null);
+  const [form, setForm] = useState<{ jobTitle: string; startDate: string; lang: string; kind: string; probationMonths: number; extraTerms: string; jobScope: string } | null>(null);
   const [note, setNote] = useState("");
   const listKey = ["/api/reborn/admin/contracts"];
   const key = ["/api/reborn/admin/contracts", userId];
@@ -55,7 +59,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
   // Untouched form: the contract's own duties, else the duties saved for this job (so they are there again after a refresh).
   const savedScopeOf = (title: string) => { const position = positions.find((p) => p.name === title); return (position && scopes[String(position.id)]) || ""; };
   const startTitle: string = data?.jobTitle || role || "";
-  const f = form || { jobTitle: startTitle, startDate: data?.startDate || "", lang: data?.lang || (language as string) || "en", extraTerms: data?.extraTerms || "", jobScope: data?.jobScope || savedScopeOf(startTitle) };
+  const f = form || { jobTitle: startTitle, startDate: data?.startDate || "", lang: data?.lang || data?.countryLang || (language as string) || "en", kind: data?.kind || "contract", probationMonths: data?.status && data.status !== "none" ? Number(data.probationMonths) || 0 : data?.probationMonths ?? DEFAULT_PROBATION_MONTHS, extraTerms: data?.extraTerms || "", jobScope: data?.jobScope || savedScopeOf(startTitle) || (startTitle ? dutiesForRole(startTitle, (data?.lang || data?.countryLang || (language as string) || "en") as ContractLang) : "") };
   const set = (patch: Partial<typeof f>) => setForm({ ...f, ...patch });
   const chosen = positions.find((p) => p.name === f.jobTitle);
   const isOther = !!f.jobTitle && !chosen;
@@ -65,7 +69,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
     if (name === OTHER_JOB) { setWantsOther(true); set({ jobTitle: "" }); return; }
     setWantsOther(false);
     const position = positions.find((p) => p.name === name);
-    set({ jobTitle: name, jobScope: f.jobScope.trim() ? f.jobScope : (position && scopes[String(position.id)]) || "" });
+    set({ jobTitle: name, jobScope: f.jobScope.trim() ? f.jobScope : (position && scopes[String(position.id)]) || dutiesForRole(name, f.lang as ContractLang) });
   };
   const saveScope = useMutation({
     mutationFn: () => apiRequest("PUT", `/api/reborn/admin/job-scopes/${chosen!.id}`, { text: f.jobScope }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
@@ -135,8 +139,11 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
               <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.role")}<select value={wantsOther || isOther ? OTHER_JOB : f.jobTitle} onChange={(e) => pickJob(e.target.value)} className={inp + " w-full"}><option value="">{t("admin.ctr.pickJob")}</option>{positions.map((p) => <option key={p.id} value={p.name}>{p.name}</option>)}<option value={OTHER_JOB}>{t("admin.ctr.otherJob")}</option></select>
                 {(wantsOther || isOther) && <input value={f.jobTitle} maxLength={120} onChange={(e) => set({ jobTitle: e.target.value })} placeholder={t("admin.ctr.rolePh")} className={inp + " mt-1 w-full"} />}</label>
               <label className="text-[11px] text-white/50">{t("admin.ctr.start")}<input type="date" value={f.startDate} onChange={(e) => set({ startDate: e.target.value })} className={inp + " w-full"} style={{ colorScheme: "dark" }} /></label>
+              <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.kind")}<select value={f.kind} onChange={(e) => set({ kind: e.target.value })} className={inp + " w-full"}><option value="contract">{t("admin.ctr.kind.contract")}</option><option value="appointment">{t("admin.ctr.kind.appointment")}</option></select>{f.kind === "appointment" && <span className="mt-1 block text-[11px] text-white/40">{t("admin.ctr.kind.appointmentHint")}</span>}</label>
+              <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.probation")}<select value={f.probationMonths} onChange={(e) => set({ probationMonths: Number(e.target.value) })} className={inp + " w-full"}>{PROBATION_CHOICES.map((months) => <option key={months} value={months}>{months === 0 ? t("admin.ctr.probation.none") : t("admin.ctr.probation.months", { n: months })}</option>)}</select></label>
               <label className="text-[11px] text-white/50">{t("admin.ctr.lang")}<select value={f.lang} onChange={(e) => set({ lang: e.target.value })} className={inp + " w-full"}><option value="en">English</option><option value="zh">中文</option><option value="id">Bahasa Indonesia</option></select></label>
               <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.scope")}<textarea value={f.jobScope} rows={4} maxLength={2000} onChange={(e) => set({ jobScope: e.target.value })} placeholder={t("admin.ctr.scopePh")} className={inp + " w-full"} />
+                {f.jobTitle.trim() && <button type="button" onClick={() => set({ jobScope: dutiesForRole(f.jobTitle, f.lang as ContractLang) })} className="mt-1 mr-2 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold">{t("admin.ctr.suggestDuties", { job: f.jobTitle })}</button>}
                 {chosen && <button type="button" onClick={() => saveScope.mutate()} disabled={saveScope.isPending} className="mt-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold disabled:opacity-40">{scopes[String(chosen.id)] ? t("admin.ctr.saveScopeUpdate", { job: chosen.name }) : t("admin.ctr.saveScope", { job: chosen.name })}</button>}</label>
               <label className="col-span-2 text-[11px] text-white/50">{t("admin.ctr.extra")}<textarea value={f.extraTerms} rows={3} maxLength={4000} onChange={(e) => set({ extraTerms: e.target.value })} placeholder={t("admin.ctr.extraPh")} className={inp + " w-full"} /></label>
               <p className="col-span-2 text-[11px] text-white/40">{t("admin.ctr.fromPayroll")}{draftSaved ? ` · ✓ ${t("admin.ctr.draftSaved")}` : ""}</p>
