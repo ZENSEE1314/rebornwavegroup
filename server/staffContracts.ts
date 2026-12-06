@@ -81,10 +81,15 @@ async function dutiesFrom(lang: ContractLang, jobTitle: string, jobScope: string
 
 type Row = typeof staffContracts.$inferSelect;
 
+// The reference printed on a letter. Before the first save there is no row yet: the number is left to write by hand.
+const UNSAVED_REF_NUMBER = "____";
+const refOf = (row: Row | undefined, now = new Date()) =>
+  `HR/${(row?.createdAt || now).getUTCFullYear()}/${row ? String(row.id).padStart(4, "0") : UNSAVED_REF_NUMBER}`;
+
 function summary(row: Row | undefined) {
   if (!row) return { status: "none" as const, hasId: false, kind: "contract" as const };
   return {
-    ref: `HR/${(row.createdAt || new Date()).getUTCFullYear()}/${String(row.id).padStart(4, "0")}`, createdAt: row.createdAt,
+    ref: refOf(row), createdAt: row.createdAt,
     status: row.status, kind: asContractKind(row.kind), probationMonths: row.probationMonths, legalName: row.legalName || "", address: row.address || "", payBasis: row.payBasis || "", hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
     startDate: row.startDate || "", extraTerms: row.extraTerms || "", text: parseText(row.terms), signedAt: row.signedAt, signedName: row.signedName || "",
     approvedAt: row.approvedAt, returnNote: row.returnNote || "", emailedAt: row.emailedAt,
@@ -283,19 +288,20 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const userId = String(req.params.userId);
     const written = await writeLetter(req, userId, await find(await deps.companyId(req), userId));
     if (written.error) return res.status(written.error.status).json({ message: written.error.message });
-    res.json({ text: written.letter });
+    res.json({ text: written.letter, ref: refOf(await find(await deps.companyId(req), userId)) });
   }));
 
   // The same preview as a PDF on the company's letterhead (unsigned), to read or download before sending.
   app.post("/api/reborn/admin/contracts/:userId/preview-pdf", deps.requireAdmin(async (req, res) => {
     const userId = String(req.params.userId);
-    const written = await writeLetter(req, userId, await find(await deps.companyId(req), userId));
+    const row = await find(await deps.companyId(req), userId);
+    const written = await writeLetter(req, userId, row);
     if (written.error) return res.status(written.error.status).json({ message: written.error.message });
     const pdf = await renderContractPdf({
       lang: written.lang, text: written.letter, labels: LABELS[written.lang], letterhead: await letterheadOf(),
-      meta: { date: new Date(), ref: "DRAFT", to: [written.fields.staffName, written.jobTitle].filter(Boolean).join(" · ") },
+      meta: { date: new Date(), ref: refOf(row), to: [written.fields.staffName, written.jobTitle].filter(Boolean).join(" · ") },
     });
-    sendPdf(res, pdf, written.kind === "appointment" ? "letter-of-appointment-preview" : "employment-contract-preview");
+    sendPdf(res, pdf, written.kind === "appointment" ? "letter-of-appointment" : "employment-contract");
   }));
 
   // Write the letter from the payroll profile and the role the admin set, and send it to the staff member to sign.

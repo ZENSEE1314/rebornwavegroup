@@ -97,7 +97,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
   const openPdf = async (path: string, method: "GET" | "POST", mode: "view" | "download", fileName: string) => {
     try {
       if (isPhoneApp()) {
-        if (method === "POST") await printInApp(preview, { lang: f.lang, ref: "DRAFT", date: new Date().toISOString() });
+        if (method === "POST") await printInApp(preview, { lang: f.lang, ref: preview.ref, date: new Date().toISOString() });
         else await printInApp(data.text, { lang: data.lang, ref: data.ref, date: data.createdAt, signedName: data.signedName, signedAt: data.signedAt, approvedAt: data.approvedAt });
         return;
       }
@@ -110,7 +110,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
     } catch (e) { fail(e); }
   };
   useEffect(() => setPreview(null), [form]);
-  const showPreview = useMutation({ mutationFn: () => post("preview", f), onSuccess: (d: any) => setPreview(d.text), onError: fail });
+  const showPreview = useMutation({ mutationFn: () => post("preview", f), onSuccess: (d: any) => setPreview({ ...d.text, ref: d.ref }), onError: fail });
   const send = useMutation({ mutationFn: () => post("send", f), onSuccess: (d: any) => { toast({ title: d.message }); setForm(null); setPreview(null); refresh(); }, onError: fail });
   const approve = useMutation({
     mutationFn: () => post("approve"),

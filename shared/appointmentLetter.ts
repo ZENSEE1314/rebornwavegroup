@@ -4,7 +4,7 @@
 import { countryOf } from "./countries";
 import { probationClause } from "./probation";
 import { employeeDetailsClause, staffDisplayName, targetPayClause, usesTargetPay } from "./payBasis";
-import { breachClause, probationLeaveClause, responsibilityClause, rulesClause } from "./companyRules";
+import { breachClause, confidentialityClause, probationLeaveClause, serviceBonusClause, responsibilityClause, rulesClause } from "./companyRules";
 import type { ContractFields, ContractLang, ContractText } from "./staffContract";
 
 // The letter's own language for a country: Indonesia writes in Bahasa Indonesia, the Chinese-speaking places in 中文, everywhere else in English.
@@ -152,6 +152,8 @@ export function buildAppointmentText(lang: ContractLang, f: ContractFields, coun
   if (f.extraTerms.trim()) clauses.push({ heading: t.extra, body: f.extraTerms.trim() });
   clauses.push({ heading: t.notice, body: fill(t.noticeBody, { law }) });
   clauses.push(rulesClause(lang));
+  clauses.push(confidentialityClause(lang));
+  clauses.push(serviceBonusClause(lang));
   clauses.push(responsibilityClause(lang, law));
   clauses.push(breachClause(lang, law));
   clauses.push({ heading: t.law, body: fill(t.lawBody, { law }) });

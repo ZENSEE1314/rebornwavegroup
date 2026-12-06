@@ -62,6 +62,48 @@ const RESPONSIBILITY = {
 // False personal details, drugs, crime, debt or vice: the Company bears none of it.
 export const responsibilityClause = (lang: ContractLang, law: string) => ({ heading: RESPONSIBILITY[lang].heading, body: RESPONSIBILITY[lang].body.split("{law}").join(law) });
 
+const CONFIDENTIAL = {
+  en: { heading: "Confidentiality", body: "The Employee must not tell, copy, post or sell any information of the Company to anyone outside the Company, during the employment and after it ends. This covers customer and member details, prices and costs, sales figures, suppliers, staff pay, recipes and methods, passwords, cameras and security arrangements, and anything the Company says is private. A leak is a serious breach: the Company may end the employment at once without notice and claim back any loss it causes." },
+  zh: { heading: "保密", body: "员工在受雇期间及离职后，不得向公司以外的任何人透露、复制、发布或出售公司的任何信息，包括顾客和会员资料、价格和成本、销售数字、供应商、员工薪酬、配方和做法、密码、监控和安保安排，以及公司指明为保密的一切内容。泄露属于严重违规：公司可随时终止雇佣而无需通知，并可追讨由此造成的损失。" },
+  id: { heading: "Kerahasiaan", body: "Karyawan tidak boleh memberitahukan, menyalin, mengunggah, atau menjual informasi apa pun milik Perusahaan kepada pihak di luar Perusahaan, selama bekerja maupun setelah berhenti. Ini mencakup data pelanggan dan member, harga dan biaya, angka penjualan, pemasok, gaji staf, resep dan cara kerja, kata sandi, kamera dan pengaturan keamanan, serta semua hal yang dinyatakan Perusahaan sebagai rahasia. Kebocoran adalah pelanggaran berat: Perusahaan dapat mengakhiri hubungan kerja seketika tanpa pemberitahuan dan menuntut ganti rugi atas kerugian yang timbul." },
+} as const;
+
+// No leaking of the Company's information.
+export const confidentialityClause = (lang: ContractLang) => ({ heading: CONFIDENTIAL[lang].heading, body: CONFIDENTIAL[lang].body });
+
+// The share of each month's company revenue that goes into the staff service fee bonus.
+const SERVICE_BONUS_PERCENT = 5;
+// A staff member may be late this many times in a month (with a special reason told to the manager) and warned this many times before the bonus is lost.
+const SERVICE_BONUS_MAX_LATE = 3;
+const SERVICE_BONUS_MAX_WARNINGS = 3;
+
+const BONUS = {
+  en: { heading: "Monthly service fee bonus", items: [
+    `The Company gives a monthly service fee bonus to all staff. The bonus pool is ${SERVICE_BONUS_PERCENT}% of the Company's total revenue for the month.`,
+    "Any lost or damaged item of the month is taken off the pool first. What is left is divided equally among the staff who qualify.",
+    `The Employee loses the whole bonus of that month when: late more than ${SERVICE_BONUS_MAX_LATE} times in the month, even with a special reason; or complained about or warned by the manager or supervisor more than ${SERVICE_BONUS_MAX_WARNINGS} times in the month.`,
+    "The Employee also loses the whole bonus of that month when: absent without telling the manager first or without a valid reason; leaving the shift early without approval; cash, stock or bill shortage or mistakes caused by the Employee; giving free items or discounts without approval; a confirmed customer complaint about the Employee's service or behaviour; breaking the company rules, honesty or confidentiality clauses; coming to work drunk or under drugs; or ending the employment, or being dismissed for a breach, before the month is paid.",
+    "The bonus is not part of the basic pay, it is not guaranteed, and the Company's decision on the figures is final.",
+  ] },
+  zh: { heading: "每月服务费奖金", items: [
+    `公司向全体员工发放每月服务费奖金。奖金总额为公司当月总营业额的 ${SERVICE_BONUS_PERCENT}%。`,
+    "当月任何遗失或损坏的物品先从奖金总额中扣除，余额由符合资格的员工平均分配。",
+    `员工在以下情况失去当月全部奖金：当月迟到超过 ${SERVICE_BONUS_MAX_LATE} 次（即使有特殊原因）；或当月被经理或主管投诉或警告超过 ${SERVICE_BONUS_MAX_WARNINGS} 次。`,
+    "员工在以下情况也失去当月全部奖金：未事先告知经理或无正当理由缺勤；未经批准提前离岗；因员工造成的现金、库存或账单短缺或错误；未经批准赠送商品或给予折扣；经查实的顾客对员工服务或行为的投诉；违反公司规定、诚信或保密条款；酒后或吸毒后上班；或在当月奖金发放前离职或因违规被解雇。",
+    "奖金不属于基本薪酬，也不保证发放，公司对数字的决定为最终决定。",
+  ] },
+  id: { heading: "Bonus uang layanan bulanan", items: [
+    `Perusahaan memberikan bonus uang layanan bulanan kepada seluruh staf. Total bonus adalah ${SERVICE_BONUS_PERCENT}% dari total pendapatan Perusahaan pada bulan itu.`,
+    "Setiap barang hilang atau rusak pada bulan itu dikurangkan lebih dulu dari total bonus. Sisanya dibagi rata kepada staf yang memenuhi syarat.",
+    `Karyawan kehilangan seluruh bonus bulan itu bila: terlambat lebih dari ${SERVICE_BONUS_MAX_LATE} kali dalam sebulan, meskipun dengan alasan khusus; atau dikeluhkan atau diperingatkan oleh manajer atau supervisor lebih dari ${SERVICE_BONUS_MAX_WARNINGS} kali dalam sebulan.`,
+    "Karyawan juga kehilangan seluruh bonus bulan itu bila: tidak masuk tanpa memberi tahu manajer lebih dulu atau tanpa alasan sah; pulang lebih awal tanpa izin; kekurangan atau kesalahan uang, stok, atau tagihan yang disebabkan Karyawan; memberi barang gratis atau diskon tanpa persetujuan; keluhan pelanggan yang terbukti tentang layanan atau sikap Karyawan; melanggar aturan Perusahaan, klausul kejujuran atau kerahasiaan; datang bekerja dalam keadaan mabuk atau di bawah pengaruh narkoba; atau berhenti, atau diberhentikan karena pelanggaran, sebelum bonus bulan itu dibayarkan.",
+    "Bonus bukan bagian dari gaji pokok, tidak dijamin, dan keputusan Perusahaan atas angkanya bersifat final.",
+  ] },
+} as const;
+
+// The monthly service fee bonus: its size, what comes off it, who loses it.
+export const serviceBonusClause = (lang: ContractLang) => ({ heading: BONUS[lang].heading, body: BONUS[lang].items.map((line) => `- ${line}`).join("\n") });
+
 export const breachClause = (lang: ContractLang, law: string) => ({ heading: T[lang].breach, body: T[lang].breachBody.split("{law}").join(law) });
 
 // Only while the staff member is on probation.
