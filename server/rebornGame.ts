@@ -8876,6 +8876,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     userId: (req) => getUserId(req) as string,
     companyId: (req) => rebornCompanyId(req),
     companyName: async () => (await getSettings()).clubName || "Reborn Wave",
+    letterhead: async () => {
+      const settings = await getSettings();
+      const [company] = await db.select({ logoUrl: bridgeCompanies.logoUrl }).from(bridgeCompanies).where(eq(bridgeCompanies.slug, currentTenant()?.slug || homeCompanySlug())).limit(1);
+      return { name: settings.clubName || "Reborn Wave", address: settings.businessAddress || "", logoDataUrl: company?.logoUrl || settings.receiptLogoUrl || "" };
+    },
     money: (n) => formatMoneyIn(companyMoney(), n),
     profile: async (userId) => {
       const u = await storage.getUser(userId);

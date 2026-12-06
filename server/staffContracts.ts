@@ -5,12 +5,12 @@
 import type { Express, Request, Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { db } from "./db";
-import { staffContracts } from "@shared/schema";
+import { appSettings, staffContracts } from "@shared/schema";
 import { asContractLang, buildContractText, type ContractFields, type ContractLang, type ContractText } from "@shared/staffContract";
 import { asContractKind, buildAppointmentText, languageOfCountry } from "@shared/appointmentLetter";
 import { cleanProbationMonths } from "@shared/probation";
 import { companyCountry } from "./companyMoney";
-import { renderContractPdf } from "./contractPdf";
+import { logoBuffer, renderContractPdf } from "./contractPdf";
 import { tr, pick, userLang, type Tri } from "./i18n";
 import { sendEmailDetailed } from "./emailService";
 import { secret } from "./secrets";
@@ -28,6 +28,8 @@ export interface StaffContractDeps {
   userId(req: Request): string;
   companyId(req: Request): Promise<number>;
   companyName(): Promise<string>;
+  /** The company's name, address and logo (a data URL, may be empty) for the letterhead of the PDF. */
+  letterhead(): Promise<{ name: string; address: string; logoDataUrl: string }>;
   profile(userId: string): Promise<StaffProfileInfo | null>;
   money(amount: number): string;
   notifyUser(userId: string, type: string, text: Tri, data?: Record<string, unknown>): Promise<unknown>;
@@ -43,14 +45,17 @@ const AI_MAX_TOKENS = 700;
 const MAX_JOB_SCOPE_CHARS = 2000;
 const MAX_DUTIES_CHARS = 2500;
 const LANGUAGE_NAMES: Record<ContractLang, string> = { en: "English", zh: "Simplified Chinese", id: "Bahasa Indonesia" };
+const LETTERHEAD_LOGO_KEY = "letterheadLogo";
+const MAX_LETTERHEAD_LOGO_CHARS = 400_000;
+const LETTERHEAD_LOGO_FORMAT = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 const MAX_ID_CHARS = 3_000_000;       // a ~2 MB photo as base64
 const MAX_SIGNATURE_CHARS = 400_000;
 const IMAGE_URL = /^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/;
 
-const LABELS: Record<ContractLang, { signedBy: string; date: string; approvedBy: string; notSigned: string }> = {
-  en: { signedBy: "Employee signature", date: "Date", approvedBy: "Approved for the Company", notSigned: "Not signed yet" },
-  zh: { signedBy: "员工签名", date: "日期", approvedBy: "公司批准", notSigned: "尚未签名" },
-  id: { signedBy: "Tanda tangan Karyawan", date: "Tanggal", approvedBy: "Disetujui untuk Perusahaan", notSigned: "Belum ditandatangani" },
+const LABELS: Record<ContractLang, { signedBy: string; date: string; approvedBy: string; notSigned: string; ref: string; to: string; page: string }> = {
+  en: { signedBy: "Employee signature", date: "Date", approvedBy: "Approved for the Company", notSigned: "Not signed yet", ref: "Ref", to: "To", page: "Page" },
+  zh: { signedBy: "员工签名", date: "日期", approvedBy: "公司批准", notSigned: "尚未签名", ref: "编号", to: "致", page: "第" },
+  id: { signedBy: "Tanda tangan Karyawan", date: "Tanggal", approvedBy: "Disetujui untuk Perusahaan", notSigned: "Belum ditandatangani", ref: "No.", to: "Kepada", page: "Halaman" },
 };
 
 const parseText = (json: string | null | undefined): ContractText | null => { try { return json ? JSON.parse(json) as ContractText : null; } catch { return null; } };
@@ -98,13 +103,38 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     };
   }
 
+  // The company's letterhead for the PDF: logo, name and address.
+  async function letterheadOf() {
+    const head = await deps.letterhead();
+    const own = (await db.select().from(appSettings).where(eq(appSettings.key, LETTERHEAD_LOGO_KEY)).limit(1))[0]?.value || "";
+    return { name: head.name, address: head.address, logo: await logoBuffer(own || head.logoDataUrl) };
+  }
+
+  // The logo printed on contracts and letters (a PNG or JPEG the admin uploads); with none the company logo is used.
+  app.get("/api/reborn/admin/letterhead-logo", deps.requireAdmin(async (_req, res) => {
+    const saved = (await db.select().from(appSettings).where(eq(appSettings.key, LETTERHEAD_LOGO_KEY)).limit(1))[0]?.value || "";
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ logo: saved });
+  }));
+  app.put("/api/reborn/admin/letterhead-logo", deps.requireAdmin(async (req, res) => {
+    const logo = String(req.body?.logo || "");
+    if (logo && (logo.length > MAX_LETTERHEAD_LOGO_CHARS || !LETTERHEAD_LOGO_FORMAT.test(logo))) {
+      return res.status(400).json({ message: tr(req, { en: "Use a PNG or JPEG picture, not too large.", zh: "请使用不太大的 PNG 或 JPEG 图片。", id: "Gunakan gambar PNG atau JPEG yang tidak terlalu besar." }) });
+    }
+    await db.insert(appSettings).values({ key: LETTERHEAD_LOGO_KEY, value: logo, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value: logo, updatedAt: new Date() } });
+    res.json({ message: tr(req, { en: logo ? "Letterhead logo saved." : "Letterhead logo removed.", zh: logo ? "信头标志已保存。" : "信头标志已移除。", id: logo ? "Logo kop surat disimpan." : "Logo kop surat dihapus." }) });
+  }));
+
   async function pdfOf(row: Row): Promise<Buffer | null> {
     const text = parseText(row.terms);
     if (!text) return null;
     const lang = asContractLang(row.lang);
     const approver = row.approvedBy ? await deps.profile(row.approvedBy) : null;
+    const staff = await deps.profile(row.userId);
+    const sentAt = row.createdAt || new Date();
     return renderContractPdf({
-      lang, text, labels: LABELS[lang],
+      lang, text, labels: LABELS[lang], letterhead: await letterheadOf(),
+      meta: { date: sentAt, ref: `HR/${sentAt.getUTCFullYear()}/${String(row.id).padStart(4, "0")}`, to: [staff?.name, row.jobTitle].filter(Boolean).join(" · ") },
       signature: row.signedAt ? { image: row.signature, name: row.signedName || "", at: row.signedAt } : null,
       approval: row.approvedAt ? { name: approver?.name || "", at: row.approvedAt } : null,
     });
@@ -233,6 +263,18 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const written = await writeLetter(req, userId, await find(await deps.companyId(req), userId));
     if (written.error) return res.status(written.error.status).json({ message: written.error.message });
     res.json({ text: written.letter });
+  }));
+
+  // The same preview as a PDF on the company's letterhead (unsigned), to read or download before sending.
+  app.post("/api/reborn/admin/contracts/:userId/preview-pdf", deps.requireAdmin(async (req, res) => {
+    const userId = String(req.params.userId);
+    const written = await writeLetter(req, userId, await find(await deps.companyId(req), userId));
+    if (written.error) return res.status(written.error.status).json({ message: written.error.message });
+    const pdf = await renderContractPdf({
+      lang: written.lang, text: written.letter, labels: LABELS[written.lang], letterhead: await letterheadOf(),
+      meta: { date: new Date(), ref: "DRAFT", to: [written.fields.staffName, written.jobTitle].filter(Boolean).join(" · ") },
+    });
+    sendPdf(res, pdf, written.kind === "appointment" ? "letter-of-appointment-preview" : "employment-contract-preview");
   }));
 
   // Write the letter from the payroll profile and the role the admin set, and send it to the staff member to sign.

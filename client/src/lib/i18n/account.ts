@@ -428,6 +428,7 @@ export const accountT: Record<string, { en: string; zh: string; id: string }> = 
   'emp.sign': { en: 'I agree — sign the contract', zh: '我同意——签署合同', id: 'Saya setuju — tandatangani kontrak' },
   'emp.waiting': { en: 'You signed on {d}. Waiting for your admin to approve it.', zh: '您已于 {d} 签名，等待管理员批准。', id: 'Anda menandatangani pada {d}. Menunggu persetujuan admin.' },
   'emp.approved': { en: 'Approved on {d}. The signed PDF was sent to your email.', zh: '已于 {d} 批准，签署的 PDF 已发送到您的邮箱。', id: 'Disetujui pada {d}. PDF yang ditandatangani dikirim ke email Anda.' },
+  'emp.view': { en: 'View the PDF', zh: '查看 PDF', id: 'Lihat PDF' },
   'emp.download': { en: 'Download the PDF', zh: '下载 PDF', id: 'Unduh PDF' },
   'emp.link': { en: 'My employment · ID and contract', zh: '我的雇佣 · 证件与合同', id: 'Pekerjaan saya · ID dan kontrak' },
   'emp.linkDesc': { en: 'Upload your ID and sign your contract', zh: '上传证件并签署合同', id: 'Unggah ID dan tandatangani kontrak' },

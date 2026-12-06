@@ -55,3 +55,8 @@ test("should list the company rules in the letter before the breach clause", () 
   assert.match(text, /Company rules:[\s\S]*Working hours[\s\S]*Follow orders[\s\S]*Service standard[\s\S]*Breach of company rules/);
 });
 test("should list the company rules in the plain contract in Bahasa Indonesia", () => assert.match(clausesOf(buildContractText("id", FIELDS)), /Aturan Perusahaan[\s\S]*Standar layanan/));
+test("should say the company bears no consequence for false details, drugs, crime, debt or vice", () => {
+  const text = clausesOf(buildAppointmentText("en", FIELDS, "ID"));
+  assert.match(text, /fake ID, name or age[\s\S]*drugs[\s\S]*crime[\s\S]*debts[\s\S]*vice[\s\S]*Company is not responsible/);
+});
+test("should carry the personal-responsibility clause in the plain contract and in Bahasa Indonesia", () => assert.match(clausesOf(buildContractText("id", FIELDS)), /Data pribadi dan tanggung jawab pribadi[\s\S]*narkoba[\s\S]*utang/));

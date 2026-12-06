@@ -53,6 +53,15 @@ const RULES = {
 // The rules every staff member agrees to, as one clause with a line for each (the admin's own rules go in "Extra terms").
 export const rulesClause = (lang: ContractLang) => ({ heading: RULES[lang].heading, body: RULES[lang].items.map((line) => `- ${line}`).join("\n") });
 
+const RESPONSIBILITY = {
+  en: { heading: "Personal information and personal responsibility", body: "The Employee confirms that all personal information and documents given to the Company are true, including the name, age and identity document. If any of it is false or forged (for example a fake ID, name or age), or if the Employee uses drugs, commits any crime, has debts, or takes part in vice or illegal activities or services, the Employee alone is responsible. The Company is not responsible and bears no consequence for these matters, and may end the employment at once without notice, in line with {law}." },
+  zh: { heading: "个人资料与个人责任", body: "员工确认提供给公司的所有个人资料和证件均真实，包括姓名、年龄和身份证件。如其中任何内容虚假或伪造（例如假身份证、假姓名或假年龄），或员工吸毒、犯罪、负有债务，或参与恶习或非法活动或服务，均由员工本人承担全部责任。公司对这些事项不承担任何责任和后果，并可依照{law}随时终止雇佣而无需通知。" },
+  id: { heading: "Data pribadi dan tanggung jawab pribadi", body: "Karyawan menyatakan bahwa semua data pribadi dan dokumen yang diberikan kepada Perusahaan adalah benar, termasuk nama, usia, dan dokumen identitas. Jika ada yang palsu atau dipalsukan (misalnya KTP, nama, atau usia palsu), atau jika Karyawan memakai narkoba, melakukan tindak pidana, memiliki utang, atau terlibat dalam kegiatan atau layanan maksiat atau ilegal, maka Karyawan sendiri yang bertanggung jawab. Perusahaan tidak bertanggung jawab dan tidak menanggung akibat apa pun atas hal-hal tersebut, dan dapat mengakhiri hubungan kerja seketika tanpa pemberitahuan, sesuai {law}." },
+} as const;
+
+// False personal details, drugs, crime, debt or vice: the Company bears none of it.
+export const responsibilityClause = (lang: ContractLang, law: string) => ({ heading: RESPONSIBILITY[lang].heading, body: RESPONSIBILITY[lang].body.split("{law}").join(law) });
+
 export const breachClause = (lang: ContractLang, law: string) => ({ heading: T[lang].breach, body: T[lang].breachBody.split("{law}").join(law) });
 
 // Only while the staff member is on probation.

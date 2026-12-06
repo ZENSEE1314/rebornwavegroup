@@ -1,4 +1,5 @@
 import { dutiesForRole } from "@shared/jobDuties";
+import { LetterheadLogo } from "@/components/LetterheadLogo";
 import { PROBATION_CHOICES } from "@shared/probation";
 import type { ContractLang } from "@shared/staffContract";
 import { useEffect, useState } from "react";
@@ -86,6 +87,15 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form]);
   const [preview, setPreview] = useState<any>(null);
+  const openPdf = async (path: string, method: "GET" | "POST", mode: "view" | "download", fileName: string) => {
+    try {
+      const r = await apiRequest(method, `/api/reborn/admin/contracts/${userId}/${path}`, method === "POST" ? f : undefined);
+      const url = URL.createObjectURL(await r.blob());
+      if (mode === "view") window.open(url, "_blank");
+      else { const a = document.createElement("a"); a.href = url; a.download = fileName; a.click(); }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) { fail(e); }
+  };
   useEffect(() => setPreview(null), [form]);
   const showPreview = useMutation({ mutationFn: () => post("preview", f), onSuccess: (d: any) => setPreview(d.text), onError: fail });
   const send = useMutation({ mutationFn: () => post("send", f), onSuccess: (d: any) => { toast({ title: d.message }); setForm(null); setPreview(null); refresh(); }, onError: fail });
@@ -130,6 +140,7 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
       </button>
       {open && data && (
         <div className="space-y-3 border-t border-white/10 p-3">
+          <LetterheadLogo />
           <div>
             <p className="text-xs text-white/60">{data.hasId ? t("admin.ctr.idDone", { d: date(data.idUploadedAt) }) : t("admin.ctr.noId")}{data.idNumber ? ` · ${data.idNumber}` : ""}</p>
             <label className="mt-1 ml-2 inline-block cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-xs font-bold">{uploadId.isPending ? t("admin.ctr.uploading") : t("admin.ctr.uploadFor")}<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) uploadId.mutate(file); e.target.value = ""; }} /></label>
@@ -159,6 +170,10 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
                     <p className="whitespace-pre-line">{preview.intro}</p>
                     {preview.clauses.map((c: any, i: number) => <div key={i}><p className="font-semibold">{i + 1}. {c.heading}</p><p className="text-white/70 whitespace-pre-line">{c.body}</p></div>)}
                     <p className="pt-1 text-white/60">{preview.closing}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => openPdf("preview-pdf", "POST", "view", "")} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">📄 {t("admin.ctr.viewPdf")}</button>
+                    <button type="button" onClick={() => openPdf("preview-pdf", "POST", "download", `contract-${name.replace(/\W+/g, "_")}.pdf`)} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">⬇ {t("admin.ctr.downloadPdf")}</button>
                   </div>
                   <div className="flex gap-2">
                     <button type="button" onClick={() => setPreview(null)} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("admin.ctr.previewEdit")}</button>
@@ -193,7 +208,8 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
           {status === "approved" && <p className="text-xs text-emerald-200">{t("admin.ctr.approvedOn", { d: date(data.approvedAt) })}</p>}
           {status !== "none" && data.text && (
             <div className="flex gap-2">
-              <button type="button" onClick={download} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("admin.ctr.pdf")}</button>
+              <button type="button" onClick={() => openPdf("pdf", "GET", "view", "")} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">📄 {t("admin.ctr.viewPdf")}</button>
+              <button type="button" onClick={download} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">⬇ {t("admin.ctr.downloadPdf")}</button>
               {status === "approved" && <button type="button" onClick={() => email.mutate()} disabled={email.isPending} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("admin.ctr.emailAgain")}</button>}
             </div>
           )}

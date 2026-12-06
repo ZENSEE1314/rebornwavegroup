@@ -66,6 +66,15 @@ export default function RebornEmployment() {
     if (!file) return;
     try { setPhoto(await photoToDataUrl(file)); } catch { toast({ title: t("emp.badPhoto"), variant: "destructive" }); }
   };
+  const viewPdf = async () => {
+    try {
+      const r = await apiRequest("GET", "/api/reborn/my-employment/pdf");
+      if (!r.ok) throw new Error((await r.json()).message);
+      const url = URL.createObjectURL(await r.blob());
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) { fail(e); }
+  };
   const download = async () => {
     try {
       const r = await apiRequest("GET", "/api/reborn/my-employment/pdf");
@@ -123,7 +132,10 @@ export default function RebornEmployment() {
             {status === "approved" && (
               <div className="mt-3">
                 <p className="rounded-xl bg-emerald-500/10 p-2 text-xs text-emerald-200">{t("emp.approved", { d: date(data.approvedAt) })}</p>
-                <button onClick={download} className="mt-2 w-full rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("emp.download")}</button>
+                <div className="mt-2 flex gap-2">
+                  <button onClick={viewPdf} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">📄 {t("emp.view")}</button>
+                  <button onClick={download} className="flex-1 rounded-xl bg-white/10 py-2.5 text-sm font-bold">{t("emp.download")}</button>
+                </div>
               </div>
             )}
           </>

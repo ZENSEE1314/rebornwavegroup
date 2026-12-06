@@ -3,7 +3,7 @@
 // signs it in the app, the admin approves it, and the PDF is e-mailed to both. This is a general template: a company should have a
 // lawyer check the wording for its own country.
 import { probationClause } from "./probation";
-import { breachClause, probationLeaveClause, rulesClause } from "./companyRules";
+import { breachClause, probationLeaveClause, responsibilityClause, rulesClause } from "./companyRules";
 import { lawPhrase } from "./appointmentLetter";
 
 export type ContractLang = "en" | "zh" | "id";
@@ -118,6 +118,7 @@ export function buildContractText(lang: ContractLang, f: ContractFields): Contra
   if (f.extraTerms.trim()) clauses.push({ heading: t.extra, body: f.extraTerms.trim() });
   clauses.push({ heading: t.end, body: t.endBody });
   clauses.push(rulesClause(lang));
+  clauses.push(responsibilityClause(lang, law));
   clauses.push(breachClause(lang, law));
   return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName }), clauses, closing: t.closing };
 }
