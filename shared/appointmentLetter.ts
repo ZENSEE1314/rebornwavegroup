@@ -3,7 +3,7 @@
 // general wording), in the language chosen (the staff member's own language by default). A general template: have a lawyer check it for the country.
 import { countryOf } from "./countries";
 import { probationClause } from "./probation";
-import { breachClause, probationLeaveClause } from "./companyRules";
+import { breachClause, probationLeaveClause, rulesClause } from "./companyRules";
 import type { ContractFields, ContractLang, ContractText } from "./staffContract";
 
 // The letter's own language for a country: Indonesia writes in Bahasa Indonesia, the Chinese-speaking places in 中文, everywhere else in English.
@@ -147,6 +147,7 @@ export function buildAppointmentText(lang: ContractLang, f: ContractFields, coun
   clauses.push({ heading: t.conduct, body: t.conductBody });
   if (f.extraTerms.trim()) clauses.push({ heading: t.extra, body: f.extraTerms.trim() });
   clauses.push({ heading: t.notice, body: fill(t.noticeBody, { law }) });
+  clauses.push(rulesClause(lang));
   clauses.push(breachClause(lang, law));
   clauses.push({ heading: t.law, body: fill(t.lawBody, { law }) });
   return { title: t.title, intro: fill(t.intro, { company: f.company, staff: f.staffName, country: countryName }), clauses, closing: t.closing };

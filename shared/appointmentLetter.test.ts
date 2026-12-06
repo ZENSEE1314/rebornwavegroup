@@ -50,3 +50,8 @@ test("should carry both rules in the plain contract too", () => {
   assert.match(text, /Cuti selama masa percobaan[\s\S]*tidak dibayar/);
 });
 test("should write the breach rule in Chinese", () => assert.match(clausesOf(buildAppointmentText("zh", FIELDS, "ID")), /无需提前通知/));
+test("should list the company rules in the letter before the breach clause", () => {
+  const text = clausesOf(buildAppointmentText("en", FIELDS, "ID"));
+  assert.match(text, /Company rules:[\s\S]*Working hours[\s\S]*Follow orders[\s\S]*Service standard[\s\S]*Breach of company rules/);
+});
+test("should list the company rules in the plain contract in Bahasa Indonesia", () => assert.match(clausesOf(buildContractText("id", FIELDS)), /Aturan Perusahaan[\s\S]*Standar layanan/));
