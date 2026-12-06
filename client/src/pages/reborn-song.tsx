@@ -17,6 +17,7 @@ function useDebounced(value: string, delay = 450) {
 }
 
 const LIBRARY_SHOWN = 100;
+const MATCHING_SINGERS_SHOWN = 12;
 type SearchResponse = { songs: any[]; spotifyConnected: boolean; freeCatalogConnected: boolean; boxConnected?: boolean; slow?: boolean; youtubeOn?: boolean };
 
 export default function RebornSong() {
@@ -182,16 +183,28 @@ function QueueBoard() {
   );
 }
 
-function SongRow({ s, onRequest, pending }: any) {
+const singerOf = (s: any) => ({ name: s.artist, photo: s.photo || "", photoUrl: s.artistPhoto || "" });
+
+function SingerPicture({ photo, photoUrl, className }: { photo?: string; photoUrl?: string; className: string }) {
+  if (photo) return <img src={`/api/reborn/karaoke/photo/${photo}`} alt="" loading="lazy" className={`${className} object-cover`} />;
+  if (photoUrl) return <img src={photoUrl} alt="" loading="lazy" className={`${className} object-cover`} />;
+  return <span className={`${className} flex items-center justify-center`} style={{ background: "rgba(201,168,76,0.15)" }}><Mic2 className="w-5 h-5 text-amber-300" /></span>;
+}
+
+// The picture of a song's singer; tapping it opens that singer's songs.
+function SingerPhotoButton({ s, onSinger }: any) {
+  const picture = <SingerPicture photo={s.photo} photoUrl={s.artistPhoto} className="w-11 h-11 rounded-xl flex-shrink-0" />;
+  return s.artist && onSinger ? <button type="button" aria-label={s.artist} onClick={() => onSinger(singerOf(s))} className="min-h-0 p-0 flex-shrink-0">{picture}</button> : picture;
+}
+
+function SongRow({ s, onRequest, pending, onSinger }: any) {
   const { t } = useTranslation();
   return (
     <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/5 border border-white/10">
-      {s.photo ? <img src={`/api/reborn/karaoke/photo/${s.photo}`} alt="" loading="lazy" className="w-11 h-11 rounded-xl object-cover flex-shrink-0" />
-        : s.artistPhoto ? <img src={s.artistPhoto} alt="" className="w-11 h-11 rounded-xl object-cover flex-shrink-0" />
-        : <span className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(201,168,76,0.15)" }}><Music2 className="w-5 h-5 text-amber-300" /></span>}
+      <SingerPhotoButton s={s} onSinger={onSinger} />
       <div className="flex-1 min-w-0">
         <p className="font-semibold truncate flex items-center gap-1">{s.source === "karaoke" && <span className="text-[10px] font-bold text-emerald-300" title={t("vn.song.inBox")}>{String(s.karaokeCode || "").startsWith("yt:") ? "▶" : "🎤"}</span>}{s.title}{s.isHit && <span className="text-[10px] font-bold text-amber-300 bg-amber-400/10 px-1.5 py-0.5 rounded">{t("vn.song.hit")}</span>}</p>
-        <p className="text-xs text-white/50 truncate">{s.artist || t("vn.song.singerOptional")}{s.spotifyUrl && <a href={s.spotifyUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-emerald-400"><ExternalLink className="w-3 h-3" /> Spotify</a>}{!s.spotifyUrl && s.catalogUrl && <a href={s.catalogUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-cyan-300"><ExternalLink className="w-3 h-3" /> {s.source === "apple" ? "Apple" : "MusicBrainz"}</a>}</p>
+        <p className="text-xs text-white/50 truncate">{s.artist && onSinger ? <button type="button" onClick={() => onSinger(singerOf(s))} className="min-h-0 p-0 text-left underline decoration-white/20">{s.artist}</button> : s.artist || t("vn.song.singerOptional")}{s.spotifyUrl && <a href={s.spotifyUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-emerald-400"><ExternalLink className="w-3 h-3" /> Spotify</a>}{!s.spotifyUrl && s.catalogUrl && <a href={s.catalogUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-cyan-300"><ExternalLink className="w-3 h-3" /> {s.source === "apple" ? "Apple" : "MusicBrainz"}</a>}</p>
       </div>
       <button onClick={() => onRequest(s)} disabled={pending} className="px-3 py-1.5 rounded-full text-xs font-bold text-black flex-shrink-0" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{t("vn.song.request")}</button>
     </div>
@@ -231,7 +244,7 @@ function SongSystem() {
     refetchInterval: (qy: any) => (qy?.state?.data?.loading ? 5000 : false),
   });
   useEffect(() => { if (listAnswer?.songs) setListRows((rows) => (listPage === 1 ? listAnswer.songs : [...rows, ...listAnswer.songs.filter((x: any) => !rows.some((r) => r.code === x.code))])); }, [listAnswer, listPage]);
-  const { data: library = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/songs"], queryFn: () => apiRequest("GET", "/api/reborn/songs").then((r) => r.json()), enabled: isOffline && !search });
+  const { data: library = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/songs"], queryFn: () => apiRequest("GET", "/api/reborn/songs").then((r) => r.json()), enabled: isOffline && (!search || !!singer) });
   // Singers: pages are added under each other ("Show more"); each page is one question to the song system.
   const [singerRows, setSingerRows] = useState<any[]>([]);
   const { data: singerAnswer, isFetching: isLoadingSingers } = useQuery<any>({
@@ -246,11 +259,20 @@ function SongSystem() {
   const { data: songsAnswer, isFetching: isLoadingSongs } = useQuery<any>({
     queryKey: ["/api/reborn/karaoke/singer-songs", singer?.name, songPage],
     queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singer-songs?name=${encodeURIComponent(singer.name)}&page=${songPage}`).then((r) => r.json()),
-    enabled: !!singer && status?.online !== false,
+    enabled: !!singer && status?.online === true,
     refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
   });
   useEffect(() => { if (songsAnswer?.songs) setSingerSongs((rows) => (songPage === 1 ? songsAnswer.songs : [...rows, ...songsAnswer.songs.filter((x: any) => !rows.some((r) => r.code === x.code))])); }, [songsAnswer, songPage]);
   const openSinger = (x: any) => { setSinger(x); setSongPage(1); setSingerSongs([]); };
+  // Singers that match the search, with their photo: tapping one opens that singer's songs.
+  const { data: matchingSingers } = useQuery<any>({
+    queryKey: ["/api/reborn/karaoke/singers", "search", search],
+    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=&q=${encodeURIComponent(search)}&page=1`).then((r) => r.json()),
+    enabled: search.length > 0 && !isYoutube && status?.online === true,
+  });
+  const singersInResults: any[] = isOffline
+    ? Array.from(new Map((found?.songs || []).filter((x: any) => x.artist).map((x: any) => [x.artist, singerOf(x)])).values())
+    : (matchingSingers?.singers || []).slice(0, MATCHING_SINGERS_SHOWN).map((x: any) => ({ name: x.name, photo: x.photo || "", photoUrl: "", songs: x.songs }));
   const req = useMutation({
     // A song picked from the song system is ordered by its number there, so the right song plays.
     mutationFn: (song: any) => apiRequest("POST", "/api/reborn/songs/request", { title: song.title, artist: song.artist, karaokeCode: song.karaokeCode || song.code, performanceMode: "self", vocal }).then((r) => r.json()),
@@ -267,7 +289,8 @@ function SongSystem() {
     setSending((l) => (l.includes(k) ? l : [...l, k]));
     req.mutate(x, { onSettled: () => setSending((l) => l.filter((v) => v !== k)) });
   };
-  const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={sending.includes(keyOf(x))} />;
+  const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={sending.includes(keyOf(x))} onSinger={isYoutube ? undefined : openSinger} />;
+  const singerLibrarySongs = isOffline && singer ? library.filter((x) => x.artist === singer.name) : [];
 
   return (
     <div>
@@ -283,26 +306,36 @@ function SongSystem() {
         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
         <input value={q} onChange={(e) => { setQ(e.target.value); setSinger(null); }} placeholder={isYoutube ? t("vn.song.youtubePh") : t("vn.song.searchSystemPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
       </div>
-      {search ? (
+      {singer && !isYoutube ? (
+        <>
+          <button onClick={() => setSinger(null)} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {t("vn.song.backToSingers")}</button>
+          <div className="mb-3 flex items-center gap-3">
+            <SingerPicture photo={singer.photo} photoUrl={singer.photoUrl} className="h-16 w-16 rounded-2xl" />
+            <div><p className="text-xl font-extrabold">{singer.name}</p>{singer.songs != null && <p className="text-xs text-white/50">{t("vn.song.songsN", { n: String(singer.songs) })}</p>}</div>
+          </div>
+          <div className="space-y-2">{(isOffline ? singerLibrarySongs : singerSongs).map(rowOf)}</div>
+          {isLoadingSongs && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
+          {songsAnswer && songPage < songsAnswer.maxPage && <button onClick={() => setSongPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
+        </>
+      ) : search ? (
         <>
           <p className="mb-3 flex items-center gap-2 text-xs text-white/40">{isSearching && <Loader2 className="w-4 h-4 animate-spin text-amber-300" />}{isSearching ? t("vn.song.searchingAll") : t("vn.song.resultsBox")}</p>
+          {singersInResults.length > 0 && (
+            <div className="mb-3 flex gap-3 overflow-x-auto pb-1">
+              {singersInResults.map((x) => (
+                <button key={x.name} type="button" onClick={() => openSinger(x)} className="min-h-0 w-16 flex-shrink-0 p-0 text-center">
+                  <SingerPicture photo={x.photo} photoUrl={x.photoUrl} className="mx-auto h-14 w-14 rounded-full" />
+                  <span className="mt-1 block truncate text-[11px] text-white/70">{x.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {isSearching && !(found?.songs || []).length && <div className="flex justify-center py-10"><Loader2 className="w-8 h-8 animate-spin text-amber-300" /></div>}
           {!isSearching && !(found?.songs || []).length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{isYoutube ? (found?.youtubeOn === false ? t("vn.song.youtubeOff") : t("vn.song.noYoutube")) : found?.slow ? t("vn.song.searchSlow") : t("vn.song.noSongsSystem")}</p></div>}
           <div className="space-y-2">{(found?.songs || []).map(rowOf)}</div>
         </>
       ) : isYoutube ? (
         <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{t("vn.song.youtubeHint")}</p></div>
-      ) : singer ? (
-        <>
-          <button onClick={() => setSinger(null)} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {t("vn.song.backToSingers")}</button>
-          <div className="mb-3 flex items-center gap-3">
-            {singer.photo ? <img src={`/api/reborn/karaoke/photo/${singer.photo}`} alt="" className="h-16 w-16 rounded-2xl object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-400/15"><Mic2 className="h-7 w-7 text-amber-300" /></span>}
-            <div><p className="text-xl font-extrabold">{singer.name}</p><p className="text-xs text-white/50">{t("vn.song.songsN", { n: String(singer.songs ?? "") })}</p></div>
-          </div>
-          <div className="space-y-2">{singerSongs.map(rowOf)}</div>
-          {isLoadingSongs && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
-          {songsAnswer && songPage < songsAnswer.maxPage && <button onClick={() => setSongPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
-        </>
       ) : isOffline ? (
         <div className="space-y-2">{library.slice(0, LIBRARY_SHOWN).map((x) => <SongRow key={x.id} s={x} onRequest={ask} pending={sending.includes(keyOf(x))} />)}</div>
       ) : (
