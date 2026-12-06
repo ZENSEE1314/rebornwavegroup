@@ -36,6 +36,8 @@ export const REPLICATED_TABLES: TableSpec[] = [
   t("expense_uploads", [], "company"),
   t("expense_vendors", [], "company"),
   t("supplier_payables", [], "company"),
+  t("cash_drawer_sessions", [], "company"),
+  t("item_claims", [], "company"),
   t("receipt_memory", [], "company"),
   t("payslips", [], "company"),
   t("staff_contracts", [], "company"),

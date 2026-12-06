@@ -65,6 +65,8 @@ import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leave
 import { fifoSaleCosts, loadFifo, registerStockLayers } from "./stockLayers";
 import { summariseStock } from "./stockSummary";
 import { registerSecurityRoutes } from "./security";
+import { registerDrawerRoutes } from "./drawerRoutes";
+import { registerItemClaimRoutes, issueItemClaims, voidItemClaims, restoreItemClaims } from "./itemClaims";
 import { createRunOnce } from "./runOnce";
 import { registerStaffContractRoutes } from "./staffContracts";
 import { stationFor, STATIONS } from "@shared/station";
@@ -98,7 +100,7 @@ import {
   kosGifts, songs, songRequests, friendships, chatMessages,
   appSettings, kosGiftTypes, adminLogs, topUpRequests, events,
   posProducts, referrals, posTickets, posTicketItems, stockMovements, ledgerEntries, receiptMemory, staffCharges, staffItemCommissions, bottleKeeps, gameRanks, crmContacts, crmMessages, appointments,
-  staffAttendance, workerShifts, leaveRequests, bridgeCompanies, bridgeCompanyMembers, bridgePositions, bridgeStaffProfiles, bridgeStaffReviews, commissionHistory, expenseUploads, expenseVendors, supplierPayables,
+  staffAttendance, workerShifts, leaveRequests, bridgeCompanies, bridgeCompanyMembers, bridgePositions, bridgeStaffProfiles, bridgeStaffReviews, commissionHistory, expenseUploads, expenseVendors, supplierPayables, cashDrawerSessions,
   venueCheckins, memberWalletTransactions, memberPackages,
 } from "@shared/schema";
 import { ilike, or } from "drizzle-orm";
@@ -537,7 +539,8 @@ async function buildDailyClosingReport(day: string) {
   // Bills the customer has not paid (kept open "on account"): carried over to the next day, listed on the closing report.
   const unpaid = await db.select().from(posTickets).where(and(eq(posTickets.status, "open"), eq(posTickets.onAccount, true)));
   const onAccount = { count: unpaid.length, total: unpaid.reduce((sum, t) => sum + Number(t.total), 0), bills: unpaid.slice(0, 50).map((t) => ({ orderNo: t.orderNo, customer: t.onAccountCustomer || "", phone: t.onAccountPhone || "", total: Number(t.total), since: t.onAccountDay || "" })) };
-  return { day, closedAt: new Date().toISOString(), ticketCount: tickets.length, items, onAccount, totals: { ...totals, cost, salesNet: totals.subtotal - totals.discount, profit: totals.revenue - totals.tax - cost - totals.commission } };
+  const drawer = await db.select().from(cashDrawerSessions).where(and(eq(cashDrawerSessions.day, day), isNotNull(cashDrawerSessions.closedAt))).orderBy(asc(cashDrawerSessions.openedAt));
+  return { day, closedAt: new Date().toISOString(), ticketCount: tickets.length, items, onAccount, drawer, totals: { ...totals, cost, salesNet: totals.subtotal - totals.discount, profit: totals.revenue - totals.tax - cost - totals.commission } };
 }
 // Pay a POS bill from the member's RP credits: one atomic UPDATE that only
 // succeeds when the balance covers it. Returns the new balance, or null (+ current
@@ -1340,12 +1343,13 @@ async function setSongSwitch(key: string, on: boolean) {
   const value = on ? "true" : "false";
   await db.insert(appSettings).values({ key, value, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
 }
-async function advanceSongQueue(cid: number | null, how: "done" | "skip", by?: string | null) {
+// The karaoke bridge, when the box takes turns with its own songs: `hold` = finish only (a box song is next), `startId` = start the song the box plays now.
+async function advanceSongQueue(cid: number | null, how: "done" | "skip", by?: string | null, pickNext: { hold?: boolean; startId?: number } = {}) {
   const current = await songNowPlaying(cid);
   if (current) await db.update(songRequests).set({ status: how === "skip" ? "skipped" : "confirmed", adminId: by || current.adminId }).where(eq(songRequests.id, current.id));
   // Paused: the song on now may finish, but the next one waits for Resume.
-  const queue = (await songQueuePaused()) || !(await songSwitches()).tablesOn ? [] : await fairSongQueue(cid);
-  const next = queue[0];
+  const queue = pickNext.hold || (await songQueuePaused()) || !(await songSwitches()).tablesOn ? [] : await fairSongQueue(cid);
+  const next = queue.find((r) => r.id === pickNext.startId) || queue[0];
   let playing: any = null;
   if (next) {
     [playing] = await db.update(songRequests).set({ status: "playing", confirmedAt: new Date(), tableLabel: next.table || next.tableLabel || null }).where(and(eq(songRequests.id, next.id), eq(songRequests.status, "pending"))).returning();
@@ -1356,7 +1360,7 @@ async function advanceSongQueue(cid: number | null, how: "done" | "skip", by?: s
         body: song,
       }), { path: "/songs", songRequestId: playing.id, status: "playing" }).catch(() => {});
       // The member after them: "you're up next".
-      const after = queue[1];
+      const after = queue.find((r) => r.id !== next.id);
       if (after && after.userId !== playing.userId) notifyUserI18n(after.userId, "song_next", (lang) => ({
         title: pick(lang, { en: "🎶 You're up next", zh: "🎶 下一首就是你", id: "🎶 Kamu berikutnya" }),
         body: [after.title, after.artist].filter(Boolean).join(" — "),
@@ -3230,7 +3234,7 @@ export function registerRebornRoutes(app: Express) {
     if (req.body?.finishedId && cur && Number(req.body.finishedId) !== cur.id) return res.json({ nowPlaying: (await songQueueBoard(cid)).nowPlaying, stale: true });
     // { defer: true }: the song on now is not stored on the box (it would have to be downloaded), so it goes to the back of tonight's queue and a song that can play starts first.
     if (req.body?.defer === true && cur) await db.update(songRequests).set({ status: "pending", createdAt: new Date(), confirmedAt: null }).where(eq(songRequests.id, cur.id));
-    await advanceSongQueue(cid, req.body?.skip === true ? "skip" : "done", null);
+    await advanceSongQueue(cid, req.body?.skip === true ? "skip" : "done", null, { hold: req.body?.hold === true, startId: Number(req.body?.startId) || undefined });
     res.json({ nowPlaying: (await songQueueBoard(cid)).nowPlaying });
   });
   // The bridge asks for searches to run on the box (held open up to 20 s so a member's search is picked up at once) and sends the answers back.
@@ -4375,7 +4379,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       cost: isService ? "0" : String(Number(b.cost) || 0), stock: isService ? 0 : Number(b.stock) || 0, imageUrl: await pictureFromAddress(b.imageUrl),
       ...packPricingFields(b),
       supplierName: b.supplierName || null, supplierAddress: b.supplierAddress || null, supplierPhone: b.supplierPhone || null,
-      active: b.active !== false, posVisible: b.posVisible !== false, recommended: !!b.recommended, referralOk: b.referralOk !== false, salesCommissionOk: b.salesCommissionOk !== false, appDiscountOk: b.appDiscountOk !== false, noDiscount: !!b.noDiscount, ...staffCommissionFields(b), sortOrder: Number(b.sortOrder) || 0,
+      active: b.active !== false, posVisible: b.posVisible !== false, recommended: !!b.recommended, referralOk: b.referralOk !== false, salesCommissionOk: b.salesCommissionOk !== false, appDiscountOk: b.appDiscountOk !== false, noDiscount: !!b.noDiscount, claimQr: !!b.claimQr, ...staffCommissionFields(b), sortOrder: Number(b.sortOrder) || 0,
       ...happyFieldsOf(b),
       isService: !!b.isService,
       ...packageFields(b),
@@ -4424,6 +4428,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     if (b.salesCommissionOk !== undefined) patch.salesCommissionOk = !!b.salesCommissionOk;
     if (b.appDiscountOk !== undefined) patch.appDiscountOk = !!b.appDiscountOk;
     if (b.noDiscount !== undefined) patch.noDiscount = !!b.noDiscount;
+    if (b.claimQr !== undefined) patch.claimQr = !!b.claimQr;
     if (b.noExpenseCost !== undefined) patch.noExpenseCost = !!b.noExpenseCost;
     if (b.staffCommissionKind !== undefined || b.staffCommissionValue !== undefined || b.staffCommissionStaffIds !== undefined) Object.assign(patch, staffCommissionFields({ staffCommissionKind: prev.staffCommissionKind, staffCommissionValue: prev.staffCommissionValue, staffCommissionStaffIds: prev.staffCommissionStaffIds, ...b }));
     if (b.isService !== undefined) patch.isService = !!b.isService;
@@ -5222,6 +5227,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     if (commission) await bookCommission(row.id, row.orderNo, commission, staffId);
     if (!costRequest.atCost) await payReferral(row.id, { subtotal, discount, total, due }, settings);
     await recordSpend(row.id, !!costRequest.atCost);
+    await issueItemClaims(row.id);
     await bookItemCommissions(row.id, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: row.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: row.id });
     if (u?.id) await notifyUserI18n(u.id, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: row.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: row.id });
@@ -5671,6 +5677,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     if (commission) { await db.update(posTickets).set(commissionColumns(commission)).where(eq(posTickets.id, id)); await bookCommission(id, o.orderNo, commission, staffId); }
     if (!costRequest.atCost) await payReferral(id, { subtotal, discount, total, due }, settings);
     await recordSpend(id, !!costRequest.atCost); // the bill's pet EXP and egg QR
+    await issueItemClaims(id);
     await bookItemCommissions(id, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: o.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: id });
     if (o.memberId) await notifyUserI18n(o.memberId, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: o.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: id });
@@ -6427,6 +6434,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     if (paidAmount > 0) await db.insert(ledgerEntries).values({ kind: "expense", category: "refund", amount: String(paidAmount), note: `Refund ${order.orderNo}: ${reason}`, refType: "pos_refund", refId: String(id), userId: order.memberId || null });
     await reverseReferralCommission(id); // the referrer's RP credits for this bill go back
+    await voidItemClaims(id);
     await voidSpend(id); // its unclaimed egg is withdrawn and the pet EXP it gave is taken back
     await voidItemCommissions(id);
     if (Number(order.commissionAmount) > 0) await db.insert(ledgerEntries).values({ kind: "income", category: "commission_reversal", amount: String(order.commissionAmount), note: `Commission returned (refund ${order.orderNo})`, refType: "pos_commission_reversal", refId: String(id), userId: actorId });
@@ -6495,6 +6503,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [updated] = await db.update(posTickets).set({ status: "paid", refundReason: null, refundedBy: null, refundedAt: null }).where(eq(posTickets.id, id)).returning();
     await logAdmin(req, { targetType: "pos_order", targetId: String(id), action: "undo_refund", entityType: "accounting", description: `Undid the refund of ${order.orderNo} RP ${Number(order.total)}` });
     await restoreSpend(id);
+    await restoreItemClaims(id);
     emitLiveUpdate("/api/reborn/pos/orders", { action: "REFUND_UNDONE", resource: String(id) });
     res.json({ message: tr(req, { en: "{no} is paid again", zh: "{no} 已恢复为已付款", id: "{no} kembali berstatus dibayar" }, { no: order.orderNo }), order: updated });
   }));
@@ -8821,6 +8830,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(appSettings).values({ key, value, updatedAt: new Date() })
       .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
   };
+  registerItemClaimRoutes(app, { requireStaff, publicBase, companyIdOf: rebornCompanyId, userNameOf: async (companyId, userId) => (await realNamesOf(companyId, [userId])).get(userId) || nameOf(await storage.getUser(userId)) });
+  registerDrawerRoutes(app, {
+    requireStaff,
+    companyIdOf: rebornCompanyId,
+    venueDay: async () => (await ensureVenueSession()).day,
+    userNameOf: async (companyId, userId) => (await realNamesOf(companyId, [userId])).get(userId) || nameOf(await storage.getUser(userId)),
+    log: (req, targetId, action, description) => logAdmin(req, { targetType: "cash_drawer", targetId: String(targetId), action, entityType: "accounting", description }),
+  });
   registerSecurityRoutes(app, {
     requireStaff,
     requireAdmin,

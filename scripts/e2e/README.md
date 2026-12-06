@@ -11,6 +11,8 @@ npm run build
 DATABASE_URL=postgres://postgres:pw@127.0.0.1:54329/reborn SESSION_SECRET=test PORT=3999 NODE_ENV=production node dist/index.js &
 node scripts/e2e/00-create-admin.mjs         # admin@test.local / Passw0rd!
 node scripts/e2e/pos-kitchen.mjs             # bundles, offline-sale ids, kitchen claim, stock, refunds
+node scripts/e2e/drawer-count.mjs            # starting cash, closing count and tally
+node scripts/e2e/claim-qr.mjs               # claim-later QR: one per unit sold, one scan hands it over, refund cancels
 node scripts/e2e/staff-payroll-schedule.mjs  # staff lists, real names, rating, payslips, schedule, contract + ID
 ```
 

@@ -157,6 +157,7 @@ const RebornChat           = lazy(() => import("@/pages/reborn-chat"));
 const RebornOrder          = lazy(() => import("@/pages/reborn-order"));
 const RebornPos            = withText("staff", () => import("@/pages/reborn-pos"));
 const RebornKitchen        = withText("staff", () => import("@/pages/reborn-kitchen"));
+const RebornClaim          = withText("staff", () => import("@/pages/reborn-claim"));
 const RebornProfile        = lazy(() => import("@/pages/reborn-profile"));
 const RebornBottles        = lazy(() => import("@/pages/reborn-bottles"));
 const RebornHistory        = lazy(() => import("@/pages/reborn-history"));
@@ -249,7 +250,7 @@ function HomeRedirect() {
 // camera): send them to login / sign-up and come back to the same link after.
 const AFTER_LOGIN_KEY = "reborn.afterLogin";
 // Pages the venue computers open by themselves (the POS app starts on /pos): signed out, they must ask for a login, never show "not found".
-const STAFF_PAGES = ["/pos", "/kitchen", "/reborn-admin", "/staff-feedback", "/support", "/referrals", "/my-referral", "/loyalty-program"];
+const STAFF_PAGES = ["/pos", "/kitchen", "/claim", "/reborn-admin", "/staff-feedback", "/support", "/referrals", "/my-referral", "/loyalty-program"];
 
 function LoginFirst() {
   const to = window.location.pathname + window.location.search;
@@ -458,6 +459,7 @@ function Router() {
             <Route path="/bottles" component={GatedRebornBottles} />
             <Route path="/pos" component={RebornPos} />
             <Route path="/kitchen" component={RebornKitchen} />
+            <Route path="/claim" component={RebornClaim} />
             <Route path="/reborn-admin" component={RebornAdmin} />
             <Route path="/staff-feedback" component={StaffFeedback} />
             <Route path="/complete-app" component={CompleteApp} />

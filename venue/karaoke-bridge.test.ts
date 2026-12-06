@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain .mjs program
-import { createBridge, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames } from "./karaoke-bridge.mjs";
+import { createBridge, turnOrder, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames } from "./karaoke-bridge.mjs";
 
 // Answers shaped like the real box: JSONP, and the song list is a JSON string inside.
 const songList = JSON.stringify([
@@ -444,9 +444,10 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
     const u = new URL(url);
     if (u.pathname.endsWith("/api/karaoke/queue")) return reply(state.board);
     if (u.pathname.endsWith("/api/karaoke/next")) {
-      state.nextCalls.push(JSON.parse(init.body));
-      const [next, ...rest] = state.board.queue; // the app starts the first of its fair queue
-      state.board = { ...state.board, nowPlaying: next || null, queue: rest };
+      const body = JSON.parse(init.body);
+      state.nextCalls.push(body);
+      const next = body.hold ? null : state.board.queue.find((x: any) => x.id === body.startId) || state.board.queue[0]; // the app starts the first of its fair queue
+      state.board = { ...state.board, nowPlaying: next || null, queue: state.board.queue.filter((x: any) => x !== next) };
       return reply({});
     }
     if (u.pathname.endsWith("/api/karaoke/controls")) return reply({ commands: initial.controls?.splice(0) ?? [] });
@@ -625,6 +626,50 @@ describe("staff re-order the songs on the box", () => {
   });
 });
 
+describe("taking turns with the songs picked on the box", () => {
+  const byHand = (xH: string) => ({ xH, sONGBM: "h" + xH, sONGNAME: "by hand " + xH, sINGER: "x" });
+  const queued = (id: number, table: string, round: number) => req(id, table, { round });
+  // The box plays 1 and holds 2..6; tables A (3 songs) and B (2 songs) wait in the app.
+  const turnsWorld = () => {
+    const world = playlistWorld({ nowPlaying: null, queue: [queued(1, "A", 1), queued(2, "A", 1), queued(3, "B", 1), queued(4, "B", 1), queued(5, "A", 2)], lookahead: 2 });
+    Object.assign(world.state.board, { systemOn: true, perTurn: 2 });
+    world.state.playlist.push(...["1", "2", "3", "4", "5", "6"].map(byHand));
+    return world;
+  };
+  // Let the box play to the end, one song at a time, and note what it played.
+  const playAll = async (world: ReturnType<typeof turnsWorld>, songs: number) => {
+    const played: string[] = [];
+    for (let i = 0; i < songs; i++) {
+      for (let r = 0; r < 4; r++) await world.bridge.tick();
+      played.push(world.state.playlist[0]?.sONGBM);
+      world.state.playlist.shift();
+    }
+    return played;
+  };
+
+  it("should play two box songs, two of each table, and keep every box song", async () => {
+    assert.deepEqual(await playAll(turnsWorld(), 11), ["h1", "h2", "c1", "c2", "c3", "c4", "h3", "h4", "c5", "h5", "h6"]);
+  });
+
+  it("should not start an app song while a box song is playing", async () => {
+    const world = turnsWorld();
+    for (let r = 0; r < 4; r++) await world.bridge.tick();
+    assert.deepEqual(world.state.nextCalls, []);
+  });
+
+  it("should finish a table's song without starting another when a box song is next", async () => {
+    const world = turnsWorld();
+    await playAll(world, 6);
+    await world.bridge.tick();
+    assert.deepEqual(world.state.nextCalls.at(-1), { finishedId: 4, hold: true });
+  });
+
+  it("should keep two box songs in front of a table that has just asked", () => {
+    const order = turnOrder({ systemIds: ["s2", "s3"], appSongs: [{ id: "a1", group: "A", round: 1 }], perTurn: 2, turn: { who: "system", count: 1 }, served: new Set() });
+    assert.deepEqual(order, ["s2", "a1", "s3"]);
+  });
+});
+
 describe("song system songs switch (the system is one more table)", () => {
   const handOrdered = [1, 2, 3, 4].map((n) => ({ cLOUD: 0, sINGER: "Singer", sONGBM: String(100 + n), sONGNAME: `Hand ${n}`, xH: String(n) }));
   function boxWorld(board: any) {
@@ -641,11 +686,11 @@ describe("song system songs switch (the system is one more table)", () => {
     };
     return { bridge: createBridge({ cloudUrl: "https://cloud.test", token: "t", boxUrl: "http://box/demo", fetchImpl: fetchImpl as any, log: () => {} }), commands, posted };
   }
-  it("should keep only the allowed number of system songs, the one playing never cut", async () => {
+  it("should keep every system song while the switch is on", async () => {
     const { bridge, commands, posted } = boxWorld({ paused: false, nowPlaying: null, queue: [], systemOn: true, perTurn: 2 });
     await bridge.tick();
-    assert.deepEqual(commands.sort(), ["Del1:3", "Del1:4"]);
-    assert.deepEqual(posted[0].songs.map((x: any) => x.title), ["Hand 1", "Hand 2"]);
+    assert.deepEqual(commands, []);
+    assert.equal(posted[0].songs.length, 4);
   });
   it("should take every system song off while the switch is off, but not the one playing", async () => {
     const { bridge, commands } = boxWorld({ paused: false, nowPlaying: null, queue: [], systemOn: false, perTurn: 2 });

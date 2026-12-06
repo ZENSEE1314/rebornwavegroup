@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { RebornLayout } from "@/components/RebornLayout";
 import { PosSongSystemCard } from "@/components/PosSongSystemCard";
+import { CloseDrawer, DrawerCount, useDrawer } from "@/components/DrawerCount";
 import { openCashDrawer, connectDrawerSerial, getDrawerUrl, setDrawerUrl, serialSupported, drawerConfigured } from "@/lib/cashDrawer";
 import { businessDayOf } from "@shared/businessDay";
 import { LineCommissionSplit } from "@/components/LineCommissionSplit";
@@ -20,6 +21,8 @@ import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
 import { ImageUpload } from "@/components/ImageUpload";
 import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
+import { printClaimQrs, type ClaimQrOutcome } from "@/lib/claim-qr";
+import ClaimScan from "@/components/ClaimScan";
 import { EggTestCard } from "@/components/EggTestCard";
 import ReceiptScan from "@/components/ReceiptScan";
 import { useTranslation, translate, localeTag } from "@/lib/i18n";
@@ -348,6 +351,8 @@ export default function RebornPos() {
       <a href="/kitchen" className="mb-3 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">🍳 {t("pos.kitchen.open")}</a>
       {(role === "admin" || companyRole === "manager") && <MenuImageMaker />}
       {role === "admin" && <StaffPriceCaps />}
+      <ClaimScan />
+      <DrawerCount />
       {(role === "admin" || companyRole === "manager") && <ClosePosDay />}
       <div className="grid gap-2 mb-4 max-w-3xl" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
         {([["tables", t("pos.tab.tables"), <LayoutGrid className="w-4 h-4" />], ["sell", t("pos.tab.sell"), <Receipt className="w-4 h-4" />], ["sales", t("pos.tab.sales"), <History className="w-4 h-4" />], ["stock", t("pos.tab.stock"), <PackagePlus className="w-4 h-4" />], ["bottles", t("pos.tab.bottles"), <Wine className="w-4 h-4" />], ["packages", t("pos.tab.packages"), <Gift className="w-4 h-4" />]] as const).map(([k, l, ic]) => (
@@ -446,7 +451,10 @@ function ClosePosDay() {
     },
     onError: (e: any) => toast({ title: t("pos.close.toastFail"), description: e.message, variant: "destructive" }),
   });
+  const { data: drawer } = useDrawer();
+  const [countFirst, setCountFirst] = useState<any>(null); // the drawer still open: it is counted before the day is closed
   const confirmClose = () => {
+    if (drawer?.open) return setCountFirst(drawer.open);
     if (window.confirm(t("pos.close.confirm"))) close.mutate();
   };
   return <><div className="mb-4 max-w-2xl rounded-2xl border border-red-400/25 bg-red-500/5 p-3 sm:flex sm:items-center sm:justify-between sm:gap-4">
@@ -459,13 +467,13 @@ function ClosePosDay() {
       {pastReports.map((row) => <button key={row.id} onClick={() => setReport(row)} className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-left text-sm"><span><b>{row.day}</b> <span className="text-[11px] text-white/40">{t("pos.report.paidOrders", { n: row.ticketCount })}</span>{row.notClosed && <span className="ml-1.5 rounded bg-amber-400/20 px-1.5 text-[10px] font-bold text-amber-200">{t("pos.close.notClosed")}</span>}</span><span className="font-bold text-emerald-300">{rp(row.totals?.revenue)}</span></button>)}
       {pastReports.length === 0 && <p className="text-xs text-white/40">{t("pos.close.pastEmpty")}</p>}
     </div>}
-  </div>{report && createPortal(<ClosingReport report={report} onClose={()=>setReport(null)} />, document.body)}</>;
+  </div>{countFirst && <CloseDrawer session={drawer?.open ?? countFirst} onClose={() => setCountFirst(null)} onSaved={() => { setCountFirst(null); if (window.confirm(t("pos.close.confirm"))) close.mutate(); }} />}{report && createPortal(<ClosingReport report={report} onClose={()=>setReport(null)} />, document.body)}</>;
 }
 
 function ClosingReport({ report, onClose }: { report: any; onClose: () => void }) {
   const { t: tr } = useTranslation();
   const t=report.totals||{};
-  return <div className="fixed inset-0 z-[90] overflow-y-auto bg-black/85 p-4 backdrop-blur-sm"><div className="relative mx-auto my-4 max-w-md rounded-3xl border border-white/15 bg-[#160f2a] p-5"><button onClick={onClose} className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10" aria-label={tr("pos.report.closeAria")}><X className="h-5 w-5"/></button><h2 className="pr-10 text-xl font-black">{tr("pos.report.title")}</h2><p className="text-sm text-white/50">{report.day} · {tr("pos.report.paidOrders", { n: report.ticketCount })}</p><div className="my-4 max-h-56 space-y-2 overflow-y-auto border-y border-white/10 py-3">{(report.items||[]).map((item:any)=><div key={item.name} className="flex justify-between gap-3 text-sm"><span>{item.quantity}× {item.name}</span><span>{rp(item.sales)}</span></div>)}{!(report.items||[]).length&&<p className="text-sm text-white/40">{tr("pos.report.noItems")}</p>}</div><div className="space-y-1 text-sm"><div className="flex justify-between"><span>{tr("pos.report.gross")}</span><span>{rp(t.subtotal)}</span></div><div className="flex justify-between"><span>{tr("pos.report.discounts")}</span><span>- {rp(t.discount)}</span></div><div className="flex justify-between"><span>{tr("pos.serviceFee")}</span><span>{rp(t.serviceFee)}</span></div><div className="flex justify-between"><span>{tr("pos.tax")}</span><span>{rp(t.tax)}</span></div><div className="flex justify-between text-lg font-black text-amber-300"><span>{tr("pos.report.revenue")}</span><span>{rp(t.revenue)}</span></div><div className="flex justify-between text-white/60"><span>{tr("pos.report.cashCard")}</span><span>{rp(t.cash)} / {rp(t.card)}</span></div>{Number(t.credits) > 0 && <div className="flex justify-between text-white/60"><span>{tr("pos.pay.credits")}</span><span>{rp(t.credits)}</span></div>}{Number(t.packageCredit) > 0 && <div className="flex justify-between text-white/60"><span>{tr("pos.rc.packageCredit")}</span><span>{rp(t.packageCredit)}</span></div>}<div className="mt-2 flex justify-between border-t border-white/10 pt-2"><span>{tr("pos.report.cost")}</span><span>- {rp(t.cost)}</span></div><div className="flex justify-between text-lg font-black text-emerald-300"><span>{tr("pos.report.profit")}</span><span>{rp(t.profit)}</span></div></div><div className="mt-5 grid grid-cols-2 gap-2"><button onClick={()=>printClosingReport(report,{clubName:"Reborn Wave Group"})} className="flex items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 font-bold text-black"><Printer className="h-4 w-4"/> {tr("pos.print")}</button><button onClick={onClose} className="rounded-xl bg-white/10 px-4 py-3 font-bold">{tr("pos.done")}</button></div>{Number(report.onAccount?.count) > 0 && <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm"><div className="flex justify-between font-bold text-amber-200"><span>{tr("pos.acct.carried", { n: report.onAccount.count })}</span><span>{rp(report.onAccount.total)}</span></div>{(report.onAccount.bills || []).map((b: any) => <div key={b.orderNo} className="flex justify-between text-xs text-white/70"><span>{b.customer || b.orderNo}{b.since ? ` · ${b.since}` : ""}</span><span>{rp(b.total)}</span></div>)}</div>}<p className="mt-3 text-center text-xs text-white/40">{tr("pos.report.saved")}</p></div></div>;
+  return <div className="fixed inset-0 z-[90] overflow-y-auto bg-black/85 p-4 backdrop-blur-sm"><div className="relative mx-auto my-4 max-w-md rounded-3xl border border-white/15 bg-[#160f2a] p-5"><button onClick={onClose} className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10" aria-label={tr("pos.report.closeAria")}><X className="h-5 w-5"/></button><h2 className="pr-10 text-xl font-black">{tr("pos.report.title")}</h2><p className="text-sm text-white/50">{report.day} · {tr("pos.report.paidOrders", { n: report.ticketCount })}</p><div className="my-4 max-h-56 space-y-2 overflow-y-auto border-y border-white/10 py-3">{(report.items||[]).map((item:any)=><div key={item.name} className="flex justify-between gap-3 text-sm"><span>{item.quantity}× {item.name}</span><span>{rp(item.sales)}</span></div>)}{!(report.items||[]).length&&<p className="text-sm text-white/40">{tr("pos.report.noItems")}</p>}</div><div className="space-y-1 text-sm"><div className="flex justify-between"><span>{tr("pos.report.gross")}</span><span>{rp(t.subtotal)}</span></div><div className="flex justify-between"><span>{tr("pos.report.discounts")}</span><span>- {rp(t.discount)}</span></div><div className="flex justify-between"><span>{tr("pos.serviceFee")}</span><span>{rp(t.serviceFee)}</span></div><div className="flex justify-between"><span>{tr("pos.tax")}</span><span>{rp(t.tax)}</span></div><div className="flex justify-between text-lg font-black text-amber-300"><span>{tr("pos.report.revenue")}</span><span>{rp(t.revenue)}</span></div><div className="flex justify-between text-white/60"><span>{tr("pos.report.cashCard")}</span><span>{rp(t.cash)} / {rp(t.card)}</span></div>{Number(t.credits) > 0 && <div className="flex justify-between text-white/60"><span>{tr("pos.pay.credits")}</span><span>{rp(t.credits)}</span></div>}{Number(t.packageCredit) > 0 && <div className="flex justify-between text-white/60"><span>{tr("pos.rc.packageCredit")}</span><span>{rp(t.packageCredit)}</span></div>}<div className="mt-2 flex justify-between border-t border-white/10 pt-2"><span>{tr("pos.report.cost")}</span><span>- {rp(t.cost)}</span></div><div className="flex justify-between text-lg font-black text-emerald-300"><span>{tr("pos.report.profit")}</span><span>{rp(t.profit)}</span></div></div>{(report.drawer||[]).map((d:any)=><div key={d.id} className="mt-3 space-y-1 rounded-xl border border-white/10 bg-black/20 p-3 text-sm"><div className="flex justify-between font-bold"><span>{tr("pos.drawer.title")}</span><span>{Number(d.difference)===0?`✓ ${tr("pos.drawer.tally")}`:tr(Number(d.difference)<0?"pos.drawer.short":"pos.drawer.over",{amount:rp(Math.abs(Number(d.difference)))})}</span></div><div className="flex justify-between text-white/60"><span>{tr("pos.drawer.opening")}</span><span>{rp(d.openingAmount)}</span></div><div className="flex justify-between text-white/60"><span>{tr("pos.drawer.expected")}</span><span>{rp(d.expected)}</span></div><div className="flex justify-between"><span>{tr("pos.drawer.counted")}</span><span>{rp(d.counted)}</span></div>{d.closingNote&&<p className="text-xs text-white/45">{d.closingNote}</p>}</div>)}<div className="mt-5 grid grid-cols-2 gap-2"><button onClick={()=>printClosingReport(report,{clubName:"Reborn Wave Group"})} className="flex items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 font-bold text-black"><Printer className="h-4 w-4"/> {tr("pos.print")}</button><button onClick={onClose} className="rounded-xl bg-white/10 px-4 py-3 font-bold">{tr("pos.done")}</button></div>{Number(report.onAccount?.count) > 0 && <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm"><div className="flex justify-between font-bold text-amber-200"><span>{tr("pos.acct.carried", { n: report.onAccount.count })}</span><span>{rp(report.onAccount.total)}</span></div>{(report.onAccount.bills || []).map((b: any) => <div key={b.orderNo} className="flex justify-between text-xs text-white/70"><span>{b.customer || b.orderNo}{b.since ? ` · ${b.since}` : ""}</span><span>{rp(b.total)}</span></div>)}</div>}<p className="mt-3 text-center text-xs text-white/40">{tr("pos.report.saved")}</p></div></div>;
 }
 
 function SalesPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
@@ -814,7 +822,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
     onSuccess: async (d) => {
       if (pay === "cash") { const ok = await openCashDrawer(); if (!ok && drawerConfigured()) toast({ title: t("pos.drawerNotOpened"), description: t("pos.checkDrawerSetup") }); }
       if (d.receipt?.autoPrint && d.order) printReceipt(d.order, d.receipt || {});
-      if (d.order?.id && !d.queued) void printEggQr(d.order.id, d.order.orderNo, { auto: true });
+      if (d.order?.id && !d.queued) void printClaimQrs(d.order.id, d.order.orderNo).then(() => printEggQr(d.order.id, d.order.orderNo, { auto: true }));
       publishScreen({ type: "thanks", total: payable });
       writeSavedCommission(order.id, null); toast({ title: t("pos.paid"), description: d.message }); setReceiptResult(d);
     },
@@ -1163,7 +1171,7 @@ function QuickSaleTab() {
       publishScreen({ type: "thanks", total: payable });
       if (pay === "cash") await openCashDrawer();
       if (d.receipt?.autoPrint && d.order) printReceipt(d.order, d.receipt || {});
-      if (d.order?.id && !d.queued) void printEggQr(d.order.id, d.order.orderNo, { auto: true });
+      if (d.order?.id && !d.queued) void printClaimQrs(d.order.id, d.order.orderNo).then(() => printEggQr(d.order.id, d.order.orderNo, { auto: true }));
       toast({ title: t("pos.saleComplete"), description: d.message }); setReceiptResult(d); setMember(null); setCode(""); setDiscount(0); setUseCredit(false); setFeeRates(null); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/packages"] }); setPaymentReference(""); setCashReceived(""); setKeepBottle(emptyBottle()); setCommission(emptyCommission()); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] });
     },
     onError: (e: any) => toast({ title: t("pos.failed"), description: e.message, variant: "destructive" }),
@@ -1296,6 +1304,7 @@ function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
               <div className="text-right flex-shrink-0">
                 <p className={`font-extrabold ${isRef ? "text-white/40 line-through" : ""}`}>{rp(Number(o.total))}</p>
                 <button onClick={() => printReceipt(o, savedReceiptMeta(), { duplicate: true })} className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 border border-white/15">🧾 {t("pos.sales.printDuplicate")}</button>
+                {!isRef && <button onClick={async () => showClaimOutcome(toast, t, await printClaimQrs(o.id, o.orderNo))} className="mt-1 ml-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/20 text-emerald-100 border border-emerald-400/40">🎟 {t("pos.claim.btn")}</button>}
                 {!isRef && <button onClick={async () => showEggOutcome(toast, t, await printEggQr(o.id, o.orderNo))} className="mt-1 ml-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-violet-500/20 text-violet-100 border border-violet-400/40">🥚 {t("pza.print.btn")}</button>}
                 {isAdmin && !isRef && <button onClick={() => doRefund(o)} disabled={refund.isPending} className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/15 text-red-200 border border-red-400/40 disabled:opacity-50"><RotateCcw className="w-3 h-3" /> {t("pos.refund")}</button>}
               </div>
@@ -1498,6 +1507,10 @@ function BottlesTab() {
 }
 
 const EGG_OUTCOME_TEXT: Partial<Record<EggQrOutcome, string>> = { none: "pza.print.none", used: "pza.print.used", failed: "pza.print.failed" };
+function showClaimOutcome(toast: (o: any) => void, t: (k: string) => string, outcome: ClaimQrOutcome) {
+  if (outcome === "none") toast({ title: t("pos.claim.none") });
+  else if (outcome === "failed") toast({ title: t("pos.claim.failed"), variant: "destructive" });
+}
 function showEggOutcome(toast: (o: any) => void, t: (k: string) => string, outcome: EggQrOutcome) {
   const key = EGG_OUTCOME_TEXT[outcome];
   if (key) toast({ title: t(key), variant: outcome === "failed" ? "destructive" : undefined });
@@ -1545,6 +1558,7 @@ function ReceiptPreview({ order, meta, bottle, onDone }: { order: any; meta: any
       <p className="mt-4 border-t border-dashed border-black/50 pt-4 text-center text-xs">{meta?.footer || t("pos.rc.thanks")}</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button onClick={print} className="flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-3 font-bold text-white"><Printer className="h-4 w-4"/> {t("pos.print")}</button>
+        {order.id && <button onClick={async () => showClaimOutcome(toast, t, await printClaimQrs(order.id, order.orderNo))} className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 font-bold text-white">🎟 {t("pos.claim.btn")}</button>}
         {order.id && <button onClick={eggQr} className="flex items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 py-3 font-bold text-white">🥚 {t("pza.print.btn")}</button>}
         {bottle?.slipNo && <button onClick={() => { if (!printBottleSlip(bottle, meta || {})) toast({ title: t("pos.bk.noPrinter") }); }} className="flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-bold text-black">🍾 {t("pos.bk.print")}</button>}
         <button onClick={onDone} className="rounded-xl bg-emerald-600 px-4 py-3 font-bold text-white">{t("pos.done")}</button>

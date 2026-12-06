@@ -993,6 +993,7 @@ export const posProducts = pgTable("pos_products", {
   staffCommissionValue: decimal("staff_commission_value", { precision: 14, scale: 2 }).default("0").notNull(),
   appDiscountOk: boolean("app_discount_ok").default(true).notNull(), // false = the app-order discount never applies to this item
   noExpenseCost: boolean("no_expense_cost").default(false).notNull(), // true = this item's raw cost is already keyed in the expenses: stock-in books no purchase expense for it (the cost stays as a note)
+  claimQr: boolean("claim_qr").default(false).notNull(),   // true = a paid bill prints one claim-later QR per unit sold; staff scan it once to hand the item over
   noDiscount: boolean("no_discount").default(false).notNull(),   // true = never discounted: no happy-hour price or free units, no app-order discount, no member perk, no bill discount
   referralOk: boolean("referral_ok").default(true).notNull(),   // false = a referrer never earns commission on this item
   salesCommissionOk: boolean("sales_commission_ok").default(true).notNull(),   // false = the daily tier commission of the salesperson is not paid on this item
@@ -1082,6 +1083,47 @@ export const supplierPayables = pgTable("supplier_payables", {
   createdByName: varchar("created_by_name"),
   note: text("note"),
   createdAt: timestamp("created_at").defaultNow(),
+});
+
+// The POS cash drawer count (server/drawerRoutes.ts): one row from the starting count to the closing count; only one is open per company.
+// One claim-later QR per unit sold of an item with `claim_qr` on. `code` is what the QR holds; `open` -> `claimed` once, `void` after a refund.
+export const itemClaims = pgTable("item_claims", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull(),
+  ticketId: integer("ticket_id").notNull(),
+  ticketItemId: integer("ticket_item_id").notNull(),
+  orderNo: varchar("order_no"),
+  productId: integer("product_id"),
+  productName: varchar("product_name").notNull(),
+  code: varchar("code").notNull().unique(),
+  status: varchar("status").default("open").notNull(),
+  claimedBy: varchar("claimed_by"),
+  claimedByName: varchar("claimed_by_name"),
+  claimedAt: timestamp("claimed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const cashDrawerSessions = pgTable("cash_drawer_sessions", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull(),
+  day: varchar("day").notNull(),                         // venue day it was started
+  openingAmount: decimal("opening_amount", { precision: 16, scale: 2 }).notNull(),
+  openingNote: text("opening_note"),
+  previousCounted: decimal("previous_counted", { precision: 16, scale: 2 }), // what the last closing counted, to see what left the drawer in between
+  openedBy: varchar("opened_by"),
+  openedByName: varchar("opened_by_name"),
+  openedAt: timestamp("opened_at").notNull(),
+  closedAt: timestamp("closed_at"),
+  closedBy: varchar("closed_by"),
+  closedByName: varchar("closed_by_name"),
+  cashSales: decimal("cash_sales", { precision: 16, scale: 2 }),
+  cashRefunds: decimal("cash_refunds", { precision: 16, scale: 2 }),
+  cashAdded: decimal("cash_added", { precision: 16, scale: 2 }),
+  cashTakenOut: decimal("cash_taken_out", { precision: 16, scale: 2 }),
+  expected: decimal("expected", { precision: 16, scale: 2 }),
+  counted: decimal("counted", { precision: 16, scale: 2 }),
+  difference: decimal("difference", { precision: 16, scale: 2 }),
+  closingNote: text("closing_note"),
 });
 
 // What the receipt reader has learned from receipts the admin saved: per supplier, which item a printed line is and its pack size;
