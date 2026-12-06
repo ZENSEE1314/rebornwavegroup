@@ -1,5 +1,6 @@
 import { dutiesForRole } from "@shared/jobDuties";
 import { LetterheadLogo } from "@/components/LetterheadLogo";
+import { isPhoneApp, letterHtml, printLetterInApp, type LetterText } from "@/lib/letter-print";
 import { PROBATION_CHOICES } from "@shared/probation";
 import type { ContractLang } from "@shared/staffContract";
 import { useEffect, useState } from "react";
@@ -87,12 +88,24 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form]);
   const [preview, setPreview] = useState<any>(null);
+  // In the phone app the letter goes to the phone's print window (preview, Save as PDF, share); a browser opens / downloads the real PDF.
+  const printInApp = async (text: LetterText, o: { lang: string; ref: string; date: string; signedName?: string; signedAt?: string | null; approvedAt?: string | null }) => {
+    const head = await apiRequest("GET", "/api/reborn/letterhead").then((r) => r.json());
+    const html = letterHtml({ lang: o.lang as "en" | "zh" | "id", text, head, ref: o.ref, date: o.date, to: [name, f.jobTitle].filter(Boolean).join(" · "), signature: o.signedName ? { name: o.signedName, at: o.signedAt } : null, approval: o.approvedAt ? { name: "", at: o.approvedAt } : null });
+    printLetterInApp(html, text.title);
+  };
   const openPdf = async (path: string, method: "GET" | "POST", mode: "view" | "download", fileName: string) => {
     try {
+      if (isPhoneApp()) {
+        if (method === "POST") await printInApp(preview, { lang: f.lang, ref: "DRAFT", date: new Date().toISOString() });
+        else await printInApp(data.text, { lang: data.lang, ref: data.ref, date: data.createdAt, signedName: data.signedName, signedAt: data.signedAt, approvedAt: data.approvedAt });
+        return;
+      }
+      const popup = mode === "view" ? window.open("", "_blank") : null;
       const r = await apiRequest(method, `/api/reborn/admin/contracts/${userId}/${path}`, method === "POST" ? f : undefined);
       const url = URL.createObjectURL(await r.blob());
-      if (mode === "view") window.open(url, "_blank");
-      else { const a = document.createElement("a"); a.href = url; a.download = fileName; a.click(); }
+      if (popup) popup.location.href = url;
+      else { const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove(); }
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) { fail(e); }
   };
@@ -122,10 +135,11 @@ export function StaffContractPanel({ userId, name, role }: { userId: string; nam
   });
   const download = async () => {
     try {
+      if (isPhoneApp()) { await openPdf("pdf", "GET", "download", ""); return; }
       const r = await apiRequest("GET", `/api/reborn/admin/contracts/${userId}/pdf`);
       if (!r.ok) throw new Error((await r.json()).message);
       const url = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a"); a.href = url; a.download = `contract-${name.replace(/\W+/g, "_")}.pdf`; a.click();
+      const a = document.createElement("a"); a.href = url; a.download = `contract-${name.replace(/\W+/g, "_")}.pdf`; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) { fail(e); }
   };

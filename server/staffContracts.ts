@@ -83,6 +83,7 @@ type Row = typeof staffContracts.$inferSelect;
 function summary(row: Row | undefined) {
   if (!row) return { status: "none" as const, hasId: false, kind: "contract" as const };
   return {
+    ref: `HR/${(row.createdAt || new Date()).getUTCFullYear()}/${String(row.id).padStart(4, "0")}`, createdAt: row.createdAt,
     status: row.status, kind: asContractKind(row.kind), probationMonths: row.probationMonths, hasId: !!row.idImage, idUploadedAt: row.idUploadedAt, idNumber: row.idNumber || "", lang: row.lang, jobTitle: row.jobTitle || "", jobScope: row.jobScope || "",
     startDate: row.startDate || "", extraTerms: row.extraTerms || "", text: parseText(row.terms), signedAt: row.signedAt, signedName: row.signedName || "",
     approvedAt: row.approvedAt, returnNote: row.returnNote || "", emailedAt: row.emailedAt,
@@ -109,6 +110,14 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
     const own = (await db.select().from(appSettings).where(eq(appSettings.key, LETTERHEAD_LOGO_KEY)).limit(1))[0]?.value || "";
     return { name: head.name, address: head.address, logo: await logoBuffer(own || head.logoDataUrl) };
   }
+
+  // What the page version of a letter (the phone app prints this instead of a PDF) needs: company name, address and logo.
+  app.get("/api/reborn/letterhead", deps.requireStaff(async (_req, res) => {
+    const head = await deps.letterhead();
+    const own = (await db.select().from(appSettings).where(eq(appSettings.key, LETTERHEAD_LOGO_KEY)).limit(1))[0]?.value || "";
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ name: head.name, address: head.address, logo: own || head.logoDataUrl });
+  }));
 
   // The logo printed on contracts and letters (a PNG or JPEG the admin uploads); with none the company logo is used.
   app.get("/api/reborn/admin/letterhead-logo", deps.requireAdmin(async (_req, res) => {
@@ -149,7 +158,7 @@ export function registerStaffContractRoutes(app: Express, deps: StaffContractDep
   // ── The staff member ──────────────────────────────────────────────────────────────────────
   app.get("/api/reborn/my-employment", deps.requireStaff(async (req, res) => {
     const cid = await deps.companyId(req);
-    res.json(summary(await find(cid, deps.userId(req))));
+    res.json({ ...summary(await find(cid, deps.userId(req))), staffName: (await deps.profile(deps.userId(req)))?.name || "" });
   }));
 
   // The admin's form is kept as a draft while they type, so a refresh or coming back later finds it again (never touches a contract already sent).

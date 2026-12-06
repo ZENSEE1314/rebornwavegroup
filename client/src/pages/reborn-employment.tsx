@@ -1,3 +1,4 @@
+import { isPhoneApp, letterHtml, printLetterInApp } from "@/lib/letter-print";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -66,8 +67,15 @@ export default function RebornEmployment() {
     if (!file) return;
     try { setPhoto(await photoToDataUrl(file)); } catch { toast({ title: t("emp.badPhoto"), variant: "destructive" }); }
   };
+  // The phone app cannot open or save a PDF made in the page: the letter goes to the phone's print window instead (preview, Save as PDF, share).
+  const printInApp = async () => {
+    const head = await apiRequest("GET", "/api/reborn/letterhead").then((r) => r.json());
+    const html = letterHtml({ lang: (data.lang || "en") as "en" | "zh" | "id", text: data.text, head, ref: data.ref, date: data.createdAt, to: [data.staffName, data.jobTitle].filter(Boolean).join(" · "), signature: data.signedName ? { name: data.signedName, at: data.signedAt } : null, approval: data.approvedAt ? { name: "", at: data.approvedAt } : null });
+    printLetterInApp(html, data.text.title);
+  };
   const viewPdf = async () => {
     try {
+      if (isPhoneApp()) { await printInApp(); return; }
       const r = await apiRequest("GET", "/api/reborn/my-employment/pdf");
       if (!r.ok) throw new Error((await r.json()).message);
       const url = URL.createObjectURL(await r.blob());
@@ -77,6 +85,7 @@ export default function RebornEmployment() {
   };
   const download = async () => {
     try {
+      if (isPhoneApp()) { await printInApp(); return; }
       const r = await apiRequest("GET", "/api/reborn/my-employment/pdf");
       if (!r.ok) throw new Error((await r.json()).message);
       const url = URL.createObjectURL(await r.blob());
