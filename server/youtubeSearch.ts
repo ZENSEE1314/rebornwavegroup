@@ -29,7 +29,9 @@ type Fetch = (address: string, init?: { signal?: AbortSignal }) => Promise<{ ok:
 
 const cache = new Map<string, { at: number; songs: YoutubeSong[] }>();
 
-export const isYoutubeCode = (code: string): boolean => code.startsWith(YOUTUBE_CODE_PREFIX) && VIDEO_ID.test(code.slice(YOUTUBE_CODE_PREFIX.length));
+export const isYoutubeConfigured = (): boolean => !!process.env.YOUTUBE_API_KEY;
+
+export const isYoutubeCode =(code: string): boolean => code.startsWith(YOUTUBE_CODE_PREFIX) && VIDEO_ID.test(code.slice(YOUTUBE_CODE_PREFIX.length));
 
 /** What is typed, plus "karaoke" so the search finds the version with no singer on it. */
 export function karaokeQuery(typed: string): string {

@@ -17,7 +17,7 @@ function useDebounced(value: string, delay = 450) {
 }
 
 const LIBRARY_SHOWN = 100;
-type SearchResponse = { songs: any[]; spotifyConnected: boolean; freeCatalogConnected: boolean; boxConnected?: boolean; slow?: boolean };
+type SearchResponse = { songs: any[]; spotifyConnected: boolean; freeCatalogConnected: boolean; boxConnected?: boolean; slow?: boolean; youtubeOn?: boolean };
 
 export default function RebornSong() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Songs");
@@ -190,7 +190,7 @@ function SongRow({ s, onRequest, pending }: any) {
         : s.artistPhoto ? <img src={s.artistPhoto} alt="" className="w-11 h-11 rounded-xl object-cover flex-shrink-0" />
         : <span className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(201,168,76,0.15)" }}><Music2 className="w-5 h-5 text-amber-300" /></span>}
       <div className="flex-1 min-w-0">
-        <p className="font-semibold truncate flex items-center gap-1">{s.source === "karaoke" && <span className="text-[10px] font-bold text-emerald-300" title={t("vn.song.inBox")}>🎤</span>}{s.title}{s.isHit && <span className="text-[10px] font-bold text-amber-300 bg-amber-400/10 px-1.5 py-0.5 rounded">{t("vn.song.hit")}</span>}</p>
+        <p className="font-semibold truncate flex items-center gap-1">{s.source === "karaoke" && <span className="text-[10px] font-bold text-emerald-300" title={t("vn.song.inBox")}>{String(s.karaokeCode || "").startsWith("yt:") ? "▶" : "🎤"}</span>}{s.title}{s.isHit && <span className="text-[10px] font-bold text-amber-300 bg-amber-400/10 px-1.5 py-0.5 rounded">{t("vn.song.hit")}</span>}</p>
         <p className="text-xs text-white/50 truncate">{s.artist || t("vn.song.singerOptional")}{s.spotifyUrl && <a href={s.spotifyUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-emerald-400"><ExternalLink className="w-3 h-3" /> Spotify</a>}{!s.spotifyUrl && s.catalogUrl && <a href={s.catalogUrl} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-cyan-300"><ExternalLink className="w-3 h-3" /> {s.source === "apple" ? "Apple" : "MusicBrainz"}</a>}</p>
       </div>
       <button onClick={() => onRequest(s)} disabled={pending} className="px-3 py-1.5 rounded-full text-xs font-bold text-black flex-shrink-0" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{t("vn.song.request")}</button>
@@ -213,9 +213,11 @@ function SongSystem() {
   const [songPage, setSongPage] = useState(1);
   const [vocal, setVocal] = useState<"karaoke" | "original">("karaoke"); // the singer's own voice off (karaoke) or on (original / analog)
   const { data: status } = useQuery<{ online: boolean }>({ queryKey: ["/api/reborn/karaoke/status"], queryFn: () => apiRequest("GET", "/api/reborn/karaoke/status").then((r) => r.json()), refetchInterval: 15000 });
+  const [source, setSource] = useState<"box" | "youtube">("box"); // where the search looks: the karaoke system or YouTube
+  const isYoutube = source === "youtube";
   const { data: found, isFetching: isSearching } = useQuery<SearchResponse>({
-    queryKey: ["/api/reborn/songs/search", search],
-    queryFn: () => apiRequest("GET", `/api/reborn/songs/search?q=${encodeURIComponent(search)}`).then((r) => r.json()),
+    queryKey: ["/api/reborn/songs/search", search, source],
+    queryFn: () => apiRequest("GET", `/api/reborn/songs/search?q=${encodeURIComponent(search)}${isYoutube ? "&source=youtube" : ""}`).then((r) => r.json()),
     enabled: search.length > 0, // offline, the server answers from our own library
   });
   const isOffline = !!status && !status.online;
@@ -272,17 +274,24 @@ function SongSystem() {
       <TableScanNotice qi={qi} />
       {isOffline && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.offlineNotice")}</p>}
       <button type="button" onClick={() => setVocal(vocal === "original" ? "karaoke" : "original")} aria-pressed={vocal === "original"} className={`mb-3 w-full rounded-2xl border px-3 py-3 text-sm font-bold ${vocal === "original" ? "border-amber-300 bg-amber-400 text-black" : "border-white/10 bg-white/5 text-white/70"}`}>{vocal === "original" ? t("vn.song.voiceOn") : t("vn.song.voiceOff")}</button>
+      <div className="mb-3 grid grid-cols-2 gap-2" role="tablist">
+        {(["box", "youtube"] as const).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={source === k} onClick={() => { setSource(k); setSinger(null); }} className={`rounded-full border px-3 py-2.5 text-sm font-bold ${source === k ? "border-amber-300 bg-amber-400 text-black" : "border-white/10 bg-white/5 text-white/70"}`}>{k === "box" ? t("vn.song.srcBox") : t("vn.song.srcYoutube")}</button>
+        ))}
+      </div>
       <div className="relative mb-4">
         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-        <input value={q} onChange={(e) => { setQ(e.target.value); setSinger(null); }} placeholder={t("vn.song.searchSystemPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
+        <input value={q} onChange={(e) => { setQ(e.target.value); setSinger(null); }} placeholder={isYoutube ? t("vn.song.youtubePh") : t("vn.song.searchSystemPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
       </div>
       {search ? (
         <>
           <p className="mb-3 flex items-center gap-2 text-xs text-white/40">{isSearching && <Loader2 className="w-4 h-4 animate-spin text-amber-300" />}{isSearching ? t("vn.song.searchingAll") : t("vn.song.resultsBox")}</p>
           {isSearching && !(found?.songs || []).length && <div className="flex justify-center py-10"><Loader2 className="w-8 h-8 animate-spin text-amber-300" /></div>}
-          {!isSearching && !(found?.songs || []).length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{found?.slow ? t("vn.song.searchSlow") : t("vn.song.noSongsSystem")}</p></div>}
+          {!isSearching && !(found?.songs || []).length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{isYoutube ? (found?.youtubeOn === false ? t("vn.song.youtubeOff") : t("vn.song.noYoutube")) : found?.slow ? t("vn.song.searchSlow") : t("vn.song.noSongsSystem")}</p></div>}
           <div className="space-y-2">{(found?.songs || []).map(rowOf)}</div>
         </>
+      ) : isYoutube ? (
+        <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{t("vn.song.youtubeHint")}</p></div>
       ) : singer ? (
         <>
           <button onClick={() => setSinger(null)} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {t("vn.song.backToSingers")}</button>

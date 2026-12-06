@@ -91,7 +91,7 @@ import { readReceiptPhoto, receiptAiReady, ReceiptReadError } from "./receiptAi"
 import { karaokeSetupBat, karaokeSetupLegacyBat } from "./karaokeSetup";
 import { cameraSetupBat, cleanSetupCameras } from "./cameraSetup";
 import { BoxControlQueue, isBoxControl, isBoxSongAction, isBoxSongId } from "./boxControls";
-import { searchYoutubeKaraoke } from "./youtubeSearch";
+import { isYoutubeConfigured, searchYoutubeKaraoke } from "./youtubeSearch";
 import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, splitPaidSuffix, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
 const RECEIPT_TIME_SUFFIX = "T05:00:00Z"; // noon in Jakarta / Singapore: a receipt has a day, not a time
 import {
@@ -2834,6 +2834,12 @@ export function registerRebornRoutes(app: Express) {
     try {
       const query = String(req.query.q || "").trim();
       const companyKey = String(await rebornCompanyId(req));
+      // The member chose YouTube: only YouTube karaoke videos, whether or not the song system is connected.
+      if (req.query.source === "youtube") {
+        const youtubeOn = isYoutubeConfigured();
+        const fromYoutube = query ? await searchYoutubeKaraoke(query) : [];
+        return res.json({ songs: fromYoutube, spotifyConnected: false, freeCatalogConnected: false, youtubeOn });
+      }
       // With the song system connected only its own songs are shown, so the library, Spotify, MusicBrainz and iTunes are not asked at all: they could take up to 28 s one after another and the answer was thrown away.
       if (query && isBoxOnline(companyKey)) {
         const [found, fromYoutube] = await Promise.all([searchKaraokeBox(companyKey, query), searchYoutubeKaraoke(query)]);
