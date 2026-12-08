@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -50,14 +51,14 @@ export function VenueScanner({ onDetect, onClose }: { onDetect: (code: string) =
     })();
     return () => { cancelled = true; try { scanner?.stop(); scanner?.destroy(); } catch {} };
   }, []);
-  return (
-    <div className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4">
+  // Portaled to <body>: inside an animated or blurred card, "fixed" sticks to that card and the camera lands further down the page.
+  return createPortal(
+    <div className="fixed inset-0 z-[100] bg-black/95 text-white flex flex-col items-center justify-center p-4 overflow-auto">
       <video ref={videoRef} className="w-full max-w-sm rounded-2xl aspect-square object-cover bg-black" muted playsInline />
       <p className="text-white/70 text-sm mt-3 text-center">{t("vn.kos.pointAt")}</p>
       {err && <p className="text-red-400 text-sm mt-2 text-center max-w-sm">{err}</p>}
       <button onClick={onClose} className="mt-4 px-6 py-2.5 rounded-xl font-bold bg-white/10 text-white">{t("vn.common.cancel")}</button>
-    </div>
-  );
+    </div>, document.body);
 }
 
 
