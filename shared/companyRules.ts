@@ -73,6 +73,11 @@ export const confidentialityClause = (lang: ContractLang) => ({ heading: CONFIDE
 
 // The share of each month's company revenue that goes into the staff service fee bonus.
 const SERVICE_BONUS_PERCENT = 5;
+// The days of pay in a month: one day's pay is the basic monthly salary divided by this.
+const SERVICE_BONUS_PAY_DAYS = 26;
+// The MC day, and the late arrival with no special reason, of the month that takes the whole bonus away.
+const SERVICE_BONUS_MC_DAY_LOSES_ALL = 3;
+const SERVICE_BONUS_LATE_TIME_LOSES_ALL = 3;
 // A staff member may be late this many times in a month (with a special reason told to the manager) and warned this many times before the bonus is lost.
 const SERVICE_BONUS_MAX_LATE = 3;
 const SERVICE_BONUS_MAX_WARNINGS = 3;
@@ -81,6 +86,8 @@ const BONUS = {
   en: { heading: "Monthly service fee bonus", items: [
     `The Company gives a monthly service fee bonus to all staff. The bonus pool is ${SERVICE_BONUS_PERCENT}% of the Company's total revenue for the month.`,
     "Any lost or damaged item of the month is taken off the pool first. What is left is divided equally among the staff who qualify.",
+    `Medical leave (MC): the salary is still paid, except where this letter says leave during probation is unpaid. Each MC day takes one day of pay (basic monthly salary ÷ ${SERVICE_BONUS_PAY_DAYS}) off the Employee's bonus of that month, so 2 days take 2 days of pay. From MC day number ${SERVICE_BONUS_MC_DAY_LOSES_ALL} in the month the whole bonus is lost.`,
+    `Late with no special reason: the hourly rate (one day of pay ÷ the working hours of the Employee's shift) is taken off the bonus for each hour late, a part of an hour counting as a full hour: up to 1 hour late is 1 hour, up to 2 hours is 2 hours, and so on. The late arrival number ${SERVICE_BONUS_LATE_TIME_LOSES_ALL} of this kind in the month loses the whole bonus.`,
     `The Employee loses the whole bonus of that month when: late more than ${SERVICE_BONUS_MAX_LATE} times in the month, even with a special reason; or complained about or warned by the manager or supervisor more than ${SERVICE_BONUS_MAX_WARNINGS} times in the month.`,
     "The Employee also loses the whole bonus of that month when: absent without telling the manager first or without a valid reason; leaving the shift early without approval; cash, stock or bill shortage or mistakes caused by the Employee; giving free items or discounts without approval; a confirmed customer complaint about the Employee's service or behaviour; breaking the company rules, honesty or confidentiality clauses; coming to work drunk or under drugs; or ending the employment, or being dismissed for a breach, before the month is paid.",
     "The bonus is not part of the basic pay, it is not guaranteed, and the Company's decision on the figures is final.",
@@ -88,6 +95,8 @@ const BONUS = {
   zh: { heading: "每月服务费奖金", items: [
     `公司向全体员工发放每月服务费奖金。奖金总额为公司当月总营业额的 ${SERVICE_BONUS_PERCENT}%。`,
     "当月任何遗失或损坏的物品先从奖金总额中扣除，余额由符合资格的员工平均分配。",
+    `病假（MC）：工资照常支付（本函规定试用期内假期无薪的情况除外）。每一天病假从员工当月奖金中扣除一天工资（基本月薪 ÷ ${SERVICE_BONUS_PAY_DAYS}），2 天即扣 2 天工资。当月第 ${SERVICE_BONUS_MC_DAY_LOSES_ALL} 天病假起，失去当月全部奖金。`,
+    `无特殊原因迟到：按迟到小时数从奖金中扣除时薪（一天工资 ÷ 员工班次的工作小时数），不足 1 小时按 1 小时计：迟到 1 小时以内扣 1 小时，2 小时以内扣 2 小时，以此类推。当月第 ${SERVICE_BONUS_LATE_TIME_LOSES_ALL} 次此类迟到，失去当月全部奖金。`,
     `员工在以下情况失去当月全部奖金：当月迟到超过 ${SERVICE_BONUS_MAX_LATE} 次（即使有特殊原因）；或当月被经理或主管投诉或警告超过 ${SERVICE_BONUS_MAX_WARNINGS} 次。`,
     "员工在以下情况也失去当月全部奖金：未事先告知经理或无正当理由缺勤；未经批准提前离岗；因员工造成的现金、库存或账单短缺或错误；未经批准赠送商品或给予折扣；经查实的顾客对员工服务或行为的投诉；违反公司规定、诚信或保密条款；酒后或吸毒后上班；或在当月奖金发放前离职或因违规被解雇。",
     "奖金不属于基本薪酬，也不保证发放，公司对数字的决定为最终决定。",
@@ -95,6 +104,8 @@ const BONUS = {
   id: { heading: "Bonus uang layanan bulanan", items: [
     `Perusahaan memberikan bonus uang layanan bulanan kepada seluruh staf. Total bonus adalah ${SERVICE_BONUS_PERCENT}% dari total pendapatan Perusahaan pada bulan itu.`,
     "Setiap barang hilang atau rusak pada bulan itu dikurangkan lebih dulu dari total bonus. Sisanya dibagi rata kepada staf yang memenuhi syarat.",
+    `Cuti sakit (MC): gaji tetap dibayar, kecuali bila surat ini menyatakan cuti selama masa percobaan tidak dibayar. Setiap hari MC memotong satu hari gaji (gaji pokok bulanan ÷ ${SERVICE_BONUS_PAY_DAYS}) dari bonus Karyawan bulan itu, sehingga 2 hari memotong 2 hari gaji. Mulai hari MC ke-${SERVICE_BONUS_MC_DAY_LOSES_ALL} dalam sebulan, seluruh bonus hangus.`,
+    `Terlambat tanpa alasan khusus: upah per jam (satu hari gaji ÷ jam kerja shift Karyawan) dipotong dari bonus untuk setiap jam terlambat, bagian dari satu jam dihitung satu jam penuh: terlambat sampai 1 jam dihitung 1 jam, sampai 2 jam dihitung 2 jam, dan seterusnya. Keterlambatan jenis ini yang ke-${SERVICE_BONUS_LATE_TIME_LOSES_ALL} dalam sebulan menghanguskan seluruh bonus.`,
     `Karyawan kehilangan seluruh bonus bulan itu bila: terlambat lebih dari ${SERVICE_BONUS_MAX_LATE} kali dalam sebulan, meskipun dengan alasan khusus; atau dikeluhkan atau diperingatkan oleh manajer atau supervisor lebih dari ${SERVICE_BONUS_MAX_WARNINGS} kali dalam sebulan.`,
     "Karyawan juga kehilangan seluruh bonus bulan itu bila: tidak masuk tanpa memberi tahu manajer lebih dulu atau tanpa alasan sah; pulang lebih awal tanpa izin; kekurangan atau kesalahan uang, stok, atau tagihan yang disebabkan Karyawan; memberi barang gratis atau diskon tanpa persetujuan; keluhan pelanggan yang terbukti tentang layanan atau sikap Karyawan; melanggar aturan Perusahaan, klausul kejujuran atau kerahasiaan; datang bekerja dalam keadaan mabuk atau di bawah pengaruh narkoba; atau berhenti, atau diberhentikan karena pelanggaran, sebelum bonus bulan itu dibayarkan.",
     "Bonus bukan bagian dari gaji pokok, tidak dijamin, dan keputusan Perusahaan atas angkanya bersifat final.",
