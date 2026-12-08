@@ -27,7 +27,7 @@ await admin("POST", "/api/reborn/admin/payroll/profile", { userId: worker, payTy
 
 const month = "2026-10";
 const rowOf = async () => { const { json } = await admin("GET", `/api/reborn/admin/payroll?month=${month}`); return { ...json, row: json.staff.find((x) => x.user_id === worker) }; };
-await db.query("INSERT INTO pos_tickets (company_id, order_no, status, subtotal, total, paid_at) VALUES ($1,$2,'paid',100000000,100000000,'2026-10-10 12:00:00')", [company.id, `B${tag}`]);
+await db.query("INSERT INTO pos_tickets (company_id, order_no, status, subtotal, total, paid_at) VALUES ($1,$2,'paid',50000000,50000000,'2026-10-10 12:00:00'), ($1,$3,'paid',50000000,50000000,'2026-10-11 12:00:00')", [company.id, `B${tag}`, `C${tag}`]);
 // 10:00 shift in Batam (UTC+7); the check-in at 04:05 UTC is 11:05 there: 65 minutes late = 2 hours.
 await db.query("INSERT INTO worker_shifts (company_id, user_id, shift_date, start_time, end_time) VALUES ($1,$2,'2026-10-03','10:00','18:00')", [company.id, worker]);
 await db.query("INSERT INTO staff_attendance (company_id, user_id, work_date, check_in_at, check_out_at) VALUES ($1,$2,'2026-10-03','2026-10-03 04:05:00','2026-10-03 11:00:00')", [company.id, worker]);
