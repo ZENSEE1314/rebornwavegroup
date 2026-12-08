@@ -1218,6 +1218,11 @@ export const posTickets = pgTable("pos_tickets", {
   commissionLabel: varchar("commission_label"),   // a commission paid out of this sale (an agent, a driver ...): our own cost, never on the customer's receipt
   commissionPayee: varchar("commission_payee"),
   commissionAmount: decimal("commission_amount", { precision: 10, scale: 2 }).default("0").notNull(),
+  commissionBase: decimal("commission_base", { precision: 14, scale: 2 }),       // the part of the bill the commission was worked out on (shared/agencyCommission.ts)
+  bringerId: varchar("bringer_id"),              // the PR / staff who brought the agency: an extra % on the same base, paid like item commission
+  bringerName: varchar("bringer_name"),
+  bringerPercent: decimal("bringer_percent", { precision: 5, scale: 2 }).default("0").notNull(),
+  bringerAmount: decimal("bringer_amount", { precision: 14, scale: 2 }).default("0").notNull(),
   taxPercent: decimal("tax_percent", { precision: 5, scale: 2 }),                 // the rates this bill was opened with: changing the rates later only changes new bills
   serviceFeePercent: decimal("service_fee_percent", { precision: 5, scale: 2 }),
   appDiscountRemoved: boolean("app_discount_removed").default(false).notNull(), // the cashier left the app-order discount off this bill; it stays off when the bill is opened again

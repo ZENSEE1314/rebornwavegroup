@@ -1,3 +1,4 @@
+import type { AgencyRates } from "@shared/agencyCommission";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
@@ -107,7 +108,8 @@ function beep() {
 }
 
 // Commission for a sale (an agent, a driver ...): our own cost, kept out of the bill and off the customer's receipt.
-interface CommissionInput { label: string; payee: string; kind: "percent" | "amount"; value: number }
+interface CommissionInput { label: string; payee: string; kind: "percent" | "amount"; value: number; bringerId?: string }
+const AGENCY_RATES_QUERY = ["/api/reborn/pos/agency-rates"];
 const emptyCommission = (): CommissionInput => ({ label: "", payee: "", kind: "percent", value: 0 });
 // The commission picked on an open table bill is kept on this device until the bill is paid, so leaving the bill and coming back (or a refresh) does not lose the name.
 const SAVED_COMMISSION_KEY = "rw.pos.commission.";
@@ -185,12 +187,17 @@ function CommissionPayer({ sales, onSales, value, onChange, base }: { sales: str
   const { t } = useTranslation();
   const { data: staff = [] } = useStaff();
   const { data: types = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/pos/commission-types"], queryFn: () => apiRequest("GET", "/api/reborn/pos/commission-types").then((r) => r.json()) });
+  const { data: rates } = useQuery<AgencyRates>({ queryKey: AGENCY_RATES_QUERY, queryFn: () => apiRequest("GET", AGENCY_RATES_QUERY[0]).then((r) => r.json()) });
   const [isAgencyPicked, setIsAgencyPicked] = useState(false);
   const isAgency = !sales && (isAgencyPicked || value.payee !== "" || value.value > 0);
   const amount = commissionAmountOf(value, base);
   const field = "mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white";
   const choose = (choice: string) => {
-    if (choice === AGENCY_CHOICE) { onSales(""); setIsAgencyPicked(true); return; }
+    if (choice === AGENCY_CHOICE) {
+      onSales(""); setIsAgencyPicked(true);
+      if (value.value <= 0 && rates) onChange({ ...value, kind: "percent", value: rates.agencyPercent });
+      return;
+    }
     setIsAgencyPicked(false);
     onChange(emptyCommission());
     onSales(choice);
@@ -223,9 +230,44 @@ function CommissionPayer({ sales, onSales, value, onChange, base }: { sales: str
             </select>
             <input type="number" min={0} value={value.value || ""} onChange={(e) => onChange({ ...value, value: Math.max(0, Number(e.target.value)) })} className={field} />
           </div>
+          <label className="mt-2 block">{t("pos.com.bringer", { p: rates?.bringerPercent ?? 0 })}
+            <select value={value.bringerId ?? ""} onChange={(e) => onChange({ ...value, bringerId: e.target.value })} className={field}>
+              <option value="">{t("pos.com.bringerNone")}</option>
+              {staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+          </label>
+          <p className="mt-1 text-white/45">{t("pos.com.leftOut")}</p>
           <button type="button" onClick={() => { onChange(emptyCommission()); setIsAgencyPicked(false); }} className="mt-2 text-white/50 underline">{t("pos.com.clear")}</button>
         </>
       )}
+    </div>
+  );
+}
+
+// Admin: the usual agency % and the extra % of the PR / staff who brought them.
+function AgencyRatesFields() {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const { data: saved } = useQuery<AgencyRates>({ queryKey: AGENCY_RATES_QUERY, queryFn: () => apiRequest("GET", AGENCY_RATES_QUERY[0]).then((r) => r.json()) });
+  const [draft, setDraft] = useState<AgencyRates | null>(null);
+  const rates = draft ?? saved;
+  const save = useMutation({
+    mutationFn: () => apiRequest("PUT", "/api/reborn/admin/agency-rates", rates).then((r) => r.json()),
+    onSuccess: () => { toast({ title: t("pos.com.saved") }); setDraft(null); qc.invalidateQueries({ queryKey: AGENCY_RATES_QUERY }); },
+    onError: (e: any) => toast({ title: t("pos.failed"), description: e.message, variant: "destructive" }),
+  });
+  if (!rates) return null;
+  const input = (key: keyof AgencyRates, label: string) => (
+    <label className="flex items-center justify-between gap-2">{label}
+      <input type="number" min={0} max={100} value={rates[key]} onChange={(e) => setDraft({ ...rates, [key]: Number(e.target.value) })} className="w-20 rounded-lg border border-white/10 bg-black/40 px-2 py-2 text-sm text-white" />
+    </label>
+  );
+  return (
+    <div className="mb-3 space-y-1 border-b border-white/10 pb-3">
+      {input("agencyPercent", t("pos.com.agencyPct"))}
+      {input("bringerPercent", t("pos.com.bringerPct"))}
+      <button onClick={() => save.mutate()} disabled={save.isPending || !draft} className="w-full rounded-lg bg-amber-400/20 px-3 py-2 font-semibold text-amber-200 disabled:opacity-40">{t("pos.com.save")}</button>
     </div>
   );
 }
@@ -251,6 +293,7 @@ function CommissionTypesSetting() {
       <button onClick={() => setIsOpen(!isOpen)} className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">💼 {t("pos.com.manage")}</button>
       {isOpen && (
         <div className="mt-2 w-80 max-w-full rounded-xl border border-white/10 bg-black/40 p-3 text-xs text-white/80">
+          <AgencyRatesFields />
           <p className="mb-2 text-white/50">{t("pos.com.manageHint")}</p>
           {rows.map((row, i) => (
             <div key={row.id || i} className="mb-2 grid gap-1" style={{ gridTemplateColumns: "minmax(0,1fr) 4rem 5rem 2rem" }}>
@@ -1253,7 +1296,7 @@ function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
   const all = [...paidToday, ...refundedToday].sort((a: any, b: any) => new Date(b.paidAt || b.createdAt).getTime() - new Date(a.paidAt || a.createdAt).getTime());
   const totalSales = paidToday.reduce((s, o) => s + Number(o.total), 0);
   const totalRefunded = refundedToday.reduce((s, o) => s + Number(o.total), 0);
-  const totalCommission = paidToday.reduce((s, o: any) => s + Number(o.commissionAmount || 0), 0);
+  const totalCommission = paidToday.reduce((s, o: any) => s + Number(o.commissionAmount || 0) + Number(o.bringerAmount || 0), 0);
   const salesNoFeeTax = paidToday.reduce((s, o: any) => s + Number(o.subtotal ?? o.total) - Number(o.discount || 0), 0);
   const collected = collectedByMethod(paidToday);
   const refund = useMutation({
@@ -1298,7 +1341,8 @@ function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
                 <p className="text-[11px] text-white/45">{new Date(o.paidAt || o.createdAt).toLocaleTimeString(localeTag(language), { hour: "numeric", minute: "2-digit" })} · {tOr(t, `pos.pay.${o.paymentMethod || "cash"}`, o.paymentMethod || "cash")}{o.salesStaffName ? ` · ${o.salesStaffName}` : ""}{o.memberName ? ` · ${o.memberName}` : ""}</p>
                 <p className="text-[11px] text-white/40 truncate">{items.map((it: any) => `${it.qty}× ${it.name}`).join(", ")}</p>
                 <button type="button" onClick={() => setOpenBillId(openBillId === o.id ? null : o.id)} className="mt-1 min-h-0 p-0 text-left text-[11px] font-bold text-cyan-200">{openBillId === o.id ? "▲ " + t("pos.sales.hideDetails") : "▼ " + t("pos.sales.details")}</button>
-                {Number(o.commissionAmount) > 0 && <p className="text-[11px] text-amber-200/80">💼 {t("pos.rc.commission")}{o.commissionLabel ? ` ${o.commissionLabel}` : ""}{o.commissionPayee ? ` · ${o.commissionPayee}` : ""}: {rp(Number(o.commissionAmount))} · {t("pos.rc.commissionBase")} {rp(Number(o.subtotal ?? o.total) - Number(o.discount || 0))}</p>}
+                {Number(o.commissionAmount) > 0 && <p className="text-[11px] text-amber-200/80">💼 {t("pos.rc.commission")}{o.commissionLabel ? ` ${o.commissionLabel}` : ""}{o.commissionPayee ? ` · ${o.commissionPayee}` : ""}: {rp(Number(o.commissionAmount))} · {t("pos.rc.commissionBase")} {rp(Number(o.commissionBase ?? Number(o.subtotal ?? o.total) - Number(o.discount || 0)))}</p>}
+                {Number(o.bringerAmount) > 0 && <p className="text-[11px] text-amber-200/80">🙋 {t("pos.rc.bringer", { p: Number(o.bringerPercent) })} · {o.bringerName}: {rp(Number(o.bringerAmount))}</p>}
                 {o.referralPayee && <p className="text-[11px] text-emerald-200/80">🤝 {t("pos.rc.referral")} · {o.referralPayee}: {rp(Number(o.referralAmount))} ({t("pos.rc.referralBase", { pct: Number(o.referralPercent) || 0 })} {rp(Number(o.referralBase))}){o.referralNote ? ` · ${t("pos.rc.referralLeftOut", { items: o.referralNote })}` : ""}</p>}
               </div>
               <div className="text-right flex-shrink-0">

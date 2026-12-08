@@ -16,13 +16,37 @@ export function ServiceBonusCard({ pool }: { pool: { revenue: number; losses: nu
   );
 }
 
-export function ServiceBonusBox({ userId, bonus, onChange }: { userId: string; bonus: PersonBonus; onChange: (change: BonusChange) => void }) {
+const useItemLabel = () => {
   const { t } = useTranslation();
-  const labelOf = (item: PersonBonus["items"][number]) => {
+  return (item: PersonBonus["items"][number]) => {
     if (item.kind === "late") return t("admin.bonus.late", { min: item.minutes ?? 0, h: item.hours ?? 0 });
     if (item.kind === "absent") return t("admin.bonus.absent");
     return t(item.type === "mc" ? "admin.bonus.mc" : "admin.bonus.leave");
   };
+};
+
+/** Staff › My target: my own bonus so far and what was taken off (read only). */
+export function MyServiceBonus({ bonus }: { bonus: PersonBonus }) {
+  const { t } = useTranslation();
+  const labelOf = useItemLabel();
+  return (
+    <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-2.5 text-xs">
+      <p className="flex justify-between gap-2 font-bold text-amber-200"><span>{t("admin.bonus.title")}</span><span>{money(bonus.amount)}</span></p>
+      <p className="mt-1 text-white/55">{bonus.isLostAll ? t("admin.bonus.lost") : t("admin.bonus.share", { share: money(bonus.share), deduction: money(bonus.deduction) })}</p>
+      {bonus.items.map((item) => (
+        <p key={item.key} className={`mt-1 flex justify-between gap-2 ${item.isExcused ? "text-white/40" : "text-white/70"}`}>
+          <span>{item.date} · {labelOf(item)}</span>
+          <span>{item.isExcused ? t("admin.bonus.excused") : item.kind !== "absent" && `- ${money(item.amount)}`}</span>
+        </p>
+      ))}
+      <p className="mt-1 text-white/40">{t("admin.bonus.soFar")}</p>
+    </div>
+  );
+}
+
+export function ServiceBonusBox({ userId, bonus, onChange }: { userId: string; bonus: PersonBonus; onChange: (change: BonusChange) => void }) {
+  const { t } = useTranslation();
+  const labelOf = useItemLabel();
   return (
     <div className="mt-2 rounded-xl border border-amber-400/30 bg-black/20 p-2 text-xs">
       <div className="flex items-center justify-between gap-2">

@@ -12,6 +12,7 @@ import { FREE_START_TX_TYPE, SIGNUP_KGOLD_KEY, freeStartDescription } from "./si
 import { getCheckinConfig, saveCheckinConfig, checkinState, doCheckin, checkinStats, CYCLE_DAYS, WEEK_DAYS } from "./dailyCheckin";
 import { packageFields, parseItemIds, memberWallet, quoteBill, spendPackageCredit, restorePackageCredit, issuePackages, refundPackagesOfTicket, takePackageUses, listActivePackages } from "./memberPackages";
 import { payReferralCommission, reverseReferralCommission } from "./referralCommission";
+import { agencyBase, cleanAgencyRates } from "@shared/agencyCommission";
 import { registerPuzzleRoutes, recordSpend, voidSpend, restoreSpend } from "./puzzleEggs";
 import { TOPUP_PACKAGES_KEY, cleanTopUpPackages } from "@shared/topUpPackages";
 import { planSplit, readSplit, type SplitPlan } from "@shared/payments";
@@ -522,7 +523,7 @@ async function buildDailyClosingReport(day: string) {
     sum.serviceFee += Number(ticket.serviceFee) || 0;
     sum.tax += Number(ticket.tax) || 0;
     sum.revenue += Number(ticket.total) || 0;
-    sum.commission += Number(ticket.commissionAmount) || 0; // commission paid out of these sales: our own cost
+    sum.commission += (Number(ticket.commissionAmount) || 0) + (Number(ticket.bringerAmount) || 0); // commission paid out of these sales: our own cost
     const pkg = Number(ticket.packageCreditUsed) || 0; // paid with package credit (its money came in when the package was sold)
     const paid = (Number(ticket.total) || 0) - pkg;
     sum.packageCredit += pkg;
@@ -4763,7 +4764,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       .where(and(isNull(staffItemCommissions.voidedAt), onlyTicket ? eq(staffItemCommissions.ticketId, onlyTicket) : gte(staffItemCommissions.createdAt, new Date(Date.now() - days * 86400000)))).orderBy(desc(staffItemCommissions.createdAt)).limit(500);
     const items = onlyTicket ? (await db.select({ id: posTicketItems.id, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, status: posTicketItems.status }).from(posTicketItems).where(eq(posTicketItems.orderId, onlyTicket))).filter((it) => !GONE_ITEM.includes(it.status) && it.status !== "cancelled") : [];
     const [ticket] = onlyTicket ? await db.select().from(posTickets).where(eq(posTickets.id, onlyTicket)) : [];
-    const bill = ticket ? { salesStaffId: ticket.salesStaffId, salesStaffName: ticket.salesStaffName, commissionLabel: ticket.commissionLabel, commissionPayee: ticket.commissionPayee, commissionAmount: ticket.commissionAmount, base: roundMoney(Number(ticket.subtotal) - Number(ticket.discount)), isPaid: ticket.status === "paid" } : null;
+    const bill = ticket ? { salesStaffId: ticket.salesStaffId, salesStaffName: ticket.salesStaffName, commissionLabel: ticket.commissionLabel, commissionPayee: ticket.commissionPayee, commissionAmount: ticket.commissionAmount, bringerId: ticket.bringerId, bringerName: ticket.bringerName, base: await agencyBaseOf(ticket.id, Number(ticket.subtotal), Number(ticket.discount)), isPaid: ticket.status === "paid" } : null;
     res.json({ bill, items, rows: rows.map((r) => ({ ...r, staffName: [r.firstName, r.lastName].filter(Boolean).join(" ") || r.userId, isSettled: !!r.settledAt, isCashPaid: !!r.paidLedgerId })) });
   }));
   // Change who is credited with a bill ("Commission to" the staff member on the pay panel): their daily sales and tier commission follow the bill. Empty = no one.
@@ -4786,6 +4787,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [order] = await db.select().from(posTickets).where(eq(posTickets.id, Number(req.params.id)));
     if (!order || order.status !== "paid") return res.status(400).json({ message: tr(req, { en: "Only a paid bill can be changed", zh: "只有已付款的账单才能修改", id: "Hanya tagihan yang sudah dibayar yang bisa diubah" }) });
     const done = await changeBillCommission(req, order, { commission: req.body }, Number(order.subtotal) - Number(order.discount), `sale edit ${order.orderNo}`);
+    if (req.body?.bringerId !== undefined) await setBringer(order.id, order.orderNo, String(req.body.bringerId || ""), await agencyBaseOf(order.id, Number(order.subtotal), Number(order.discount)));
     await logAdmin(req, { targetType: "pos_order", targetId: String(order.id), action: "edit_bill_commission", entityType: "accounting", description: `Commission of ${order.orderNo}: RP ${done.oldAmount} → ${done.newAmount}${done.payee ? ` to ${done.payee}` : ""}` });
     res.json({ commissionLabel: done.label || null, commissionPayee: done.payee || null, commissionAmount: String(done.newAmount) });
   }));
@@ -4900,16 +4902,52 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [row] = await db.select().from(appSettings).where(eq(appSettings.key, COMMISSION_TYPES_KEY)).limit(1);
     try { const list = JSON.parse(row?.value || "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
   };
-  const commissionOf = (body: any, base: number) => {
+  // `base` caps a typed amount; a percent is worked out on `percentBase` (the items that may earn commission).
+  const commissionOf = (body: any, base: number, percentBase: number = base) => {
     const c = body?.commission;
     if (!c || typeof c !== "object") return null;
     const value = Number(c.value);
     if (!Number.isFinite(value) || value <= 0) return null;
     const kind = c.kind === "percent" ? "percent" : "amount";
     if (kind === "percent" && value > 100) return null;
-    const amount = Math.min(Math.max(0, base), roundMoney(kind === "percent" ? (base * value) / 100 : value));
+    const amount = Math.min(Math.max(0, base), roundMoney(kind === "percent" ? (percentBase * value) / 100 : value));
     if (amount <= 0) return null;
     return { label: clean(c.label, COMMISSION_LABEL_MAX), payee: clean(c.payee, COMMISSION_PAYEE_MAX), amount };
+  };
+  const AGENCY_RATES_KEY = "agencyRates";
+  const agencyRates = async () => { try { return cleanAgencyRates(JSON.parse((await readSettingValue(AGENCY_RATES_KEY)) || "null")); } catch { return cleanAgencyRates(null); } };
+  const agencyBaseOf = async (ticketId: number, subtotal: number, discount: number) => {
+    const items = (await db.select().from(posTicketItems).where(eq(posTicketItems.orderId, ticketId))).filter((item) => !GONE_ITEM.includes(item.status) && item.status !== "cancelled");
+    const ids = Array.from(new Set(items.map((item) => item.productId).filter((id): id is number => !!id)));
+    const products = new Map((ids.length ? await db.select().from(posProducts).where(inArray(posProducts.id, ids)) : []).map((product) => [product.id, product]));
+    return roundMoney(agencyBase(items.map((item) => {
+      const product = item.productId ? products.get(item.productId) : undefined;
+      return { name: item.name, qty: item.qty, price: Number(item.price), lineTotal: Number(item.lineTotal), regularPrice: product ? Number(product.price) : Number(item.price), isReferralOk: !!product && product.referralOk && product.salesCommissionOk, isPackage: !!product?.packageKind };
+    }), subtotal, discount));
+  };
+  // The bringer's share of a bill, kept as an unpaid staff commission (item id 0 = the whole bill), so payroll, cash payment and refunds treat it like any other.
+  const BILL_ITEM_ID = 0;
+  const setBringer = async (ticketId: number, orderNo: string, staffId: string, base: number) => {
+    const open = and(eq(staffItemCommissions.ticketId, ticketId), eq(staffItemCommissions.itemId, BILL_ITEM_ID), isNull(staffItemCommissions.voidedAt));
+    const rows = await db.select().from(staffItemCommissions).where(open);
+    if (rows.some((row) => row.settledAt)) return; // already paid out: the bill keeps what was paid
+    await db.delete(staffItemCommissions).where(open);
+    const person = staffId ? await storage.getUser(staffId) : undefined;
+    const isStaff = !!person && (person.role === "staff" || person.role === "admin") && !(await noCommissionUsers()).has(person.id);
+    const { bringerPercent } = await agencyRates();
+    const amount = isStaff ? roundMoney(base * bringerPercent / 100) : 0;
+    const name = isStaff ? [person!.firstName, person!.lastName].filter(Boolean).join(" ") || person!.username || person!.email || staffId : null;
+    await db.update(posTickets).set({ bringerId: isStaff ? person!.id : null, bringerName: name, bringerPercent: String(isStaff ? bringerPercent : 0), bringerAmount: String(amount) }).where(eq(posTickets.id, ticketId));
+    if (amount > 0) await db.insert(staffItemCommissions).values({ companyId: await rebornCompanyId(), userId: person!.id, ticketId, itemId: BILL_ITEM_ID, name: `Brought customer · ${orderNo}`, qty: 1, base: String(base), amount: String(amount) });
+  };
+  // The agency commission and the bringer's share of a bill that is being paid. Runs after bookItemCommissions, which clears the bill's unpaid rows.
+  const bookAgencyCommission = async (body: any, ticketId: number, orderNo: string, billBase: number, subtotal: number, discount: number, userId: string | null) => {
+    if (!body?.commission) return;
+    const base = await agencyBaseOf(ticketId, subtotal, discount);
+    const commission = commissionOf(body, billBase, base);
+    await db.update(posTickets).set({ ...commissionColumns(commission), commissionBase: String(base) }).where(eq(posTickets.id, ticketId));
+    if (commission) await bookCommission(ticketId, orderNo, commission, userId);
+    await setBringer(ticketId, orderNo, String(body.commission.bringerId || ""), base);
   };
   // The tax and service fee a bill is opened with stay on that bill: a change in Accounting only reaches bills opened after it.
   const ticketRates = async () => { const current = await getSettings(); return { taxPercent: String(current.taxPercent), serviceFeePercent: String(current.serviceFeePercent) }; };
@@ -4939,8 +4977,9 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   // Changes or removes the commission paid out of a finished sale (name, payee, % or amount, worked out on `base` = the bill after discount, before service fee and tax). The accounting follows by the difference.
   const changeBillCommission = async (req: Request, order: typeof posTickets.$inferSelect, body: any, base: number, why: string) => {
     const oldAmount = Number(order.commissionAmount) || 0;
-    const next = commissionOf(body, base);
-    await db.update(posTickets).set({ commissionLabel: next?.label || null, commissionPayee: next?.payee || null, commissionAmount: String(next?.amount || 0) }).where(eq(posTickets.id, order.id));
+    const earning = await agencyBaseOf(order.id, Number(order.subtotal), Number(order.discount));
+    const next = commissionOf(body, base, earning);
+    await db.update(posTickets).set({ commissionLabel: next?.label || null, commissionPayee: next?.payee || null, commissionAmount: String(next?.amount || 0), commissionBase: String(earning) }).where(eq(posTickets.id, order.id));
     const diff = roundMoney((next?.amount || 0) - oldAmount);
     const userId = getUserId(req);
     if (diff > 0) await bookCommission(order.id, order.orderNo, { label: next!.label, payee: next!.payee, amount: diff }, userId);
@@ -4994,6 +5033,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(appSettings).values({ key: TOPUP_PACKAGES_KEY, value }).onConflictDoUpdate({ target: appSettings.key, set: { value } });
     await logAdmin(req, { targetType: "settings", targetId: TOPUP_PACKAGES_KEY, action: "topup_packages", entityType: "settings", description: `Top-up packages: ${packages.map((p) => `pay ${p.paid} + ${p.bonus}`).join(", ") || "none"}` });
     res.json(packages);
+  }));
+  app.get("/api/reborn/pos/agency-rates", requireStaff(async (_req, res) => { res.set("Cache-Control", "no-store").json(await agencyRates()); }));
+  app.put("/api/reborn/admin/agency-rates", requireAdmin(async (req, res) => {
+    const rates = cleanAgencyRates(req.body);
+    await saveSettingValue(AGENCY_RATES_KEY, JSON.stringify(rates));
+    await logAdmin(req, { targetType: "settings", targetId: AGENCY_RATES_KEY, action: "agency_rates", entityType: "settings", description: `Agency commission ${rates.agencyPercent}%, bring-in ${rates.bringerPercent}%` });
+    res.json(rates);
   }));
   app.get("/api/reborn/pos/commission-types", requireStaff(async (_req, res) => { res.set("Cache-Control", "no-store").json(await commissionTypesOf()); }));
   app.put("/api/reborn/admin/commission-types", requireAdmin(async (req, res) => {
@@ -5211,11 +5257,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const points = u ? Math.floor(due / await pointsSpendRp()) : 0;
     const orderMode = req.body?.orderMode === "take_away" ? "take_away" : "dine_in";
     const staffId = getUserId(req)!;
-    const commission = commissionOf(req.body, subtotal - discount);
     const [row] = await db.insert(posTickets).values({
       companyId: await rebornCompanyId(req),
       orderNo: "R" + Date.now().toString(36).toUpperCase(), source: "pos", status: "paid", taxPercent: String(saleRates.tax), serviceFeePercent: String(saleRates.service), ...(offlineId ? { offlineId } : {}), ...(offlineAt ? { createdAt: offlineAt } : {}),
-      ...memberTag(u), ...(await salesTag(req.body)), ...commissionColumns(commission), tableNumber: req.body?.tableNumber || null,
+      ...memberTag(u), ...(await salesTag(req.body)), tableNumber: req.body?.tableNumber || null,
       subtotal: String(subtotal), discount: String(discount), discountReason: [q.perkAmount > 0 ? `Member ${q.perkPercent}%` : "", costRequest.atCost ? atCostLabel(costRequest.atCost) : ""].filter(Boolean).join(" · ") || null, ...staffPriceColumns(costRequest.atCost), serviceFee: String(serviceFee), tax: String(tax), total: String(total), packageCreditUsed: String(q.creditUse), orderMode,
       paymentMethod, paymentSplit: split ? JSON.stringify(split.plan.parts) : null, paymentReference: (split ? split.reference : paymentReference) || null, cashReceived: cashReceived === null ? null : String(cashReceived), changeGiven: changeGiven === null ? null : String(changeGiven), pointsEarned: points, staffId, paidAt: offlineAt ?? new Date(),
     }).returning();
@@ -5231,11 +5276,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.update(posTickets).set({ subtotal: String(subtotal), discount: String(discount), serviceFee: String(serviceFee), tax: String(tax), total: String(total) }).where(eq(posTickets.id, row.id));
     if (u && points > 0) await db.update(users).set({ loyaltyPoints: sql`${users.loyaltyPoints} + ${points}`, lifetimePoints: sql`${users.lifetimePoints} + ${points}`, updatedAt: new Date() }).where(eq(users.id, u.id));
     if (due > 0) await db.insert(ledgerEntries).values({ kind: "income", category: "product_sale", amount: String(due), note: `Sale ${row.orderNo} (${paymentMethod})`, refType: "pos_order", refId: String(row.id), ...(offlineAt ? { createdAt: offlineAt } : {}), userId: u?.id || null });
-    if (commission) await bookCommission(row.id, row.orderNo, commission, staffId);
     if (!costRequest.atCost) await payReferral(row.id, { subtotal, discount, total, due }, settings);
     await recordSpend(row.id, !!costRequest.atCost);
     await issueItemClaims(row.id);
     await bookItemCommissions(row.id, staffId);
+    await bookAgencyCommission(req.body, row.id, row.orderNo, subtotal - discount, subtotal, discount, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: row.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: row.id });
     if (u?.id) await notifyUserI18n(u.id, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: row.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: row.id });
     const keptBottle = u ? await storeBottleForMember(u, req.body?.keepBottle, staffId, reqLang(req)) : null;
@@ -5680,12 +5725,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       await db.update(users).set({ loyaltyPoints: sql`${users.loyaltyPoints} + ${points}`, lifetimePoints: sql`${users.lifetimePoints} + ${points}`, updatedAt: new Date() }).where(eq(users.id, o.memberId));
     if (due > 0) await db.insert(ledgerEntries).values({ kind: "income", category: "product_sale", amount: String(due), note: `Order ${o.orderNo} (${paymentMethod})`, refType: "pos_order", refId: String(id), userId: o.memberId || null });
     if (hasTopUp) await applyTopUp(req, o, topUp);
-    const commission = commissionOf(req.body, subtotal - discount);
-    if (commission) { await db.update(posTickets).set(commissionColumns(commission)).where(eq(posTickets.id, id)); await bookCommission(id, o.orderNo, commission, staffId); }
     if (!costRequest.atCost) await payReferral(id, { subtotal, discount, total, due }, settings);
     await recordSpend(id, !!costRequest.atCost); // the bill's pet EXP and egg QR
     await issueItemClaims(id);
     await bookItemCommissions(id, staffId);
+    await bookAgencyCommission(req.body, id, o.orderNo, subtotal - discount, subtotal, discount, staffId);
     await notifyStaffI18n("payment_completed", (lang) => ({ title: pick(lang, { en: "Payment completed · {no}", zh: "付款完成 · {no}", id: "Pembayaran selesai · {no}" }, { no: o.orderNo }), body: `RP ${fmtN(total, lang)} · ${methodLabel(paymentMethod, lang)}` }), { path: "/reborn-admin", ticketId: id });
     if (o.memberId) await notifyUserI18n(o.memberId, "order_paid", (lang) => ({ title: pick(lang, { en: "Payment completed", zh: "付款完成", id: "Pembayaran selesai" }), body: pick(lang, { en: "{no} · RP {n}. Your receipt is ready.", zh: "{no} · RP {n}。你的收据已准备好。", id: "{no} · RP {n}. Struk kamu sudah siap." }, { no: o.orderNo, n: fmtN(total, lang) }) }), { path: "/history", ticketId: id });
     const [member] = o.memberId ? await db.select().from(users).where(eq(users.id, o.memberId)).limit(1) : [];
@@ -6963,12 +7007,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       .from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.salesStaffId, userId), eq(posTickets.status, "paid"), sql`${VENUE_DAY_OF(sql`paid_at`)} >= ${from}::date`, sql`${VENUE_DAY_OF(sql`paid_at`)} < ${to}::date`))
       .orderBy(desc(posTickets.paidAt)).limit(MY_TARGET_BILLS_MAX);
     const [profile] = await db.select({ rate: bridgeStaffProfiles.commissionRate }).from(bridgeStaffProfiles).where(and(eq(bridgeStaffProfiles.companyId, cid), eq(bridgeStaffProfiles.userId, userId)));
-    const itemRows = await db.select({ amount: staffItemCommissions.amount, settledAt: staffItemCommissions.settledAt }).from(staffItemCommissions)
+    const itemRows = await db.select({ amount: staffItemCommissions.amount, settledAt: staffItemCommissions.settledAt, itemId: staffItemCommissions.itemId }).from(staffItemCommissions)
       .where(and(eq(staffItemCommissions.userId, userId), isNull(staffItemCommissions.voidedAt), gte(staffItemCommissions.createdAt, new Date(`${from}T00:00:00Z`)), sql`${staffItemCommissions.createdAt} < ${new Date(`${to}T00:00:00Z`)}`));
     const sales = me?.sales || 0;
     const ratePercent = Number(profile?.rate) || 0;
     const salesCommission = roundMoney(sales * ratePercent / 100);
     const itemCommission = roundMoney(itemRows.reduce((sum, row) => sum + Number(row.amount), 0));
+    const bringerCommission = roundMoney(itemRows.filter((row) => row.itemId === BILL_ITEM_ID).reduce((sum, row) => sum + Number(row.amount), 0));
     const itemCommissionPaid = roundMoney(itemRows.filter((row) => row.settledAt).reduce((sum, row) => sum + Number(row.amount), 0));
     const tier = (await dailyTierCommissions(from, to, userId)).get(userId);
     const tierCommission = roundMoney(tier?.total || 0);
@@ -6976,11 +7021,23 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const today = (await ensureVenueSession()).day;
     const todaySales = tier?.days.find((entry) => entry.day === today)?.sales ?? 0;
     const daily = tierSetup.enabled && today >= tierSetup.startDay ? { day: today, sales: todaySales, ...dayCommission(todaySales, tierSetup.tiers), next: nextTierAfter(todaySales, tierSetup.tiers) } : null;
-    return { month, period: { from, to, startDay }, ...(me || { target: 0, sales: 0, tickets: 0, today: 0, percent: null }), bills, daily, commission: { ratePercent, salesCommission, tierCommission, tierDays: tier?.days.length ?? 0, itemCommission, itemCommissionPaid, total: roundMoney(salesCommission + tierCommission + itemCommission) } };
+    return { month, period: { from, to, startDay }, ...(me || { target: 0, sales: 0, tickets: 0, today: 0, percent: null }), bills, daily, commission: { ratePercent, salesCommission, tierCommission, tierDays: tier?.days.length ?? 0, itemCommission, bringerCommission, itemCommissionPaid, total: roundMoney(salesCommission + tierCommission + itemCommission) } };
   };
   // Staff › My target: this month's sales credited to me vs my target, the bills behind them and my commission.
+  // My own service fee bonus of this pay period so far, with what has been taken off (only ever shown to the person themselves).
+  const myBonusOf = async (cid: number, userId: string) => {
+    const { month, from, to } = await payPeriodOf();
+    const result = await db.execute(sql`SELECT m.user_id, m.role, COALESCE(p.status,'active') status, p.pay_type, COALESCE(p.base_salary,0) base_salary, COALESCE(p.hourly_rate,0) hourly_rate, COALESCE(p.needs_attendance,true) needs_attendance
+      FROM bridge_company_members m JOIN users u ON u.id=m.user_id LEFT JOIN bridge_staff_profiles p ON p.company_id=m.company_id AND p.user_id=m.user_id
+      WHERE m.company_id=${cid} AND m.role IN ('owner','admin','manager','staff') AND u.role IN ('admin','staff')`);
+    const bonus = await payrollBonus({ month, from, to, companyId: cid, staff: ((result as any).rows || result) as any[], settings: await readBonusSettings(), payDays: (await readLeaveRules()).payDays, timeZone: countryOf(companyCountry()).timezone, venueDayOf: VENUE_DAY_OF, round: roundMoney });
+    const mine = bonus.people.get(userId);
+    return mine?.isMember ? mine : null;
+  };
   app.get("/api/reborn/staff/my-target", requireStaff(async (req, res) => {
-    res.json(await targetDetailOf(await rebornCompanyId(req), getUserId(req)!));
+    const cid = await rebornCompanyId(req);
+    const userId = getUserId(req)!;
+    res.json({ ...(await targetDetailOf(cid, userId)), bonus: await myBonusOf(cid, userId) });
   }));
   // Manager / admin: the same page for one salesperson (Daily sales › tap a name).
   app.get("/api/reborn/manager/staff-target/:userId", requireManager(async (req, res) => {
@@ -7879,7 +7936,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const since = req.query.days ? sinceDays(req.query.days) : null;
     const paidIn = range ? sql`${posTickets.paidAt} >= ${range.from} AND ${posTickets.paidAt} < ${range.to}` : since ? sql`${posTickets.paidAt} >= ${since}` : sql`TRUE`;
     const sold = await db.select({
-      itemId: posTicketItems.id, billDiscount: posTickets.discount, billCommission: posTickets.commissionAmount, billReferral: posTickets.referralAmount, salesStaffId: posTickets.salesStaffId, orderNo: posTickets.orderNo, customer: posTickets.memberName, onAccountCustomer: posTickets.onAccountCustomer, tableNumber: posTickets.tableNumber, billTotal: posTickets.total, orderedBy: posTicketItems.addedByName, productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, station: posTicketItems.station, paidAt: posTickets.paidAt,
+      itemId: posTicketItems.id, billDiscount: posTickets.discount, billCommission: posTickets.commissionAmount, billReferral: posTickets.referralAmount, billBringer: posTickets.bringerAmount, salesStaffId: posTickets.salesStaffId, orderNo: posTickets.orderNo, customer: posTickets.memberName, onAccountCustomer: posTickets.onAccountCustomer, tableNumber: posTickets.tableNumber, billTotal: posTickets.total, orderedBy: posTicketItems.addedByName, productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, station: posTicketItems.station, paidAt: posTickets.paidAt,
       category: posProducts.category, isService: posProducts.isService, packageKind: posProducts.packageKind, regularPrice: posProducts.price, unitCost: posProducts.cost,
       happyStart: posProducts.happyStart, happyEnd: posProducts.happyEnd, happyDays: posProducts.happyDays, bundleItemId: posProducts.bundleItemId, bundleQty: posProducts.bundleQty, addedAt: posTicketItems.addedAt,
     }).from(posTicketItems)
@@ -7904,7 +7961,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const billKeys = sold.map((row) => ({ group: row.orderNo, weight: Number(row.lineTotal) || 0 }));
     const billAmounts = (amountOf: (row: (typeof sold)[number]) => unknown) => new Map(sold.map((row) => [row.orderNo, Number(amountOf(row)) || 0]));
     const discounts = shareOut(billKeys, billAmounts((row) => row.billDiscount));
-    const givenOut = shareOut(billKeys, billAmounts((row) => (Number(row.billCommission) || 0) + (Number(row.billReferral) || 0)));
+    const givenOut = shareOut(billKeys, billAmounts((row) => (Number(row.billCommission) || 0) + (Number(row.billReferral) || 0) + (Number(row.billBringer) || 0)));
     const venueDayOf = (paidAt: Date | null) => new Date((paidAt?.getTime() ?? 0) - 3_600_000).toISOString().slice(0, 10);
     const sellerDays = sold.map((row) => ({ group: `${row.salesStaffId ?? ""}|${venueDayOf(row.paidAt)}`, weight: Number(row.lineTotal) || 0 }));
     const days = sold.map((row) => venueDayOf(row.paidAt)).sort();

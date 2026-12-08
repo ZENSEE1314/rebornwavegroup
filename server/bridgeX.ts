@@ -603,6 +603,7 @@ export async function ensureBridgeXSchema() {
     ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS recommended boolean NOT NULL DEFAULT false;
     ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS offline_id varchar;
     ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS commission_label varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS commission_payee varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS commission_amount numeric(10,2) NOT NULL DEFAULT 0;
+    ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS commission_base numeric(14,2); ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS bringer_id varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS bringer_name varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS bringer_percent numeric(5,2) NOT NULL DEFAULT 0; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS bringer_amount numeric(14,2) NOT NULL DEFAULT 0;
     CREATE UNIQUE INDEX IF NOT EXISTS pos_tickets_offline_id ON pos_tickets (company_id, offline_id) WHERE offline_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS lucky_spin_prizes (id serial PRIMARY KEY, company_id integer, label varchar NOT NULL, prize_type varchar NOT NULL DEFAULT 'item', value integer NOT NULL DEFAULT 0, weight integer NOT NULL DEFAULT 10, color_hex varchar NOT NULL DEFAULT '#c9a84c', active boolean NOT NULL DEFAULT true, sort_order integer NOT NULL DEFAULT 0);
     ALTER TABLE lucky_spin_prizes ADD COLUMN IF NOT EXISTS cost_rp integer NOT NULL DEFAULT 0;

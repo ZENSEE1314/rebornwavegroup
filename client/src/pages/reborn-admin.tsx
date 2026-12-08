@@ -1,5 +1,5 @@
 import { EditKeptBottle } from "@/components/EditKeptBottle";
-import { ServiceBonusBox, ServiceBonusCard, type BonusChange } from "@/components/ServiceBonus";
+import { ServiceBonusBox, ServiceBonusCard, type BonusChange, MyServiceBonus } from "@/components/ServiceBonus";
 import { MemberSearchBox, type MemberMatch } from "@/components/MemberSearchBox";
 import { printBottleSlip } from "@/lib/receipt";
 import { savedReceiptMeta } from "@/lib/offline-sales";
@@ -2254,10 +2254,12 @@ function TargetDetail({ r }: { r: any }) {
           <p className="flex justify-between gap-2 font-bold text-white"><span>{t("admin.target.commission")}</span><span className="text-emerald-300">{money(c.total)}</span></p>
           {c.tierCommission > 0 && <p className="mt-1 flex justify-between gap-2 text-white/55"><span>{t("admin.target.commissionTier", { n: c.tierDays })}</span><span>{money(c.tierCommission)}</span></p>}
           {c.ratePercent > 0 && <p className="mt-1 flex justify-between gap-2 text-white/55"><span>{t("admin.target.commissionRate", { p: c.ratePercent })}</span><span>{money(c.salesCommission)}</span></p>}
-          <p className="mt-1 flex justify-between gap-2 text-white/55"><span>{t("admin.target.commissionItems")}</span><span>{money(c.itemCommission)}</span></p>
+          <p className="mt-1 flex justify-between gap-2 text-white/55"><span>{t("admin.target.commissionItems")}</span><span>{money(c.itemCommission - (c.bringerCommission || 0))}</span></p>
+          {c.bringerCommission > 0 && <p className="mt-1 flex justify-between gap-2 text-white/55"><span>{t("admin.target.commissionBringer")}</span><span>{money(c.bringerCommission)}</span></p>}
           {c.itemCommissionPaid > 0 && <p className="mt-1 text-white/40">{t("admin.target.commissionPaid", { paid: money(c.itemCommissionPaid) })}</p>}
         </div>
       )}
+      {r.bonus && <MyServiceBonus bonus={r.bonus} />}
       <p className="mt-3 text-xs font-bold text-white/70">{t("admin.target.bills", { n: r.tickets })}</p>
       {(r.bills || []).length === 0 && <p className="mt-1 text-xs text-white/40">{t("admin.target.noBills")}</p>}
       <ul className="mt-1.5 max-h-72 space-y-1.5 overflow-y-auto">
