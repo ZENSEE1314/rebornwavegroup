@@ -1,7 +1,10 @@
 // QR codes as pictures: a Wi-Fi code (what a phone camera reads as "join this network") and cards that can be saved as a PNG image.
 import QRCode from "qrcode";
 
-const CARD_WIDTH_ONE = 1000;
+// One QR is saved as a square (1:1) picture.
+const SQUARE = 1000;
+const SQUARE_QR = 780;
+const SQUARE_TOP = 30;
 const CARD_WIDTH_TWO = 1900;
 const CARD_HEIGHT = 1300;
 const QR_SIZE = 800;
@@ -29,10 +32,28 @@ function loadSvg(svg: string): Promise<HTMLImageElement> {
   });
 }
 
-// One white card: each QR with its label under it, a big title and a small line at the bottom. One part = a single QR card, two = side by side.
-export async function drawQrCard(title: string, subtitle: string, parts: QrCardPart[]): Promise<HTMLCanvasElement> {
+async function drawSquareCard(title: string, subtitle: string, svg: string): Promise<HTMLCanvasElement> {
   const canvas = document.createElement("canvas");
-  canvas.width = parts.length > 1 ? CARD_WIDTH_TWO : CARD_WIDTH_ONE;
+  canvas.width = SQUARE;
+  canvas.height = SQUARE;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Cannot draw here");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, SQUARE, SQUARE);
+  context.drawImage(await loadSvg(svg), (SQUARE - SQUARE_QR) / 2, SQUARE_TOP, SQUARE_QR, SQUARE_QR);
+  context.fillStyle = "#000000";
+  context.textAlign = "center";
+  context.font = TITLE_FONT;
+  context.fillText(title, SQUARE / 2, 900, SQUARE - MARGIN);
+  if (subtitle) { context.font = SMALL_FONT; context.fillText(subtitle, SQUARE / 2, 965, SQUARE - MARGIN); }
+  return canvas;
+}
+
+// One QR = a square card with the title under it. Two = side by side, each with its label, a big title and a small line at the bottom.
+export async function drawQrCard(title: string, subtitle: string, parts: QrCardPart[]): Promise<HTMLCanvasElement> {
+  if (parts.length === 1) return drawSquareCard(title, subtitle, parts[0].svg);
+  const canvas = document.createElement("canvas");
+  canvas.width = CARD_WIDTH_TWO;
   canvas.height = CARD_HEIGHT;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Cannot draw here");
