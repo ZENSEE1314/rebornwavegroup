@@ -21,6 +21,7 @@ import { clampStartDay, labelOfDay, periodOf } from "@shared/payPeriod";
 import { isPartnerAdmin, partnerAdminIds, setPartnerAdmin } from "./viewOnlyGuard";
 import { companyCountry, companyMoney, roundMoney } from "./companyMoney";
 import { formatMoneyIn, countryOf } from "@shared/countries";
+import { payrollBonus, type BonusSettings } from "./payrollBonus";
 import { RECEIPT_QR_KINDS, receiptQrText } from "@shared/receiptQr";
 import { parseReceiptText } from "@shared/receiptText";
 import { MAX_PERCENT, canEarn, commissionFor, commissionForPart, eligibleStaffOf, ruleOf, splitPartsOf } from "@shared/itemCommission";
@@ -6647,7 +6648,24 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const openCharges=await db.select().from(staffCharges).where(isNull(staffCharges.settledAt));
     for(const row of staff as any[]){const mine=openCharges.filter((x)=>x.userId===row.user_id);row.charges=mine.map((x)=>({id:x.id,name:x.name,qty:x.qty,amount:Number(x.amount),reason:x.reason,at:x.createdAt}));}
     const refs=await db.execute(sql`SELECT c.introducer_id,COALESCE(NULLIF(trim(concat(u.first_name,' ',u.last_name)),''),u.email) name,count(*) referrals,sum(c.transaction_amount::numeric) referred_sales,sum(c.commission_amount::numeric) commission FROM commission_history c JOIN users u ON u.id=c.introducer_id WHERE c.status='completed' AND c.created_at>=${new Date(from+"T00:00:00Z")} AND c.created_at<${new Date(to+"T00:00:00Z")} GROUP BY c.introducer_id,u.first_name,u.last_name,u.email ORDER BY commission DESC`);
-    res.json({month,from,to,startDay:periodStartDay,staff,referrals:refs.rows||refs,rules,money,country:companyCountry(),leaveRules});
+    // The service fee bonus of the period: added to each person's gross pay.
+    const bonus=await payrollBonus({month,from,to,companyId:reborn.id,staff:staff as any[],settings:await readBonusSettings(),payDays:leaveRules.payDays,timeZone:countryOf(companyCountry()).timezone,venueDayOf:VENUE_DAY_OF,round:roundMoney});
+    for(const row of staff as any[]){row.bonus=bonus.people.get(row.user_id)||null;if(row.bonus?.amount){row.total=roundMoney(row.total+row.bonus.amount);row.contributions=computeContributions(rules,row.total,{birthDate:row.birth_date,residency:row.residency,statutoryOn:row.statutory_on},month,money.decimals);}}
+    res.json({month,from,to,startDay:periodStartDay,staff,referrals:refs.rows||refs,rules,money,country:companyCountry(),leaveRules,bonusPool:{revenue:bonus.revenue,losses:bonus.losses,pool:bonus.pool,qualified:bonus.qualified,share:bonus.share}});
+  }));
+  const readBonusSettings=async():Promise<BonusSettings>=>({excused:await readSetting<string[]>("bonusExcused",[]),members:await readSetting<Record<string,boolean>>("bonusMembers",{}),forfeited:await readSetting<string[]>("bonusForfeited",[])});
+  // The admin's choices on the service fee bonus: excuse one MC / leave / late / absent day, put a person in or out, or take one month's bonus away.
+  app.put("/api/reborn/admin/payroll/bonus",requireAdmin(async(req,res)=>{
+    const b=req.body||{};const on=b.on===true;const userId=String(b.userId||"");
+    const settings=await readBonusSettings();
+    const toggled=(list:string[],key:string)=>on?Array.from(new Set([...list,key])):list.filter((x)=>x!==key);
+    const key=String(b.key||"");
+    if(b.change==="excuse"&&/^[^|]+\|(day|late|absent)\|\d{4}-\d{2}-\d{2}$/.test(key))await writeSetting("bonusExcused",toggled(settings.excused,key));
+    else if(b.change==="member"&&userId)await writeSetting("bonusMembers",{...settings.members,[userId]:on});
+    else if(b.change==="forfeit"&&userId&&/^\d{4}-\d{2}$/.test(String(b.month)))await writeSetting("bonusForfeited",toggled(settings.forfeited,`${userId}|${b.month}`));
+    else return res.status(400).json({message:tr(req, { en: "Nothing to change", zh: "没有可更改的内容", id: "Tidak ada yang diubah" })});
+    await logAdmin(req,{targetType:"payroll",targetId:userId||key,action:"service_bonus",entityType:"accounting",description:`Service fee bonus: ${b.change} ${on?"on":"off"} ${key||`${userId} ${b.month||""}`}`});
+    res.json({ok:true});
   }));
   // Which months leave and MC are not paid, and how many days of pay a month has (one day of pay = the monthly salary over that).
   const readLeaveRules=async()=>{
@@ -6740,10 +6758,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await logAdmin(req,{targetType:"payroll",targetId:`${userId}:${month}`,action:"record_payroll",entityType:"accounting",description:`Payroll ${b.name||userId} ${month}: gross ${amount}, deduction ${deduction}${deductionNote?` (${deductionNote})`:""}, net ${netPay}, employer ${c.employer}`});
     // The payslip: what was earned (the parts must add up to the gross, else it is all "basic"), what the staff member paid, and the net pay.
     try{
-      const part=(v:unknown)=>roundMoney(Math.max(0,Number(v)||0));const basic=part(b.basic),commission=part(b.commission),overtime=part(b.overtime);const adds=Math.abs(basic+commission+overtime-amount)<=1;const salesPart=part(b.salesPart),itemPart=part(b.itemPart),tierPart=part(b.tierPart);const partsAdd=adds&&commission>0&&Math.abs(salesPart+itemPart+tierPart-commission)<=1;const positionRows=((await db.execute(sql`SELECT bp.name FROM bridge_positions bp JOIN bridge_company_members m ON m.position_id=bp.id WHERE m.company_id=${company!.id} AND m.user_id=${userId}`)) as any);const positionName=((positionRows.rows||positionRows) as any[])[0]?.name||undefined;
+      const part=(v:unknown)=>roundMoney(Math.max(0,Number(v)||0));const basic=part(b.basic),commission=part(b.commission),overtime=part(b.overtime),serviceShare=part(b.bonus);const adds=Math.abs(basic+commission+overtime+serviceShare-amount)<=1;const salesPart=part(b.salesPart),itemPart=part(b.itemPart),tierPart=part(b.tierPart);const partsAdd=adds&&commission>0&&Math.abs(salesPart+itemPart+tierPart-commission)<=1;const positionRows=((await db.execute(sql`SELECT bp.name FROM bridge_positions bp JOIN bridge_company_members m ON m.position_id=bp.id WHERE m.company_id=${company!.id} AND m.user_id=${userId}`)) as any);const positionName=((positionRows.rows||positionRows) as any[])[0]?.name||undefined;
       const staff=await storage.getUser(userId);const money=companyMoney();
       const payslip:PayslipData={company:(await getSettings()).clubName||"Reborn Wave",staffName:String(b.name||[staff?.firstName,staff?.lastName].filter(Boolean).join(" ")||userId),month,paidAt:new Date().toISOString(),currency:{symbol:money.symbol,decimals:money.decimals},
-        basic:adds?basic:amount,commission:adds?commission:0,commissionParts:partsAdd?{sales:salesPart,items:itemPart,tiers:tierPart}:undefined,position:positionName,nickname:staff?.username||undefined,overtime:adds?overtime:0,gross:amount,contributions:c.lines.filter((l)=>l.ee>0).map((l)=>({label:(l.label||l.code).toUpperCase(),amount:l.ee})),deduction,deductionNote,net:netPay};
+        basic:adds?basic:amount,commission:adds?commission:0,commissionParts:partsAdd?{sales:salesPart,items:itemPart,tiers:tierPart}:undefined,position:positionName,nickname:staff?.username||undefined,overtime:adds?overtime:0,serviceBonus:adds?serviceShare:0,gross:amount,contributions:c.lines.filter((l)=>l.ee>0).map((l)=>({label:(l.label||l.code).toUpperCase(),amount:l.ee})),deduction,deductionNote,net:netPay};
       await savePayslip(payslipDeps,company!.id,userId,payslip,staff?.email||null);
     }catch(error){console.error("[payslip]",error);}
     res.json({message:tr(req, { en: "Payroll recorded: net pay {net}, staff contributions {ee}, company contributions {er}", zh: "工资已记录：实发 {net}，员工缴费 {ee}，公司缴费 {er}", id: "Gaji dicatat: gaji bersih {net}, iuran staf {ee}, iuran perusahaan {er}" },{net:formatMoneyIn(companyMoney(),netPay),ee:formatMoneyIn(companyMoney(),c.employee),er:formatMoneyIn(companyMoney(),c.employer)}),row,contributions:c});

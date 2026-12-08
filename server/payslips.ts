@@ -71,6 +71,7 @@ export function renderPayslipPdf(data: PayslipData, wanted: PayslipLang): Promis
     const parts = data.commissionParts;
     if (data.commission > 0 && parts) for (const [label, amount] of [[text.comSales, parts.sales], [text.comItems, parts.items], [text.comTiers, parts.tiers]] as const) if (amount > 0) detail(label, amount);
     if (data.overtime > 0) line(text.overtime, data.overtime);
+    if (data.serviceBonus && data.serviceBonus > 0) line(text.serviceBonus, data.serviceBonus);
     line(text.gross, data.gross, true);
     doc.moveDown(0.6).font(bold).fontSize(11).text(text.taken, left).moveDown(0.3);
     for (const entry of data.contributions) line(entry.label, -entry.amount);
