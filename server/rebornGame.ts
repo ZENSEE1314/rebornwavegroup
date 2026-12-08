@@ -84,6 +84,7 @@ import { searchSongCatalog, textPinyin } from "./songSearch";
 import { TOP_SONGS_500 } from "./topSongs500";
 import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
+import { tableQrPng } from "./tableQrPng";
 import { pushEnabled, getVapidPublicKey, savePushSubscription, removePushSubscription, sendPushToUser, sendPushToUsers, type PushPayload } from "./push";
 import { createBooking, bookingHoursSummary, todayStr, parseAreas, enabledAreas, areaSlotsForDate, areaSlotLabelsForDate, areaHoursTextForDate, areaOpenHourForDate, isTableTaken, isAreaBlocked, takenTablesForDate, bookingWhen, tableCap, isDateFullyBooked, availableSlotsForDate, areasWithSpace, setBookingTimezone, setBookingRules, tableDayLockOn, getBookingTimezone, BLOCK_ALL, BOOKING_OCCASIONS, specialRequestText, mentionsBirthday, hasPaxLimit, releaseTableAfterPayment, atCustomerPlace, serviceAddressFrom } from "./booking";
 import { tr, pick, asLang, localeOf, userLang, reqLang, faqIn, rememberPetName, DEFAULT_PET_NAME, type Lang } from "./i18n";
@@ -2603,6 +2604,13 @@ export function registerRebornRoutes(app: Express) {
     await saveExtraTables(extras.filter((x) => x !== label));
     await logAdmin(req, { targetType: "venue", action: "remove_table", entityType: "venue", description: `Removed table QR ${label}` });
     res.json({ ok: true });
+  }));
+  app.get("/api/reborn/admin/venue/tables/:label/qr.png", requireManager(async (req, res) => {
+    const table = (await venueTables()).find((x) => x.label === String(req.params.label));
+    if (!table) return res.status(404).json({ message: tr(req, { en: "Table not found.", zh: "找不到该桌位。", id: "Meja tidak ditemukan." }) });
+    const link = `${publicBase(req)}/kos?table=${encodeURIComponent(table.label)}&k=${await tableSig(table.label)}`;
+    const png = await tableQrPng(link, tr(req, { en: "Table {t}", zh: "{t} 号桌", id: "Meja {t}" }, { t: table.label }));
+    res.attachment(`Table-${table.label.replace(/[^\p{L}\p{N}_-]+/gu, "-")}.png`).type("png").send(png);
   }));
   app.get("/api/reborn/admin/venue/tables", requireManager(async (req, res) => {
     const host = `${req.protocol}://${req.get("host")}`;

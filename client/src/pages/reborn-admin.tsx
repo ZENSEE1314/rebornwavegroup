@@ -43,6 +43,7 @@ import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
 import { packBreakdown, unitPriceFromPack } from "@shared/packPricing";
 import { TableQrSheet } from "@/components/TableQrs";
 import { QrBigView } from "@/components/QrBigView";
+import { isNativeApp, tablePngUrl } from "@/lib/qr-download";
 import { qrSvg, wifiQrText, type WifiSecurity } from "@/lib/qr-download";
 import { useTenantBrand } from "@/hooks/useTenantBrand";
 import { StaffGuideButton } from "@/components/StaffGuideButton";
@@ -1905,7 +1906,7 @@ function QrCodes() {
   const { toast } = useToast();
   const qc = useQueryClient();
   // A QR opened large to read from afar or to save as a picture (a table, the staff code or the Wi-Fi).
-  const [big, setBig] = useState<{ title: string; subtitle?: string; svg: string; fileName: string; combined?: { label: string; parts: { svg: string; label: string }[]; fileName: string } } | null>(null);
+  const [big, setBig] = useState<{ title: string; subtitle?: string; svg: string; fileName: string; pngUrl?: string; combined?: { label: string; parts: { svg: string; label: string }[]; fileName: string } } | null>(null);
   const [wifi, setWifi] = useState<{ svg: string; name: string } | null>(null);
   const TABLES = "/api/reborn/admin/venue/tables";
   // null = sheet closed; {} = every table; { only } = just those numbers (the one-by-one Print button)
@@ -1937,13 +1938,14 @@ function QrCodes() {
             {tables.map((table) => (
               <div key={table.label} className="rounded-xl bg-white p-2 text-center text-black">
                 <button type="button" onClick={() => setBig({
-                  title: t("vn.kos.tableN", { t: table.label }), subtitle: table.area || "", svg: table.svg, fileName: `table-${table.label}`,
+                  title: t("vn.kos.tableN", { t: table.label }), subtitle: table.area || "", svg: table.svg, fileName: `table-${table.label}`, pngUrl: tablePngUrl(table.label),
                   ...(wifi ? { combined: { label: t("admin.qr.downloadWithWifi"), fileName: `table-${table.label}-wifi`, parts: [{ svg: wifi.svg, label: t("admin.qr.stepWifi", { n: wifi.name }) }, { svg: table.svg, label: t("admin.qr.stepTable", { t: table.label }) }] } } : {}),
                 })} aria-label={t("admin.qr.showBig")} className="block min-h-0 w-full p-0"><span className="block w-full aspect-square [&>svg]:w-full [&>svg]:h-full" dangerouslySetInnerHTML={{ __html: table.svg }} /></button>
                 <p className="mt-1 text-sm font-black">{t("vn.kos.tableN", { t: table.label })}</p>
                 <p className="truncate text-[10px] text-black/60">{table.area || "\u00a0"}</p>
                 <div className="mt-1 flex gap-1">
-                  <button onClick={() => setSheet({ only: [table.label], autoPrint: true })} className="flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-lg bg-black px-2 text-[11px] font-bold text-white"><Printer className="h-3.5 w-3.5" /> {t("admin.qr.print")}</button>
+                  <a href={tablePngUrl(table.label)} download className="flex min-h-[36px] flex-1 items-center justify-center rounded-lg bg-black px-2 text-[11px] font-bold text-white">PNG</a>
+                  {!isNativeApp() && <button onClick={() => setSheet({ only: [table.label], autoPrint: true })} aria-label={t("admin.qr.print")} className="flex min-h-[36px] w-9 items-center justify-center rounded-lg bg-black/10 p-0"><Printer className="h-3.5 w-3.5" /></button>}
                   {table.extra && <button onClick={() => { if (confirm(t("admin.qr.removeConfirm", { t: table.label }))) removeTable.mutate(table.label); }} aria-label={t("admin.c.delete")} className="flex min-h-[36px] w-9 items-center justify-center rounded-lg bg-red-100 text-red-700"><Trash2 className="h-3.5 w-3.5" /></button>}
                 </div>
               </div>
@@ -1965,7 +1967,7 @@ function QrCodes() {
       <ReceiptQrCard />
       <WifiQrCard onReady={setWifi} onShow={(w) => { setBig({ title: t("admin.wifi.cardTitle", { n: w.name }), subtitle: t("admin.wifi.cardSub"), svg: w.svg, fileName: `wifi-${w.name}` }); }} />
       {sheet && <TableQrSheet onClose={() => setSheet(null)} only={sheet.only} autoPrint={sheet.autoPrint} />}
-      {big && <QrBigView title={big.title} subtitle={big.subtitle} svg={big.svg} fileName={big.fileName} combined={big.combined} onClose={() => setBig(null)} />}
+      {big && <QrBigView title={big.title} subtitle={big.subtitle} svg={big.svg} fileName={big.fileName} pngUrl={big.pngUrl} combined={big.combined} onClose={() => setBig(null)} />}
     </div>
   );
 }

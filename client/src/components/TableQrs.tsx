@@ -4,6 +4,7 @@ import { QrCode, X } from "lucide-react";
 
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
+import { isNativeApp, tablePngUrl } from "@/lib/qr-download";
 
 // Gives the QR pictures a moment to draw before the print dialog opens.
 const PRINT_DELAY_MS = 400;
@@ -25,7 +26,7 @@ export function TableQrSheet({ onClose, only, autoPrint }: { onClose: () => void
       <style>{`@media print{body *{visibility:hidden}.table-qr-sheet,.table-qr-sheet *{visibility:visible}.table-qr-sheet{position:absolute;inset:0;background:#fff;color:#000;overflow:visible}.no-print{display:none!important}.tq-card{break-inside:avoid;border:1px solid #999!important;background:#fff!important;color:#000!important}}`}</style>
       <div className="no-print flex items-center gap-2 mb-3">
         <h3 className="font-bold text-lg flex-1 flex items-center gap-2"><QrCode className="w-5 h-5 text-amber-300" /> {t("vn.kos.tableQrs")}</h3>
-        <button onClick={() => window.print()} className="px-3 py-2 rounded-xl bg-amber-300 text-black text-sm font-bold">{t("vn.kos.print")}</button>
+        {!isNativeApp() && <button onClick={() => window.print()} className="px-3 py-2 rounded-xl bg-amber-300 text-black text-sm font-bold">{t("vn.kos.print")}</button>}
         <button onClick={onClose} className="arc-btn" style={{ width: 36, height: 36 }}><X className="w-4 h-4" /></button>
       </div>
       <p className="no-print text-xs text-white/55 mb-4">{t("vn.kos.tableQrsDesc")}</p>
@@ -39,6 +40,7 @@ export function TableQrSheet({ onClose, only, autoPrint }: { onClose: () => void
             <p className="text-[11px] text-black/60 truncate">{tb.area}</p>
             <p className="text-[11px] text-black/70 mt-0.5">{t("vn.kos.scanToCheckin")}</p>
             <p className="no-print text-[11px] font-bold text-emerald-700 mt-1">{t("vn.kos.seatedNow", { n: tb.checkedIn })}</p>
+            <a href={tablePngUrl(tb.label)} download className="no-print mt-2 flex min-h-[44px] items-center justify-center rounded-lg bg-black px-2 text-xs font-bold text-white">{t("vn.kos.downloadPng")}</a>
           </div>
         ))}
       </div>

@@ -75,6 +75,10 @@ export async function drawQrCard(title: string, subtitle: string, parts: QrCardP
   return canvas;
 }
 
+// The phone app's web view cannot print this screen; it can download a file from an address.
+export const isNativeApp = () => Boolean((window as any).ReactNativeWebView);
+export const tablePngUrl = (label: string) => `/api/reborn/admin/venue/tables/${encodeURIComponent(label)}/qr.png`;
+
 export type SaveResult = "downloaded" | "shared" | "printed";
 
 const safeName = (fileName: string) => fileName.replace(/[^\p{L}\p{N}_-]+/gu, "-");

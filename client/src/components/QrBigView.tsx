@@ -11,13 +11,15 @@ interface QrBigViewProps {
   subtitle?: string;
   svg: string;
   fileName: string;
+  // The same QR as a file on the server; used instead of drawing it here, so the phone app can download it.
+  pngUrl?: string;
   // A second card for the same place, e.g. the table QR together with the Wi-Fi QR on one picture.
   combined?: { label: string; parts: QrCardPart[]; fileName: string };
   onClose: () => void;
 }
 
 // A QR shown as large as the screen allows, with a button that saves it as a picture.
-export function QrBigView({ title, subtitle = "", svg, fileName, combined, onClose }: QrBigViewProps) {
+export function QrBigView({ title, subtitle = "", svg, fileName, pngUrl, combined, onClose }: QrBigViewProps) {
   const { t } = useTranslation();
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
@@ -41,7 +43,8 @@ export function QrBigView({ title, subtitle = "", svg, fileName, combined, onClo
         {subtitle && <p className="text-sm text-black/60">{subtitle}</p>}
         <div className="mx-auto mt-3 aspect-square w-full max-w-[min(80vw,28rem)] [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />
         <div className="mt-3 space-y-2">
-          <button type="button" disabled={isSaving} onClick={() => save([{ svg, label: title }], fileName)} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-black px-4 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> {t("admin.qr.download")}</button>
+          {pngUrl ? <a href={pngUrl} download className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-black px-4 text-sm font-bold text-white"><Download className="h-4 w-4" /> {t("admin.qr.download")}</a>
+          : <button type="button" disabled={isSaving} onClick={() => save([{ svg, label: title }], fileName)} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-black px-4 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> {t("admin.qr.download")}</button>}
           {combined && <button type="button" disabled={isSaving} onClick={() => save(combined.parts, combined.fileName)} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-sm font-bold text-black disabled:opacity-50"><Download className="h-4 w-4" /> {combined.label}</button>}
           <button type="button" onClick={() => { if (!printQrSlip(title, subtitle, [{ svg, label: title }])) setError(t("admin.qr.printFail")); }} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-black/20 px-4 text-sm font-bold text-black"><Printer className="h-4 w-4" /> {t("admin.qr.printSlip")}</button>
           {combined && <button type="button" onClick={() => { if (!printQrSlip(title, subtitle, combined.parts)) setError(t("admin.qr.printFail")); }} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-black/20 px-4 text-sm font-bold text-black"><Printer className="h-4 w-4" /> {t("admin.qr.printSlipBoth")}</button>}

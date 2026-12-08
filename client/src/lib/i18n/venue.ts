@@ -26,6 +26,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.kos.scanHint': { en: 'Check in at the venue to appear in the ranking and receive gifts.', zh: '在场馆签到后即可进入排行榜并接收礼物。', id: 'Check-in di venue agar tampil di peringkat dan bisa menerima hadiah.' },
   'vn.kos.checkedInTable': { en: 'Checked in · Table {t}', zh: '已签到 · {t} 号桌', id: 'Sudah check-in · Meja {t}' },
   'vn.kos.scanTableQr': { en: 'Scan your table QR', zh: '扫描桌上的二维码', id: 'Pindai QR mejamu' },
+  'vn.kos.downloadPng': { en: 'Download PNG', zh: '下载 PNG', id: 'Unduh PNG' },
   'vn.kos.tableQrs': { en: 'Table QR codes', zh: '桌位二维码', id: 'QR meja' },
   'vn.kos.tableQrsDesc': { en: 'Each table has its own fixed QR — print once and stick it on the table. Scanning it checks the guest in to KOS at that table (no limit per table). Guests with a confirmed table booking are checked in automatically. Everyone is checked out at 8am.', zh: '每张桌都有固定的二维码——打印一次贴在桌上即可。扫码即在该桌签到歌王之王（每桌人数不限）。已确认订桌的客人会自动签到。每天早上 8 点所有人自动签出。', id: 'Setiap meja punya QR tetap — cetak sekali dan tempel di meja. Memindainya membuat tamu check-in ke KOS di meja itu (tanpa batas per meja). Tamu dengan booking meja yang dikonfirmasi otomatis check-in. Semua orang otomatis check-out jam 8 pagi.' },
   'vn.kos.print': { en: 'Print', zh: '打印', id: 'Cetak' },
