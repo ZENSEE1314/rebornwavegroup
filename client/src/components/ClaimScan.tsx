@@ -18,6 +18,16 @@ async function callClaim(path: string, code: string): Promise<{ ok: boolean; cla
   }
 }
 
+// The claim code inside a scanned text when it is a claim-later link (`/claim?c=CODE`); null for any other QR.
+export function claimCodeOf(scanned: string): string | null {
+  try {
+    const url = new URL(scanned, window.location.origin);
+    return url.pathname === "/claim" ? url.searchParams.get("c") : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ClaimCard({ code, onDone }: { code: string; onDone?: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();

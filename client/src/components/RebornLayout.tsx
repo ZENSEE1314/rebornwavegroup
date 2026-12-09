@@ -2,6 +2,7 @@ import { forgetOfflineData, prepareOfflinePos, useIsOffline } from "@/lib/offlin
 import { PasswordInput } from "@/components/PasswordInput";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { installUiClicks } from "@/lib/sfx";
+import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { ServiceCallAlert } from "@/components/ServiceCallAlert";
@@ -19,6 +20,7 @@ import { useFeatureState, featureForPath } from "@/lib/features";
 import { currentFestival } from "@/lib/festival-themes";
 import { FestivalParticles, FestivalLights } from "@/components/FestivalDecor";
 import { VenueScanner, useVenueCheckIn } from "@/components/VenueScan";
+import { ClaimCard, claimCodeOf } from "@/components/ClaimScan";
 import {
   Home, PawPrint, Disc3, Headphones, X, Gift, Coins,
   Calendar, Trophy, Users, User, Music, Mic2, LogOut, Sparkles, MessageCircle,
@@ -124,16 +126,27 @@ function PullToRefresh() {
 }
 
 // Camera button in the top bar of every page: scan the table QR without scrolling down to a card.
+// A claim-later QR (staff hand the item over) opens its card instead of a check-in.
 function HeaderScan() {
   const { t } = useTranslation();
   const [scanning, setScanning] = useState(false);
+  const [claimCode, setClaimCode] = useState("");
   const checkIn = useVenueCheckIn();
+  const onDetect = (scanned: string) => {
+    setScanning(false);
+    const claim = claimCodeOf(scanned);
+    if (claim) setClaimCode(claim); else checkIn(scanned);
+  };
   return (
     <>
       <button type="button" onClick={() => setScanning(true)} aria-label={t("vn.kos.scanTableQr")} title={t("vn.kos.scanTableQr")} className="w-9 h-9 flex items-center justify-center rounded-full border border-amber-400/40 bg-amber-400/10 p-0">
         <Camera className="w-4 h-4 text-amber-300" />
       </button>
-      {scanning && <VenueScanner onClose={() => setScanning(false)} onDetect={(code) => { setScanning(false); checkIn(code); }} />}
+      {scanning && <VenueScanner onClose={() => setScanning(false)} onDetect={onDetect} />}
+      {claimCode && createPortal(
+        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-auto bg-black/90 p-4 text-white">
+          <ClaimCard code={claimCode} onDone={() => setClaimCode("")} />
+        </div>, document.body)}
     </>
   );
 }
