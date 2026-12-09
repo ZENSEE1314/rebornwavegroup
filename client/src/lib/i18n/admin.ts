@@ -481,6 +481,8 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.sales.topItems': { en: "Best sellers", zh: "热销商品", id: "Terlaris" },
   'admin.sales.targets': { en: "Sales targets · {month}", zh: "销售目标 · {month}", id: "Target penjualan · {month}" },
   'admin.sales.monthTotal': { en: "Month total {total}", zh: "本月合计 {total}", id: "Total bulan ini {total}" },
+  'admin.sales.commissionTotal': { en: "Commission total {total}", zh: "佣金合计 {total}", id: "Total komisi {total}" },
+  'admin.target.commissionMonth': { en: "Commission this month {amount}", zh: "本月佣金 {amount}", id: "Komisi bulan ini {amount}" },
   'admin.sales.noTargets': { en: "No sales yet. Set each salesperson's target in Payroll.", zh: "暂无销售。请在工资页设置每位销售的目标。", id: "Belum ada penjualan. Atur target tiap sales di Penggajian." },
   'admin.target.none': { en: "no target", zh: "未设目标", id: "tanpa target" },
   'admin.target.todayBills': { en: "Today {today} · {n} bills this month", zh: "今天 {today} · 本月 {n} 张账单", id: "Hari ini {today} · {n} tagihan bulan ini" },

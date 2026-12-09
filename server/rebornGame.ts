@@ -7004,7 +7004,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [closed] = await db.select({ id: ledgerEntries.id, at: ledgerEntries.createdAt }).from(ledgerEntries).where(and(eq(ledgerEntries.refType, "pos_closing"), eq(ledgerEntries.refId, day))).limit(1);
     const month = labelOfDay(day, (await getSettings()).payrollStartDay);
     const targets = await salesTargets(cid, month);
-    res.json({ day, currentDay: (await ensureVenueSession()).day, closed: !!closed, report, month, monthTotal: targets.reduce((n, r) => n + r.sales, 0), targets: targets.filter((r) => r.target > 0 || r.sales > 0) });
+    const { from, to } = await payPeriodOf(month);
+    const tierOf = await dailyTierCommissions(from, to);
+    const shown = targets.filter((r) => r.target > 0 || r.sales > 0).map((r) => ({ ...r, tierCommission: tierOf.get(r.userId)?.total ?? 0 }));
+    res.json({ day, currentDay: (await ensureVenueSession()).day, closed: !!closed, report, month, period: { from, to }, monthTotal: targets.reduce((n, r) => n + r.sales, 0), commissionTotal: roundMoney(shown.reduce((n, r) => n + r.tierCommission, 0)), targets: shown });
   }));
   const MY_TARGET_BILLS_MAX = 300;
   // One person's month: target, sales, the bills behind the sales and the commission earned (a % of sales from Payroll + the item commissions).

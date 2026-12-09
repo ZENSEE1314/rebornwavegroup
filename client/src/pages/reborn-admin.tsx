@@ -2214,6 +2214,7 @@ function DailySales() {
       </Card>}
       <Card>
         <div className="flex items-center justify-between"><p className="font-bold text-sm">{t("admin.sales.targets", { month: d?.month || "" })}</p><p className="text-xs text-white/60">{t("admin.sales.monthTotal", { total: money(d?.monthTotal) })}</p></div>
+        {d?.period && <p className="mt-0.5 flex justify-between gap-2 text-[11px] text-white/45"><span>{d.period.from} → {periodEndOf(d.period.to)}</span><span className="text-emerald-300">{t("admin.sales.commissionTotal", { total: money(d?.commissionTotal) })}</span></p>}
         {(d?.targets || []).length === 0 ? <p className="text-xs text-white/40 mt-2">{t("admin.sales.noTargets")}</p> : (
           <div className="space-y-2.5 mt-3">{d.targets.map((r: any) => <StaffTargetRow key={r.userId} r={r} />)}</div>
         )}
@@ -2232,6 +2233,7 @@ function TargetBar({ r, money }: { r: any; money: (v: any) => string }) {
       <div className="flex justify-between text-xs"><span className="font-semibold text-white/85">{r.name}</span><span className="text-white/60">{money(r.sales)}{r.target > 0 ? ` / ${money(r.target)} · ${pct}%` : ` · ${t("admin.target.none")}`}</span></div>
       <div className="h-2 rounded-full bg-white/10 mt-1 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${Math.min(100, r.target > 0 ? pct : 0)}%`, background: col }} /></div>
       <p className="text-[10px] text-white/40 mt-0.5">{t("admin.target.todayBills", { today: money(r.today), n: r.tickets })}</p>
+      {r.tierCommission !== undefined && <p className="text-[11px] font-semibold text-emerald-300 mt-0.5">{t("admin.target.commissionMonth", { amount: money(r.tierCommission) })}</p>}
     </div>
   );
 }
