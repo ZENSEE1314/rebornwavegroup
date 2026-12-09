@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mei Studio</title>
+<style>
+:root{--plum:#2a1840;--coral:#ff6b5e;--cream:#fff4e6;--lav:#b7a3f0;--ok:#2e9e6a;--warn:#d98a1b}
+*{box-sizing:border-box}
+body{margin:0;font:500 15px/1.45 "Zen Maru Gothic",system-ui,sans-serif;background:#1b1030;color:var(--plum)}
+header{display:flex;align-items:center;gap:1rem;padding:.7rem 1.2rem;background:#120a22;color:var(--cream);flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0}
+.pills{display:flex;gap:.5rem;flex-wrap:wrap;margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .7rem;border-radius:99px;background:#2a1840;font-size:.82rem;font-weight:700}
+.pill i{width:.6rem;height:.6rem;border-radius:50%;background:#7a6a90}
+.pill.on i{background:#4be39b}.pill.wait i{background:#ffb84a}
+main{display:grid;grid-template-columns:minmax(260px,330px) 1fr;gap:1rem;padding:1rem;max-width:1180px;margin:auto}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.card{background:var(--cream);border-radius:1.1rem;padding:1rem 1.1rem;margin-bottom:1rem}
+.card h2{font-size:1rem;margin:0 0 .6rem}
+.card h2 b{display:inline-grid;place-items:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--coral);color:#fff;font-size:.85rem;margin-right:.4rem}
+.preview{aspect-ratio:9/16;background:#000;border-radius:1.1rem;overflow:hidden;position:sticky;top:1rem}
+.preview iframe{width:100%;height:100%;border:0;display:block}
+label{display:grid;gap:.15rem;font-weight:700;font-size:.9rem;margin-bottom:.55rem}
+label small{font-weight:500;color:#6a5a80}
+input[type=text],input[type=password]{padding:.6rem .7rem;border:2px solid var(--plum);border-radius:.7rem;font:inherit;background:#fff;width:100%}
+button,a.btn{display:inline-block;padding:.65rem .95rem;border:0;border-radius:.75rem;background:var(--coral);color:#fff;font:700 .95rem inherit;cursor:pointer;box-shadow:0 4px 0 #c9453a;text-decoration:none}
+button.alt,a.btn.alt{background:var(--plum);box-shadow:0 4px 0 #000}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+ol{margin:.2rem 0 0;padding-left:1.2rem}ol li{margin:.25rem 0}
+.note{font-size:.85rem;color:#6a5a80;margin:.5rem 0 0}
+#msg{font-weight:700}#msg.bad{color:#c0392b}#msg.good{color:var(--ok)}
+iframe.chat{width:100%;height:330px;border:2px solid var(--plum);border-radius:.8rem;background:var(--cream)}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+</style></head>
+<body>
+<header>
+  <h1>Mei Studio</h1>
+  <div class="pills">
+    <span class="pill" id="pTik"><i></i><span>TikTok: not linked</span></span>
+    <span class="pill" id="pBrain"><i></i><span>Brain</span></span>
+    <span class="pill" id="pVoice"><i></i><span>Voice</span></span>
+    <span class="pill" id="pStage"><i></i><span>Stage</span></span>
+  </div>
+</header>
+<main>
+  <aside><div class="preview"><iframe id="pv" title="Stage preview" allow="autoplay"></iframe></div></aside>
+  <section>
+    <div class="card">
+      <h2><b>1</b>Her face, name and voice</h2>
+      <p style="margin:.1rem 0 .6rem">Her picture, age, personality and the mouth shapes from your video.</p>
+      <a class="btn alt" href="/setup.html" id="goSetup">Open her setup</a>
+    </div>
+    <div class="card">
+      <h2><b>2</b>Link your live</h2>
+      <form id="f">
+        <label>TikTok username <small>Your own account, without the @. She reads the chat of your live when you are live.</small>
+          <input type="text" id="tiktokUser" placeholder="yourname" autocomplete="off"></label>
+        <label>Twitch channel <small>Optional.</small><input type="text" id="twitchChannel" autocomplete="off"></label>
+        <label>Free / other AI service address <small id="hLlm">Any OpenAI-compatible service, e.g. https://api.example.com/v1. If set, she uses it instead of Claude.</small>
+          <input type="text" id="llmBaseUrl" placeholder="https://.../v1" autocomplete="off"></label>
+        <label>Its model name <small>Exactly as the service lists it.</small><input type="text" id="llmModel" autocomplete="off"></label>
+        <label>Its API key <small id="hLlmKey">Leave empty if the service needs none.</small>
+          <input type="password" id="llmApiKey" placeholder="paste to set or replace" autocomplete="off"></label>
+        <label>Claude key <small id="hAnt">For real conversation. Without it she answers from a simple built-in script.</small>
+          <input type="password" id="anthropicApiKey" placeholder="paste to set or replace" autocomplete="off"></label>
+        <label>OpenAI key <small id="hOai">Optional. A nicer voice than the computer's voices.</small>
+          <input type="password" id="openaiApiKey" placeholder="paste to set or replace" autocomplete="off"></label>
+        <label>Tonight's topic <small>Optional, e.g. "Chinese New Year special".</small><input type="text" id="topic" autocomplete="off"></label>
+        <label>Words she should never read <small>Separated by commas.</small><input type="text" id="blockedWords" autocomplete="off"></label>
+        <div class="row"><button type="submit">Save and connect</button><span id="msg" role="status"></span></div>
+      </form>
+    </div>
+    <div class="card">
+      <h2><b>3</b>Put her on TikTok LIVE Studio</h2>
+      <div class="row" style="margin-bottom:.6rem"><button id="openStage">Open the stage window</button>
+        <button class="alt" id="openClear">Stage with no background</button></div>
+      <ol>
+        <li>Press <b>Open the stage window</b>. A window named <b>Mei Stage</b> appears (9:16, like a phone).</li>
+        <li>In TikTok LIVE Studio add a source: <b>Window capture</b>, then choose <b>Mei Stage</b>.</li>
+        <li>Add <b>desktop audio</b> as a source, so your viewers hear her voice.</li>
+        <li>Check the voice in the stage window (press its wake button once if it asks), then go live.</li>
+      </ol>
+      <p class="note">Until the stage window is open, the picture on the left speaks (the app only). In a normal browser, open the stage window to hear her.</p>
+      <p class="note">Keep the stage window open (it can sit behind other windows on most setups, but do not minimise it).
+      "Stage with no background" shows only her, for a chroma key or your own background.</p>
+    </div>
+    <div class="card">
+      <h2><b>4</b>Try it: pretend to be a viewer</h2>
+      <iframe class="chat" src="/control.html" title="Test chat"></iframe>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const say = (t, cls) => { const m = $('#msg'); m.textContent = t; m.className = cls || ''; };
+const pill = (id, text, state) => { const e = $(id); e.className = 'pill ' + (state || ''); e.lastElementChild.textContent = text; };
+async function loadSettings() {
+  try {
+    const s = await (await fetch('/api/settings', { cache: 'no-store' })).json();
+    for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords', 'llmBaseUrl', 'llmModel']) $('#' + k).value = s[k] || '';
+    if (s.hasAnthropicApiKey) $('#hAnt').textContent = 'A key is saved. Paste a new one to replace it.';
+    if (s.hasLlmApiKey) $('#hLlmKey').textContent = 'A key is saved. Paste a new one to replace it.';
+    if (s.hasOpenaiApiKey) $('#hOai').textContent = 'A key is saved. Paste a new one to replace it.';
+  } catch { say('Settings can only be changed on the computer that runs Mei.', 'bad'); }
+}
+$('#f').onsubmit = async (e) => {
+  e.preventDefault(); say('Saving...');
+  const body = {}; for (const k of ['tiktokUser', 'twitchChannel', 'topic', 'blockedWords', 'llmBaseUrl', 'llmModel', 'llmApiKey', 'anthropicApiKey', 'openaiApiKey']) body[k] = $('#' + k).value;
+  try {
+    const r = await fetch('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    $('#anthropicApiKey').value = $('#openaiApiKey').value = $('#llmApiKey').value = ''; await loadSettings();
+    say('Saved. ' + (body.tiktokUser ? 'Linking to TikTok now. She reads chat once you are live.' : 'Add your TikTok username to read your live chat.'), 'good');
+    status();
+  } catch (err) { say(err.message || 'Could not save.', 'bad'); }
+};
+function openStage(clear) {
+  const url = '/?autostart=1' + (clear ? '&bg=clear' : '') + '&chat=0';
+  if (window.meiStudio) window.meiStudio.openStage(url); else window.open(url, 'meiStage', 'width=540,height=960');
+}
+$('#openStage').onclick = () => openStage(false);
+$('#openClear').onclick = () => openStage(true);
+async function status() {
+  try {
+    const s = await (await fetch('/status', { cache: 'no-store' })).json();
+    const t = { live: ['TikTok: connected, reading chat', 'on'], connecting: ['TikTok: connecting...', 'wait'], waiting: ['TikTok: waiting for your live to start', 'wait'], off: ['TikTok: not linked', ''] }[s.tiktok] || ['TikTok', ''];
+    pill('#pTik', t[0], t[1]);
+    pill('#pBrain', s.provider === 'compatible' ? 'Brain: your AI service' : s.model ? 'Brain: Claude' : 'Brain: simple script', s.model ? 'on' : 'wait');
+    pill('#pVoice', s.tts ? 'Voice: OpenAI' : 'Voice: computer voice', 'on');
+    const open = Math.max(0, (s.clients || 0) - 1); // the preview on this page is one of them
+    pill('#pStage', open ? 'Stage: open' : 'Stage: not open yet', open ? 'on' : 'wait');
+    if (window.meiStudio) { // switch only after two polls agree, so the preview reloading does not flip it back
+      const want = !open; if (want === lastWant) { if (++same >= 2) setPreview(want); } else { lastWant = want; same = 1; }
+    }
+  } catch { pill('#pTik', 'Server not reachable', 'wait'); }
+}
+// In the app the preview talks (so the test chat has a voice at once); once the real Mei Stage window is open it goes silent, so she is never heard twice.
+let pvMode = '', lastWant = null, same = 0;
+function setPreview(talk) {
+  const mode = talk ? 'talk' : 'mute'; if (mode === pvMode) return; pvMode = mode;
+  $('#pv').src = talk ? '/?preview=1&chat=0&autostart=1' : '/?preview=1&chat=0';
+}
+setPreview(!!window.meiStudio);
+loadSettings(); status(); setInterval(status, 3000);
+</script>
+</body></html>
