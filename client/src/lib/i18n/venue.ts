@@ -127,6 +127,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.srcBox': { en: "🎤 Song system", zh: "🎤 点歌系统", id: "🎤 Sistem lagu" },
   'vn.song.srcYoutube': { en: "▶ YouTube", zh: "▶ YouTube", id: "▶ YouTube" },
   'vn.song.youtubePh': { en: "Search YouTube karaoke (song or singer)", zh: "搜索 YouTube 卡拉OK（歌名或歌手）", id: "Cari karaoke YouTube (lagu atau penyanyi)" },
+  'vn.song.tryYoutube': { en: "Can't find your song? Search YouTube", zh: "找不到歌曲？去 YouTube 搜索", id: "Lagu tidak ketemu? Cari di YouTube" },
   'vn.song.youtubeHint': { en: "Type a song to find its karaoke video on YouTube.", zh: "输入歌名，查找 YouTube 上的卡拉OK视频。", id: "Ketik judul lagu untuk mencari video karaoke di YouTube." },
   'vn.song.youtubeOff': { en: "YouTube search is not switched on yet. Please ask the staff.", zh: "YouTube 搜索尚未开启，请联系工作人员。", id: "Pencarian YouTube belum diaktifkan. Silakan tanya staf." },
   'vn.song.noYoutube': { en: "No YouTube karaoke video found. Try another spelling.", zh: "没有找到 YouTube 卡拉OK视频，请换个写法试试。", id: "Video karaoke YouTube tidak ditemukan. Coba ejaan lain." },

@@ -333,6 +333,9 @@ function SongSystem() {
           {isSearching && !(found?.songs || []).length && <div className="flex justify-center py-10"><Loader2 className="w-8 h-8 animate-spin text-amber-300" /></div>}
           {!isSearching && !(found?.songs || []).length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{isYoutube ? (found?.youtubeOn === false ? t("vn.song.youtubeOff") : t("vn.song.noYoutube")) : found?.slow ? t("vn.song.searchSlow") : t("vn.song.noSongsSystem")}</p></div>}
           <div className="space-y-2">{(found?.songs || []).map(rowOf)}</div>
+          {!isYoutube && !isSearching && (
+            <button type="button" onClick={() => { setSource("youtube"); setSinger(null); }} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-semibold text-white/80">▶ {t("vn.song.tryYoutube")}</button>
+          )}
         </>
       ) : isYoutube ? (
         <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{t("vn.song.youtubeHint")}</p></div>
