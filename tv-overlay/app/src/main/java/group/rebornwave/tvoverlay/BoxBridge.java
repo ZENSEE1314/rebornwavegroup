@@ -15,11 +15,13 @@ final class BoxBridge {
     private static final long OTHER_SONG_MAX_MS = 10_000; // the box holds a song that is not ours while ours is on now: after this long it is cut, the box's play list often keeps a finished song
     private static final long AFTER_ORDER_WAIT_MS = 1_500;
     private static final String ORIGINAL = "original";
+    private static final String YOUTUBE_PREFIX = "yt:";
     private static final int FIND_PAGES = 3;
 
     private final Context context;
     private final QueueClient client;
     private final SongFiles files;
+    private final YouTubeScreen youtube; // the box's own program cannot play YouTube, so a YouTube song is played by this app over its picture
     private long busyWithOtherSince = 0; // since when the box has held a song that is not ours, while ours waits (0 = not waiting)
     private int orderedId = 0;       // the app's song that was ordered on the box and is not finished yet
     private long orderedAt = 0;
@@ -35,6 +37,7 @@ final class BoxBridge {
         this.context = context.getApplicationContext();
         this.client = client;
         this.files = files;
+        this.youtube = new YouTubeScreen(context);
     }
 
     /** What is wrong, in words, for the red line ("" when all is well). */
@@ -68,6 +71,7 @@ final class BoxBridge {
         if (count == 0) BoxServlets.forgetPlaylistNames();
         lastList = count > 0 ? BoxServlets.playlistNames(box) : "";
         QueueClient.Song now = board.now;
+        if (now == null || !isYoutube(now)) youtube.stop(); // no YouTube song on any more: the player leaves the TV
 
         if (now == null) {
             if (orderedId != 0) { // the app has no song on now any more (cancelled): stop what the box plays
@@ -86,6 +90,10 @@ final class BoxBridge {
         }
         if (orderedId != 0 && orderedId != now.id) { // the app moved on (skipped): cut the old song on the box
             cutOnBox(box);
+            return;
+        }
+        if (isYoutube(now)) {
+            youtubeRound(box, now, count, board);
             return;
         }
         if (orderedId == 0) {
@@ -119,6 +127,50 @@ final class BoxBridge {
             String reason = CloudMarks.has(now.karaokeCode) ? "⬇ downloading on the box (cloud song, not downloaded yet) " : "waiting for the box to start ";
             lastEvent = reason + (System.currentTimeMillis() - orderedAt) / 1000 + " s: " + now.title;
         }
+    }
+
+    private static boolean isYoutube(QueueClient.Song song) {
+        return song.karaokeCode.startsWith(YOUTUBE_PREFIX) && YouTubeView.isVideoId(song.karaokeCode.substring(YOUTUBE_PREFIX.length()));
+    }
+
+    /**
+     * The song on now is a YouTube one: the box's own program has no such song, so it is not ordered there. When the box is idle this app plays the video
+     * over the box's picture; when it ends (or cannot be shown) the app's queue is told, every round until the queue moves on.
+     */
+    private void youtubeRound(String box, QueueClient.Song now, int count, QueueClient.Board board) throws Exception {
+        if (youtube.isDone(now.id)) {
+            lastEvent = "YouTube " + (youtube.wasSkipped() ? "skipped" : "finished") + ": " + now.title;
+            client.next(now.id, youtube.wasSkipped());
+            return;
+        }
+        if (youtube.has(now.id)) {
+            youtube.setPaused(board.paused);
+            lastEvent = "YouTube playing: " + now.title;
+            return;
+        }
+        if (count > 0) { // the box still plays a song of its own: wait for it, and cut it if it stays
+            waitForOtherSong(box, OTHER_SONG_MAX_MS, null);
+            return;
+        }
+        busyWithOtherSince = 0;
+        lastEvent = "YouTube: " + now.title;
+        OverlayLog.add("box: " + lastEvent + " (" + now.karaokeCode + ")");
+        youtube.start(now.id, now.karaokeCode.substring(YOUTUBE_PREFIX.length()), new YouTubeScreen.Listener() {
+            @Override public void onEnded(int songId) { OverlayLog.add("youtube: finished"); }
+
+            @Override public void onFailed(int songId) { OverlayLog.add("youtube: skipped, it could not be played"); }
+        });
+    }
+
+    /** The staff and singer buttons of the app, for a YouTube song: pause, mute, volume and replay act on the player; the rest go to the box as usual. */
+    private boolean pressOnYoutube(String command) {
+        if ("Play".equals(command)) youtube.togglePause();
+        else if ("Reset".equals(command)) youtube.replay();
+        else if ("Mute".equals(command)) youtube.toggleMute();
+        else if ("Music_up".equals(command)) youtube.louder(true);
+        else if ("Music_down".equals(command)) youtube.louder(false);
+        else return false;
+        return true;
     }
 
     /** The song on now has no video on this box while another waiting song has: the cloud song goes to the back of the queue. */
@@ -249,6 +301,7 @@ final class BoxBridge {
         String box = BoxServlets.find(context);
         if (box.isEmpty()) return;
         for (String command : commands) {
+            if (board.now != null && youtube.has(board.now.id) && pressOnYoutube(command)) continue;
             if ("Skip".equals(command)) {
                 if (board.now != null) client.next(board.now.id, true); // the queue moves on; the next round cuts the song on the box
                 else BoxServlets.command(box, "Skip");

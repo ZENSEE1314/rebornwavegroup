@@ -303,4 +303,19 @@ describe("the built-in karaoke player of the box app", () => {
   it("should find a video by the song title inside the file name, ignoring spaces and punctuation", () => {
     assert.ok(java("SongFiles.java").includes("Character.isLetterOrDigit") && java("SongFiles.java").includes("song.key.contains(wantedTitle)"));
   });
+
+  it("should play a YouTube song itself when the box plays songs with its own program", () => {
+    const bridge = java("BoxBridge.java");
+    assert.ok(bridge.includes("isYoutube(now)") && bridge.includes("youtubeRound(box, now, count, board)") && bridge.includes("youtube.start(now.id"));
+    assert.ok(bridge.indexOf("if (isYoutube(now))") < bridge.indexOf("order(box, now);"), "a YouTube song must never be ordered on the box");
+  });
+
+  it("should put the YouTube player away when no YouTube song is on", () => {
+    assert.ok(java("BoxBridge.java").includes("if (now == null || !isYoutube(now)) youtube.stop()"));
+  });
+
+  it("should draw the YouTube player on the TV screen, opaque, in a window of its own", () => {
+    const screen = java("YouTubeScreen.java");
+    assert.ok(screen.includes("TYPE_PRESENTATION") && screen.includes("PixelFormat.OPAQUE") && screen.includes("Screens.wanted(context)"));
+  });
 });
