@@ -3,7 +3,7 @@ import { inEveryDataSpace } from "./tenantSpace";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { accrueEnergy } from "./petEnergy";
-import { and, asc, desc, eq, getTableColumns, gte, lt, ne, sql, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, lt, ne, sql, inArray, isNotNull, isNull, notInArray, notLike } from "drizzle-orm";
 import { db } from "./db";
 import { currentTenant, homeCompanySlug, DEFAULT_COMPANY_SLUG, IS_REBORN_DEPLOYMENT } from "./tenantContext";
 import { registerClientErrorRoute } from "./errorWatch";
@@ -3298,7 +3298,8 @@ export function registerRebornRoutes(app: Express) {
   });
   app.get("/api/reborn/karaoke/top-songs", requireAuth, async (req, res) => {
     const page = Math.max(1, Math.min(10, Math.floor(Number(req.query.page) || 1)));
-    const rows = await db.select({ code: songs.karaokeCode, title: songs.title, artist: songs.artist }).from(songs).where(isNotNull(songs.karaokeCode)).orderBy(desc(songs.requestCount), desc(songs.id)).limit(BOX_PAGE_LIMIT).offset((page - 1) * BOX_PAGE_LIMIT);
+    // The Song system tab lists the system's songs only: a YouTube song someone requested before (number yt:...) belongs to the YouTube tab.
+    const rows = await db.select({ code: songs.karaokeCode, title: songs.title, artist: songs.artist }).from(songs).where(and(isNotNull(songs.karaokeCode), notLike(songs.karaokeCode, "yt:%"))).orderBy(desc(songs.requestCount), desc(songs.id)).limit(BOX_PAGE_LIMIT).offset((page - 1) * BOX_PAGE_LIMIT);
     res.set("Cache-Control", "no-store").json({ songs: rows.filter((r) => r.code).map((r) => ({ code: r.code, title: r.title, artist: r.artist || "", photo: "" })), maxPage: rows.length < BOX_PAGE_LIMIT ? page : page + 1 });
   });
   app.get("/api/reborn/karaoke/singer-songs", requireAuth, async (req, res) => {

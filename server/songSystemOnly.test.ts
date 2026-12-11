@@ -13,3 +13,8 @@ test("should not mix YouTube songs into the Song system search", () => {
 test("should say the system was slow when it did not answer", () => {
   assert.ok(systemBranch.includes("...(found ? {} : { slow: true })"));
 });
+
+test("should keep YouTube songs out of the Song system Top songs list", () => {
+  const top = server.slice(server.indexOf('app.get("/api/reborn/karaoke/top-songs"'), server.indexOf('app.get("/api/reborn/karaoke/singer-songs"'));
+  assert.ok(top.includes('notLike(songs.karaokeCode, "yt:%")'));
+});
