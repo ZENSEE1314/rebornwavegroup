@@ -2853,10 +2853,10 @@ export function registerRebornRoutes(app: Express) {
       }
       // With the song system connected only its own songs are shown, so the library, Spotify, MusicBrainz and iTunes are not asked at all: they could take up to 28 s one after another and the answer was thrown away.
       if (query && isBoxOnline(companyKey)) {
-        const [found, fromYoutube] = await Promise.all([searchKaraokeBox(companyKey, query), searchYoutubeKaraoke(query)]);
+        // The Song system tab shows the system's songs only (YouTube has its own tab). No answer from the box = "slow, try again", never YouTube songs in its place.
+        const found = await searchKaraokeBox(companyKey, query);
         const onBox = (found || []).map((x) => ({ source: "karaoke", title: x.title, titlePinyin: "", artist: x.artist, artistPinyin: "", karaokeCode: x.code, photo: x.photo }));
-        const fromSystem = [...onBox, ...fromYoutube]; // the box's own videos first, then YouTube karaoke videos (needs YOUTUBE_API_KEY)
-        return res.json({ songs: fromSystem, spotifyConnected: false, freeCatalogConnected: false, boxConnected: true, ...(found || fromYoutube.length ? {} : { slow: true }) });
+        return res.json({ songs: onBox, spotifyConnected: false, freeCatalogConnected: false, boxConnected: true, ...(found ? {} : { slow: true }) });
       }
       await seedSongsIfEmpty();
       const [catalog, box] = await Promise.all([searchSongCatalog(req.query.q, 10, 100), query ? searchKaraokeBox(String(await rebornCompanyId(req)), query) : Promise.resolve(null)]);
