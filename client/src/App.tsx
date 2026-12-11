@@ -152,6 +152,7 @@ const TvPair               = lazy(() => import("@/pages/tv-pair"));
 const CustomerDisplay      = lazy(() => import("@/pages/customer-display"));
 const RebornSong           = lazy(() => import("@/pages/reborn-song"));
 const RebornEvents         = lazy(() => import("@/pages/reborn-events"));
+const RebornQuests         = lazy(() => import("@/pages/reborn-quests"));
 const RebornEmployment     = lazy(() => import("@/pages/reborn-employment"));
 const RebornChat           = lazy(() => import("@/pages/reborn-chat"));
 const RebornOrder          = lazy(() => import("@/pages/reborn-order"));
@@ -210,6 +211,7 @@ const GatedRebornSong = gated("/songs", RebornSong);
 const GatedRebornChat = gated("/chat", RebornChat);
 const GatedRebornOrder = gated("/order", RebornOrder);
 const GatedRebornBottles = gated("/bottles", RebornBottles);
+const GatedRebornQuests = gated("/quests", RebornQuests);
 const GatedBookings = gated("/bookings", Bookings);
 const GatedReferrals = gated("/referrals", Referrals);
 const GatedMyReferral = gated("/my-referral", MyReferral);
@@ -434,7 +436,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/reborn", "/kos", "/songs", "/events", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/reborn", "/kos", "/songs", "/events", "/quests", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
@@ -453,6 +455,7 @@ function Router() {
             <Route path="/kos" component={GatedRebornKos} />
             <Route path="/songs" component={GatedRebornSong} />
             <Route path="/events" component={RebornEvents} />
+            <Route path="/quests" component={GatedRebornQuests} />
             <Route path="/employment" component={RebornEmployment} />
             <Route path="/chat" component={GatedRebornChat} />
             <Route path="/order" component={GatedRebornOrder} />

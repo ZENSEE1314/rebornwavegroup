@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 // Member features the admin can switch on/off in Admin › App features.
 // `paths` are the app pages that belong to the feature (keys match the server's APP_FEATURE_KEYS).
 export const APP_FEATURES: { key: string; icon: string; label: string; desc: string; paths: string[] }[] = [
+  { key: "quests", icon: "🎯", label: "qs.title", desc: "qs.tileDesc", paths: ["/quests"] },
   { key: "pet", icon: "🐉", label: "hm.tile.petCare", desc: "hm.tile.petCareDesc", paths: ["/pet"] },
   { key: "puzzle", icon: "🥚", label: "pz.tile", desc: "pz.tileDesc", paths: ["/puzzle", "/egg"] },
   { key: "games", icon: "🎮", label: "hm.tile.games", desc: "hm.tile.gamesDesc", paths: ["/games"] },

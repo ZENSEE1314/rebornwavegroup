@@ -70,6 +70,7 @@ import { registerSecurityRoutes } from "./security";
 import { registerDrawerRoutes } from "./drawerRoutes";
 import { registerItemClaimRoutes, issueItemClaims, voidItemClaims, restoreItemClaims } from "./itemClaims";
 import { createRunOnce } from "./runOnce";
+import { registerQuestRoutes } from "./quests";
 import { registerStaffContractRoutes } from "./staffContracts";
 import { stationFor, STATIONS } from "@shared/station";
 import { isFoodItem } from "@shared/foodItems";
@@ -1018,7 +1019,7 @@ async function seedSongsIfEmpty() {
 
 // ── App features the admin can switch off for members ─────────────────────
 // Stored as a JSON array of feature keys in app_settings.disabledFeatures.
-export const APP_FEATURE_KEYS = ["pet", "order", "bottles", "spin", "games", "bookings", "loyalty", "kos", "songs", "referral", "support", "chat", "history", "service", "puzzle"] as const;
+export const APP_FEATURE_KEYS = ["pet", "order", "bottles", "spin", "games", "bookings", "loyalty", "kos", "songs", "referral", "support", "chat", "history", "service", "puzzle", "quests"] as const;
 // Per data space: each company switches its own features on and off.
 const _disabledCaches = new Map<string, { at: number; list: string[] }>();
 export async function disabledFeatures(): Promise<string[]> {
@@ -8923,6 +8924,17 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
   };
   registerItemClaimRoutes(app, { requireStaff, publicBase, companyIdOf: rebornCompanyId, userNameOf: async (companyId, userId) => (await realNamesOf(companyId, [userId])).get(userId) || nameOf(await storage.getUser(userId)) });
+  registerQuestRoutes(app, {
+    requireStaff,
+    requireAdmin,
+    companyId: (req) => rebornCompanyId(req),
+    isAdmin: (req) => isAdmin(getUserId(req)),
+    isFeatureOff: async () => (await disabledFeatures()).includes("quests"),
+    nameOf: (user) => nameOf(user),
+    notifyMember: (userId, text, path) => notifyUserI18n(userId, "quest", text, { path }),
+    notifyStaff: (text, path) => notifyStaffI18n("quest", text, { path }),
+    log: (req, entry) => logAdmin(req, { ...entry, targetType: "quest", entityType: "quest" }),
+  });
   registerDrawerRoutes(app, {
     requireStaff,
     companyIdOf: rebornCompanyId,

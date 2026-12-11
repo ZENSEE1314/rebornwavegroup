@@ -103,6 +103,18 @@ export default function RebornDashboard() {
         </button>
       </div>
 
+      {/* Quests: free drinks for a review, a post or a follow */}
+      {!featuresOff.has("quests") && (
+        <button onClick={() => navigate("/quests")} className="arc-tile w-full mb-4 text-left" style={{ ["--c1" as any]: "#f59e0b", ["--c2" as any]: "#db2777" }}>
+          <span className="arc-icon"><span className="text-2xl">🎯</span></span>
+          <span className="flex-1 min-w-0">
+            <span className="arc-title block" style={{ fontSize: 16 }}>{t("qs.button")}</span>
+            <span className="text-sm text-white/60 block">{t("qs.tileDesc")}</span>
+          </span>
+          <span className="arc-play"><ChevronRight className="w-4 h-4" /></span>
+        </button>
+      )}
+
       {/* Daily check-in (only when the admin turned it on) */}
       <DailyCheckinCard />
 

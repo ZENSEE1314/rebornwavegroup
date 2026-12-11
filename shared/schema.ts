@@ -13,7 +13,7 @@ import {
   boolean,
   primaryKey,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -1062,6 +1062,20 @@ export const expenseVendors = pgTable("expense_vendors", {
   uses: integer("uses").default(1).notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [uniqueIndex("expense_vendors_key").on(table.companyId, table.vendorKey)]);
+
+// Quests (shared/quests.ts): one screenshot per member per quest, checked by staff. A rejected one may be sent again.
+export const questClaims = pgTable("quest_claims", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  questKey: varchar("quest_key").notNull(),
+  status: varchar("status").default("pending").notNull(),
+  proof: text("proof"),
+  reason: varchar("reason"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [uniqueIndex("quest_claims_one").on(table.companyId, table.userId, table.questKey).where(sql`status <> 'rejected'`)]);
 
 // Bills from suppliers that are not paid yet (credit terms, e.g. 30 days): booked in the accounts when the goods / bill came, listed here until someone marks them paid.
 export const supplierPayables = pgTable("supplier_payables", {

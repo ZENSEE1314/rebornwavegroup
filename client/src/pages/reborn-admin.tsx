@@ -67,6 +67,7 @@ import { ItemCommissionAdmin } from "@/components/ItemCommissionAdmin";
 import { LeaveRulesCard, PoliceMoneyCard } from "@/components/PayrollExtras";
 import { DailyTargetCard, FixedCostsPanel } from "@/components/DailyTarget";
 import { APP_FEATURES } from "@/lib/features";
+import { QuestReview } from "@/components/QuestReview";
 import { printClosingReport, printReceipt, printStockList } from "@/lib/receipt";
 import { stockListOf } from "@shared/stockList";
 import { itemsOfKind, kindTotals } from "@shared/closingKind";
@@ -123,7 +124,7 @@ export default function RebornAdmin() {
       {tab === "Sales" && (role === "admin" || role === "manager") && <DailySales />}
       {tab === "Sales" && <TeamSales />}
       {tab === "Prizes" && <Prizes />}
-      {tab === "Redemptions" && <Redemptions />}
+      {tab === "Redemptions" && <><QuestReview /><Redemptions /></>}
       {tab === "FAQ" && <Faq />}
       {tab === "QR" && <QrCodes />}
       {tab === "Songs" && <Songs />}

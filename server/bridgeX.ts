@@ -584,6 +584,8 @@ export async function ensureBridgeXSchema() {
     CREATE UNIQUE INDEX IF NOT EXISTS cash_drawer_one_open ON cash_drawer_sessions (company_id) WHERE closed_at IS NULL;
     CREATE TABLE IF NOT EXISTS expense_vendors (id serial PRIMARY KEY, company_id integer, vendor_key varchar NOT NULL, name varchar, address varchar, phone varchar, category varchar, items text, uses integer NOT NULL DEFAULT 1, updated_at timestamp DEFAULT now());
     CREATE UNIQUE INDEX IF NOT EXISTS expense_vendors_key ON expense_vendors (company_id, vendor_key);
+    CREATE TABLE IF NOT EXISTS quest_claims (id serial PRIMARY KEY, company_id integer NOT NULL, user_id varchar NOT NULL, quest_key varchar NOT NULL, status varchar NOT NULL DEFAULT 'pending', proof text, reason varchar, reviewed_by varchar, reviewed_at timestamp, created_at timestamp NOT NULL DEFAULT now());
+    CREATE UNIQUE INDEX IF NOT EXISTS quest_claims_one ON quest_claims (company_id, user_id, quest_key) WHERE status <> 'rejected';
     CREATE TABLE IF NOT EXISTS faq_files (id serial PRIMARY KEY, faq_id integer NOT NULL, token varchar NOT NULL, name varchar NOT NULL, mime varchar NOT NULL, size integer NOT NULL DEFAULT 0, url text, data text, created_at timestamp DEFAULT now());
     CREATE UNIQUE INDEX IF NOT EXISTS faq_files_token ON faq_files (token);
     ALTER TABLE song_requests ADD COLUMN IF NOT EXISTS vocal varchar NOT NULL DEFAULT 'karaoke'; ALTER TABLE song_requests ADD COLUMN IF NOT EXISTS repeat_count integer NOT NULL DEFAULT 0;
