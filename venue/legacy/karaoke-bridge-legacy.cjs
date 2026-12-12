@@ -91,7 +91,8 @@ __export(karaoke_bridge_exports, {
   parseJsonp: () => parseJsonp,
   pickSong: () => pickSong,
   runBridge: () => runBridge,
-  singerNames: () => singerNames
+  singerNames: () => singerNames,
+  turnOrder: () => turnOrder
 });
 module.exports = __toCommonJS(karaoke_bridge_exports);
 var import_node_fs = __toESM(require("fs"), 1);
@@ -188,6 +189,28 @@ function indexSong(song) {
   const keys = names.map(singerKey);
   return { ...song, pt: plain(song.sONGNAME), ps: plain(song.sINGER), pi: titleInitials(song), si: keys.filter((key) => !hasChinese(key)).map(initialsOf), names, keys };
 }
+var SYSTEM_TURN = "system";
+var groupOf = (song) => song.table || song.name || String(song.id);
+function turnOrder({ systemIds, appSongs, perTurn, turn, served }) {
+  const waiting = [...systemIds];
+  const order = turn.who === SYSTEM_TURN ? waiting.splice(0, Math.max(0, perTurn - turn.count)) : [];
+  const seen = new Set(turn.who === SYSTEM_TURN ? [] : served);
+  let block = null;
+  for (const [i, song] of appSongs.entries()) {
+    const key = `${song.group}|${song.round}`;
+    if (key !== block) {
+      const isSameTurn = i === 0 && turn.who === song.group && turn.count < perTurn;
+      if (!isSameTurn && seen.has(song.group) && waiting.length) {
+        order.push(...waiting.splice(0, perTurn));
+        seen.clear();
+      }
+      seen.add(song.group);
+      block = key;
+    }
+    order.push(song.id);
+  }
+  return [...order, ...waiting];
+}
 function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fetch, log = console.log, now = () => Date.now(), catalog: givenCatalog = null, catalogFile = CATALOG_FILE, singers: givenSingers = null, singersFile = SINGERS_FILE, showCloud = true }) {
   const box = boxUrl.replace(/\/+$/, "");
   const cloud = cloudUrl.replace(/\/+$/, "");
@@ -201,6 +224,12 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     staffOrder = ids;
     lastStateAt = 0;
   };
+  let staffNext = null;
+  let turn = { who: null, count: 0 };
+  const served = /* @__PURE__ */ new Set();
+  let lastTop = null;
+  const isTakingTurns = () => (systemRule == null ? void 0 : systemRule.on) === true;
+  const perTurn = () => Math.max(1, Number(systemRule == null ? void 0 : systemRule.perTurn) || 1);
   let catalog = givenCatalog ? givenCatalog.map(indexSong) : null;
   let singers = givenSingers ? givenSingers.map((x) => ({ ...x, pn: plain(x.name), pp: plain(x.pinyin), pq: plain(x.qt_name) })) : null;
   let photoOf = /* @__PURE__ */ new Map();
@@ -397,16 +426,13 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       };
       let mine = list.filter((x, i) => !isOurs(x, i));
       let taken = [];
-      if (systemRule && !ahead.some((e) => !e.xH) && !(sent && own === -1)) {
-        const allowed = systemRule.on ? Math.max(1, Number(systemRule.perTurn) || 1) : 0;
+      if (systemRule && !systemRule.on && !ahead.some((e) => !e.xH) && !(sent && own === -1)) {
         const playingNow = mine.length && list[0] === mine[0] ? 1 : 0;
-        const removable = mine.slice(playingNow);
-        const keep = Math.max(0, allowed - playingNow);
-        const cut = removable.slice(keep).filter((x) => x.xH);
+        const cut = mine.slice(playingNow).filter((x) => x.xH);
         taken = cut.slice();
         for (const x of cut.reverse()) {
           await boxDelete(x, false);
-          log(`song system ${systemRule.on ? "limit" : "off"}: took "${x.sONGNAME}" off the box`);
+          log(`song system off: took "${x.sONGNAME}" off the box`);
         }
       }
       await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => [x, i]).filter(([x]) => !taken.includes(x)).map(([x, i]) => {
@@ -417,7 +443,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       log(`box list not sent: ${error.message}`);
     }
   }
-  const finish = (finishedId, skip) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...skip ? { skip: true } : {} });
+  const finish = (finishedId, skip, extra = {}) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...skip ? { skip: true } : {}, ...extra });
   async function pressControls() {
     try {
       const { commands } = await cloudCall("GET", "/api/karaoke/controls");
@@ -427,7 +453,10 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
           setStaffOrder(value.split(",").filter(Boolean));
           continue;
         }
-        if (cmd === "Pro2") setStaffOrder([value, ...staffOrder.filter((id) => id !== value)]);
+        if (cmd === "Pro2") {
+          setStaffOrder([value, ...staffOrder.filter((id) => id !== value)]);
+          staffNext = value;
+        }
         await boxCall("CommandServlet", { cmd, cmdValue: value });
         if (cmd === "MuOr") boxVocal = boxVocal === "original" ? "karaoke" : "original";
         log(`admin pressed ${cmd}${value ? ` ${value}` : ""}`);
@@ -445,8 +474,9 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     return code;
   };
   async function loadAhead(board, wanted) {
-    const desired = [board.nowPlaying, ...board.queue || []].slice(0, wanted);
-    let same = 1;
+    var _a;
+    const desired = [board.nowPlaying, ...board.queue || []].filter(Boolean).slice(0, wanted);
+    let same = board.nowPlaying ? 1 : 0;
     while (same < ahead.length && same < desired.length && ahead[same].id === desired[same].id) same++;
     const wrong = ahead.slice(same);
     if (wrong.some((e) => !e.xH)) return;
@@ -459,7 +489,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       const code = await codeFor(song);
       if (!code) break;
       await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
-      ahead.push({ id: song.id, code, xH: null, at: now(), repeatDone: song.repeat || 0 });
+      ahead.push({ id: song.id, code, xH: null, at: now(), repeatDone: song.repeat || 0, group: groupOf(song), isLive: song.id === ((_a = board.nowPlaying) == null ? void 0 : _a.id) });
       log(`loaded "${song.title}" (${code}) on the box`);
     }
   }
@@ -476,21 +506,98 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     return [...placed, ...waiting.filter((id) => !placed.includes(id))];
   }
   let lastMove = { key: "", tries: 0 };
-  async function moveAhead(list) {
+  function turnsWanted(waiting, ours, board) {
+    const queued = new Map((board.queue || []).map((song) => [song.id, song]));
+    const loaded = ours.map((xH) => ahead.find((e) => e.xH === xH));
+    const live = loaded.filter((e) => {
+      var _a;
+      return e.id === ((_a = board.nowPlaying) == null ? void 0 : _a.id);
+    }).map((e) => e.xH);
+    const appSongs = loaded.filter((e) => {
+      var _a;
+      return e.id !== ((_a = board.nowPlaying) == null ? void 0 : _a.id);
+    }).map((e) => {
+      var _a;
+      return { id: e.xH, group: e.group, round: (_a = queued.get(e.id)) == null ? void 0 : _a.round };
+    });
+    const picked = waiting.filter((id) => !ours.includes(id));
+    const kept = staffOrder.filter((id) => picked.includes(id));
+    const systemIds = [...kept, ...picked.filter((id) => !kept.includes(id))];
+    const order = [...live, ...turnOrder({ systemIds, appSongs, perTurn: perTurn(), turn, served })];
+    return staffNext && order.includes(staffNext) ? [staffNext, ...order.filter((id) => id !== staffNext)] : order;
+  }
+  const movesNeeded = (waiting, wanted) => {
+    for (let k = 0; k < wanted.length; k++) {
+      const front = new Set(wanted.slice(0, k));
+      if (waiting.filter((id) => !front.has(id)).join() === wanted.slice(k).join()) return k;
+    }
+    return wanted.length;
+  };
+  async function moveAhead(list, board) {
     const waiting = list.slice(1).map((x) => {
       var _a;
       return String((_a = x.xH) != null ? _a : "");
     });
     const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
-    const wanted = wantedOrder(waiting, ours);
-    const last = wanted.reduce((end, id, i) => id === waiting[i] ? end : i, -1);
-    if (last < 0) return;
+    const wanted = isTakingTurns() ? turnsWanted(waiting, ours, board) : wantedOrder(waiting, ours);
+    const moves = movesNeeded(waiting, wanted);
+    if (!moves) return;
     const key = wanted.join();
     lastMove = { key, tries: lastMove.key === key ? lastMove.tries + 1 : 1 };
     if (lastMove.tries > MAX_MOVE_TRIES) return;
-    for (const id of wanted.slice(0, last + 1).reverse()) await boxCall("CommandServlet", { cmd: "Pro2", cmdValue: id });
+    for (const id of wanted.slice(0, moves).reverse()) await boxCall("CommandServlet", { cmd: "Pro2", cmdValue: id });
     lastStateAt = 0;
     log(`put the waiting songs in order (${ours.length} from the app)`);
+  }
+  function countTurn(list) {
+    var _a;
+    const top = list.length ? String((_a = list[0].xH) != null ? _a : "") : null;
+    if (top === lastTop) return;
+    lastTop = top;
+    if (top === null) return;
+    if (top === staffNext) staffNext = null;
+    const ours = ahead.find((e) => e.xH === top);
+    const who = ours ? ours.group : SYSTEM_TURN;
+    turn = { who, count: turn.who === who ? turn.count + 1 : 1 };
+    if (ours) served.add(who);
+    else served.clear();
+  }
+  async function waitForOurTurn(board, list) {
+    var _a, _b;
+    if ((_a = ahead[0]) == null ? void 0 : _a.isLive) {
+      if (!ahead[0].xH) return "starting";
+      await boxDelete(ahead[0], isOnAir(list, ahead[0]));
+      log(`song ${ahead[0].id} left the app's queue: cut on the box`);
+      ahead.shift();
+      return "cut";
+    }
+    if (board.paused) {
+      for (const entry of ahead) if (entry.xH) await boxDelete(entry, isOnAir(list, entry));
+      ahead = ahead.filter((e) => !e.xH);
+      return "idle";
+    }
+    const onAir = ahead.find((e) => isOnAir(list, e));
+    if (onAir) {
+      if (!(board.queue || []).some((song) => song.id === onAir.id)) {
+        await boxDelete(onAir, true);
+        ahead = ahead.filter((e) => e !== onAir);
+        return "cut";
+      }
+      await cloudCall("POST", "/api/karaoke/next", { startId: onAir.id });
+      onAir.isLive = true;
+      ahead = [onAir, ...ahead.filter((e) => e !== onAir)];
+      log(`song ${onAir.id} is playing on the box`);
+      return "started";
+    }
+    if (!list.length && !ahead.length) {
+      if (!((_b = board.queue) == null ? void 0 : _b.length)) return "idle";
+      await cloudCall("POST", "/api/karaoke/next", {});
+      log("started the first waiting song");
+      return "started";
+    }
+    await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)));
+    await moveAhead(list, board);
+    return ahead.length ? "waiting for a turn" : "box busy";
   }
   async function tickAhead(board) {
     var _a;
@@ -509,16 +616,22 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
     const onBox = new Set(list.map((x) => String(x.xH)));
     staffOrder = staffOrder.filter((id) => onBox.has(id));
+    if (current) {
+      for (const entry of ahead) if (entry.id === current.id) entry.isLive = true;
+    }
+    countTurn(list);
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
     const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) || !e.xH && now() - e.at > NOT_STARTED_MS);
     ahead = ahead.filter((e) => !gone.includes(e));
-    if (first && gone.includes(first)) {
-      await finish(first.id, !!lostFirst);
+    if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
+      const next = ahead.find((e) => isOnAir(list, e));
+      await finish(first.id, !!lostFirst, isTakingTurns() ? next ? { startId: next.id } : { hold: true } : {});
       log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
       return lostFirst ? "lost" : "finished";
     }
-    await moveAhead(list);
+    if (!current && isTakingTurns()) return waitForOurTurn(board, list);
+    await moveAhead(list, board);
     if (!current) {
       if (ahead.length) {
         if (!ahead[0].xH) return "starting";
@@ -557,7 +670,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
       }
       await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
-      ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0 });
+      ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0, group: groupOf(current), isLive: true });
       log(`ordered "${current.title}" (${code}) on the box`);
     } else if (isOnAir(list, ahead[0])) {
       if ((current.repeat || 0) > ahead[0].repeatDone) {
@@ -573,11 +686,13 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`);
       }
     }
-    if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Number(board.lookahead) || MIN_LOOKAHEAD));
+    if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)));
     return ahead.length > 1 ? "loaded ahead" : "playing";
   }
   async function leaveLookahead() {
-    const [playing, ...waiting] = ahead;
+    var _a;
+    const playing = ((_a = ahead[0]) == null ? void 0 : _a.isLive) ? ahead[0] : null;
+    const waiting = ahead.filter((e) => e !== playing);
     ahead = [];
     for (const entry of waiting) if (entry.xH) await boxDelete(entry, false);
     if (playing) sent = { id: playing.id, code: playing.code, at: now(), seenBusy: true, repeatDone: playing.repeatDone };
@@ -587,7 +702,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     if (controls) await pressControls();
     const board = await cloudCall("GET", "/api/karaoke/queue");
     systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
-    if (Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
+    if (isTakingTurns() || Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
     if (ahead.length) await leaveLookahead();
     const count = await boxCount();
     const current = board.nowPlaying;
@@ -876,5 +991,6 @@ if (process.argv[1] === (0, import_node_url.fileURLToPath)(__importMetaUrl)) mai
   parseJsonp,
   pickSong,
   runBridge,
-  singerNames
+  singerNames,
+  turnOrder
 });
