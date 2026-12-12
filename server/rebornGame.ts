@@ -83,7 +83,7 @@ import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
 import { searchSongCatalog, textPinyin } from "./songSearch";
 import { createLateAnswers } from "./lateAnswers";
-import { popularFirst } from "./popularFirst";
+import { popularFirst, titleKey } from "./popularFirst";
 import { TOP_SONGS_500 } from "./topSongs500";
 import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
@@ -2863,8 +2863,11 @@ export function registerRebornRoutes(app: Express) {
         const found = await searchKaraokeBox(companyKey, query);
         const onBox = (found || []).map((x) => ({ source: "karaoke", title: x.title, titlePinyin: "", artist: x.artist, artistPinyin: "", karaokeCode: x.code, photo: x.photo }));
         // The version members ask for most goes first (our library counts the requests).
-        const counted = onBox.length ? await db.select({ title: songs.title, artist: songs.artist, requestCount: songs.requestCount }).from(songs).where(inArray(songs.title, onBox.map((x) => x.title))) : [];
-        return res.json({ songs: popularFirst(onBox, counted), spotifyConnected: false, freeCatalogConnected: false, boxConnected: true, ...(found ? {} : { slow: true }) });
+        const titles = Array.from(new Set(onBox.map((x) => titleKey(x.title))));
+        const counted = titles.length ? await db.select({ title: songs.title, artist: songs.artist, karaokeCode: songs.karaokeCode, requestCount: songs.requestCount }).from(songs)
+          .where(inArray(sql`lower(trim(regexp_replace(${songs.title}, '[(（].*$', '')))`, titles)) : [];
+        const ordered = popularFirst(onBox, counted, (row) => ({ source: "karaoke", title: row.title || "", titlePinyin: "", artist: row.artist || "", artistPinyin: "", karaokeCode: row.karaokeCode || "", photo: "" }));
+        return res.json({ songs: ordered, spotifyConnected: false, freeCatalogConnected: false, boxConnected: true, ...(found ? {} : { slow: true }) });
       }
       await seedSongsIfEmpty();
       const [catalog, box] = await Promise.all([searchSongCatalog(req.query.q, 10, 100), query ? searchKaraokeBox(String(await rebornCompanyId(req)), query) : Promise.resolve(null)]);
