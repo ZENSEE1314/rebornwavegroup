@@ -1469,7 +1469,7 @@ async function searchKaraokeBox(key: string, q: string): Promise<BoxSong[] | nul
   return answer ? answer.songs : null;
 }
 const BOX_PAGE_LIMIT = 60;
-const SINGER_PINYIN_PAGES = 30; // the most popular singers (24 a page) that pinyin letters are matched against
+const SINGER_PHOTO_WAIT_MS = 6000; // a pinyin match is shown without a photo rather than kept waiting
 const SINGER_PINYIN_SIZE = 24;
 const BOX_PHOTO_MAX_CHARS = 600_000;
 const BOX_PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
@@ -3295,17 +3295,17 @@ export function registerRebornRoutes(app: Express) {
     }
     res.json({ ok: !!job });
   });
-  // Pinyin letters: read the box's most popular singer pages and match them here, after what the box itself found (English names).
-  const searchSingersByPinyin = async (key: string, q: string, gender: string, page: number) => {
-    const ask = (query: string, pageNumber: number) => askKaraokeBox(key, { kind: "singers", q: query, gender, page: pageNumber });
-    const [own, first] = await Promise.all([ask(q, 1), ask("", 1)]);
-    if (!first || first.loading) return first;
-    const rest = await Promise.all(Array.from({ length: Math.min(first.maxPage, SINGER_PINYIN_PAGES) - 1 }, (_, i) => ask("", i + 2)));
-    const popular = [first, ...rest].flatMap((answer) => answer?.singers || []);
-    const found = singersByPinyin<any>(popular, q);
-    const names = new Set(found.map((singer) => singer.name));
-    const all = [...found, ...(own?.singers || []).filter((singer: any) => !names.has(singer.name))];
-    return { singers: all.slice((page - 1) * SINGER_PINYIN_SIZE, page * SINGER_PINYIN_SIZE), maxPage: Math.max(1, Math.ceil(all.length / SINGER_PINYIN_SIZE)) };
+  // Pinyin letters: the singers come from the box's song list, then what the box itself finds by those letters (English names). Photos are asked from the box.
+  const searchSingersByPinyin = async (key: string, q: string, page: number) => {
+    const ask = (query: string) => askKaraokeBox(key, { kind: "singers", q: query, gender: "", page: 1 }, SINGER_PHOTO_WAIT_MS);
+    const matches = singersByPinyin(q).filter((singer) => !isGenericSinger(singer.name));
+    const shown = matches.slice((page - 1) * SINGER_PINYIN_SIZE, page * SINGER_PINYIN_SIZE);
+    const [own, ...boxFound] = await Promise.all([page === 1 ? ask(q) : null, ...shown.map((singer) => ask(singer.name))]);
+    const photoOf = (name: string, i: number) => boxFound[i]?.singers?.find((x: any) => x.name === name)?.photo || "";
+    const singers = shown.map((singer, i) => ({ name: singer.name, pinyin: "", photo: photoOf(singer.name, i), songs: singer.songs }));
+    const names = new Set(matches.map((singer) => singer.name));
+    const others = (own?.singers || []).filter((singer: any) => !names.has(singer.name));
+    return { singers: [...singers, ...others], maxPage: Math.max(1, Math.ceil(matches.length / SINGER_PINYIN_SIZE)) };
   };
   // Members browse the song system: is it online, its singers (most songs first, photo + name), one singer's songs, and the photos (kept in memory after the first ask).
   const boxPhotos = new Map<string, { type: string; buf: Buffer }>();
@@ -3317,7 +3317,7 @@ export function registerRebornRoutes(app: Express) {
     // A typed name searches every singer: the box files many (李圣杰) under neither male nor female.
     const gender = q ? "" : toBoxGender(req.query.gender);
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
-    const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, gender, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page });
+    const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
   });
   // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
