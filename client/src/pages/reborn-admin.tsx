@@ -1476,7 +1476,7 @@ function SongRequests() {
       <Card>
         <p className="text-sm font-bold">🎚️ {t("admin.req.controls")}</p>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          {([["voice", "admin.req.ctlVoice"], ["repeat", "admin.req.ctlRepeat"], ["skip", "admin.req.skip"], ["pause", "admin.req.ctlPause"], ["mute", "admin.req.ctlMute"], ["musicUp", "admin.req.ctlMusicUp"], ["musicDown", "admin.req.ctlMusicDown"], ["micUp", "admin.req.ctlMicUp"], ["micDown", "admin.req.ctlMicDown"]] as const).map(([action, label]) => (
+          {([["voice", "admin.req.ctlVoice"], ["repeat", "admin.req.ctlRepeat"], ["skip", "admin.req.skip"], ["pause", "admin.req.ctlPause"], ["mute", "admin.req.ctlMute"], ["musicUp", "admin.req.ctlMusicUp"], ["musicDown", "admin.req.ctlMusicDown"], ["micUp", "admin.req.ctlMicUp"], ["micDown", "admin.req.ctlMicDown"], ["toneDown", "admin.req.ctlToneDown"], ["toneNormal", "admin.req.ctlToneNormal"], ["toneUp", "admin.req.ctlToneUp"]] as const).map(([action, label]) => (
             <button key={action} onClick={() => control.mutate(action)} disabled={control.isPending} className="rounded-xl bg-white/10 px-3 py-3 text-sm font-bold">{t(label)}</button>
           ))}
         </div>

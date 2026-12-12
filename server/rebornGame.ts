@@ -3381,7 +3381,7 @@ export function registerRebornRoutes(app: Express) {
     res.json({ ok: true });
   }));
   // Buttons for everyone at the venue (checked in): pause / play, mute, volume of the music and the microphone. Skip, repeat and the singer's voice stay with the person whose song it is (and staff).
-  const MEMBER_BOX_CONTROLS = new Set(["pause", "mute", "musicUp", "musicDown", "micUp", "micDown"]);
+  const MEMBER_BOX_CONTROLS = new Set(["pause", "mute", "musicUp", "musicDown", "micUp", "micDown", "toneDown", "toneNormal", "toneUp"]);
   const MEMBER_PRESS_GAP_MS = 1200;
   const lastMemberPress = new Map<string, number>();
   app.post("/api/reborn/songs/box-control", requireAuth, async (req, res) => {

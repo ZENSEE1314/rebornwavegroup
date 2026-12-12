@@ -92,7 +92,7 @@ function NowSinging({ onOpen }: { onOpen: () => void }) {
   );
 }
 // Buttons for everyone at the venue: pause / play, mute and the volume of the music and the microphone (the box's own phone page has the same).
-const MEMBER_CONTROLS = [["pause", "vn.song.ctlPause"], ["mute", "vn.song.ctlMute"], ["musicDown", "vn.song.ctlMusicDown"], ["musicUp", "vn.song.ctlMusicUp"], ["micDown", "vn.song.ctlMicDown"], ["micUp", "vn.song.ctlMicUp"]] as const;
+const MEMBER_CONTROLS = [["pause", "vn.song.ctlPause"], ["mute", "vn.song.ctlMute"], ["musicDown", "vn.song.ctlMusicDown"], ["musicUp", "vn.song.ctlMusicUp"], ["micDown", "vn.song.ctlMicDown"], ["micUp", "vn.song.ctlMicUp"], ["toneDown", "vn.song.ctlToneDown"], ["toneNormal", "vn.song.ctlToneNormal"], ["toneUp", "vn.song.ctlToneUp"]] as const;
 function MemberControls() {
   const { t } = useTranslation();
   const { toast } = useToast();

@@ -7,6 +7,9 @@ export const BOX_CONTROL_COMMANDS = {
   musicDown: "Music_down",
   micUp: "Mic_up",       // microphone volume
   micDown: "Mic_down",
+  toneDown: "Tone_down", // the key of the music, one step lower
+  toneNormal: "Tone_normal",
+  toneUp: "Tone_up",
   mute: "Mute",          // mute / unmute
   pause: "Play",         // pause / resume the song on now
   repeat: "Reset",       // play the song on now again from the start
