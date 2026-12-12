@@ -91,8 +91,8 @@ function NowSinging({ onOpen }: { onOpen: () => void }) {
     </button>
   );
 }
-// Buttons for everyone at the venue: pause / play, mute and the volume of the music and the microphone (the box's own phone page has the same).
-const MEMBER_CONTROLS = [["pause", "vn.song.ctlPause"], ["mute", "vn.song.ctlMute"], ["musicDown", "vn.song.ctlMusicDown"], ["musicUp", "vn.song.ctlMusicUp"], ["micDown", "vn.song.ctlMicDown"], ["micUp", "vn.song.ctlMicUp"], ["toneDown", "vn.song.ctlToneDown"], ["toneNormal", "vn.song.ctlToneNormal"], ["toneUp", "vn.song.ctlToneUp"]] as const;
+// Buttons for everyone at the venue: analog (the singer's own voice) and tone of the song on now, pause / play, mute and the volumes.
+const MEMBER_CONTROLS = [["voice", "vn.song.ctlAnalog"], ["pause", "vn.song.ctlPause"], ["mute", "vn.song.ctlMute"], ["musicDown", "vn.song.ctlMusicDown"], ["musicUp", "vn.song.ctlMusicUp"], ["micDown", "vn.song.ctlMicDown"], ["micUp", "vn.song.ctlMicUp"], ["toneDown", "vn.song.ctlToneDown"], ["toneNormal", "vn.song.ctlToneNormal"], ["toneUp", "vn.song.ctlToneUp"]] as const;
 function MemberControls() {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -105,7 +105,7 @@ function MemberControls() {
       <p className="mb-2 text-xs font-bold text-white/60">🎚️ {t("vn.song.ctlTitle")}</p>
       <div className="grid grid-cols-3 gap-2">
         {MEMBER_CONTROLS.map(([action, label]) => (
-          <button key={action} type="button" onClick={() => press.mutate(action)} disabled={press.isPending} className="rounded-xl bg-white/10 px-2 py-2.5 text-xs font-bold">{t(label)}</button>
+          <button key={action} type="button" onClick={() => press.mutate(action)} disabled={press.isPending} className={`rounded-xl bg-white/10 px-2 py-2.5 text-xs font-bold ${action === "voice" ? "col-span-3" : ""}`}>{t(label)}</button>
         ))}
       </div>
     </div>
@@ -297,6 +297,7 @@ function SongSystem() {
   return (
     <div>
       <TableScanNotice qi={qi} />
+      {!isOffline && <div className="mb-3"><MemberControls /></div>}
       {isOffline && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.offlineNotice")}</p>}
       <button type="button" onClick={() => setVocal(vocal === "original" ? "karaoke" : "original")} aria-pressed={vocal === "original"} className={`mb-3 w-full rounded-2xl border px-3 py-3 text-sm font-bold ${vocal === "original" ? "border-amber-300 bg-amber-400 text-black" : "border-white/10 bg-white/5 text-white/70"}`}>{vocal === "original" ? t("vn.song.voiceOn") : t("vn.song.voiceOff")}</button>
       <div className="mb-3 grid grid-cols-2 gap-2" role="tablist">

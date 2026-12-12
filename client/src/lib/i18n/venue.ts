@@ -112,6 +112,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.scanFirst.food': { en: 'order food and drinks', zh: '点餐和饮品', id: 'memesan makanan dan minuman' },
   'vn.scanFirst.gift': { en: 'send gifts', zh: '送礼物', id: 'mengirim hadiah' },
   'vn.song.ctlTitle': { en: 'Controls for the room', zh: '包厢控制', id: 'Kontrol ruangan' },
+  'vn.song.ctlAnalog': { en: '🎤 Analog (singer\'s voice) on / off', zh: '🎤 原唱 开 / 关', id: '🎤 Analog (suara penyanyi) nyala / mati' },
   'vn.song.ctlPause': { en: '⏯ Pause / play', zh: '⏯ 暂停 / 播放', id: '⏯ Jeda / putar' },
   'vn.song.ctlMute': { en: '🔇 Mute', zh: '🔇 静音', id: '🔇 Bisu' },
   'vn.song.ctlMusicDown': { en: '🔉 Music −', zh: '🔉 音乐 −', id: '🔉 Musik −' },

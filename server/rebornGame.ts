@@ -3380,8 +3380,8 @@ export function registerRebornRoutes(app: Express) {
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
     res.json({ ok: true });
   }));
-  // Buttons for everyone at the venue (checked in): pause / play, mute, volume of the music and the microphone. Skip, repeat and the singer's voice stay with the person whose song it is (and staff).
-  const MEMBER_BOX_CONTROLS = new Set(["pause", "mute", "musicUp", "musicDown", "micUp", "micDown", "toneDown", "toneNormal", "toneUp"]);
+  // Buttons for everyone at the venue (checked in): pause / play, mute, volume of the music and the microphone, tone and analog (the singer's own voice). Skip and repeat stay with the person whose song it is (and staff).
+  const MEMBER_BOX_CONTROLS = new Set(["voice", "pause", "mute", "musicUp", "musicDown", "micUp", "micDown", "toneDown", "toneNormal", "toneUp"]);
   const MEMBER_PRESS_GAP_MS = 1200;
   const lastMemberPress = new Map<string, number>();
   app.post("/api/reborn/songs/box-control", requireAuth, async (req, res) => {
@@ -3394,7 +3394,10 @@ export function registerRebornRoutes(app: Express) {
     const last = lastMemberPress.get(userId) || 0;
     if (Date.now() - last < MEMBER_PRESS_GAP_MS) return res.status(429).json({ message: tr(req, { en: "One moment, then press again.", zh: "请稍等片刻再按。", id: "Tunggu sebentar lalu tekan lagi." }) });
     lastMemberPress.set(userId, Date.now());
-    if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting.", zh: "等待的按键过多。", id: "Terlalu banyak tombol menunggu." }) });
+    // Analog on an app song is kept with the song (the bridge follows it); otherwise the box button is pressed directly.
+    const current = control === "voice" ? await songNowPlaying(await rebornCompanyId(req)) : null;
+    if (current) await db.update(songRequests).set({ vocal: current.vocal === "original" ? "karaoke" : "original" }).where(eq(songRequests.id, current.id));
+    else if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting.", zh: "等待的按键过多。", id: "Terlalu banyak tombol menunggu." }) });
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
     res.json({ ok: true });
   });
