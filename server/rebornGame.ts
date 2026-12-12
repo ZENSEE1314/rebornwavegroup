@@ -3314,7 +3314,8 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
     const q = clean(req.query.q, 60);
-    const gender = toBoxGender(req.query.gender);
+    // A typed name searches every singer: the box files many (李圣杰) under neither male nor female.
+    const gender = q ? "" : toBoxGender(req.query.gender);
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, gender, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });

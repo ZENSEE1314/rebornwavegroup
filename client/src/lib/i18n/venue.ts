@@ -134,6 +134,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.noSongsSystem': { en: "No song like that in our song system.", zh: "我们的点歌系统里没有这样的歌。", id: "Tidak ada lagu seperti itu di sistem kami." },
   'vn.song.offlineNotice': { en: "The song system is not connected right now. You can still request a song: it joins the queue and plays when the system is back.", zh: "点歌系统目前未连接。你仍可点歌：歌曲会加入队列，系统恢复后播放。", id: "Sistem lagu sedang tidak terhubung. Kamu tetap bisa minta lagu: masuk antrean dan diputar saat sistem kembali." },
   'vn.song.singersHint': { en: "Choose male singers, female singers, top songs or new songs — or search above.", zh: "选择男歌手、女歌手、热门歌曲或新歌——也可以在上面搜索。", id: "Pilih penyanyi pria, wanita, lagu terpopuler atau lagu baru — atau cari di atas." },
+  'vn.song.allSingers': { en: "All singers", zh: "全部歌手", id: "Semua penyanyi" },
   'vn.song.maleSingers': { en: "Male singers", zh: "男歌手", id: "Penyanyi pria" },
   'vn.song.femaleSingers': { en: "Female singers", zh: "女歌手", id: "Penyanyi wanita" },
   'vn.song.searchArtistPh': { en: "Search the artist's name", zh: "搜索歌手名字", id: "Cari nama penyanyi" },

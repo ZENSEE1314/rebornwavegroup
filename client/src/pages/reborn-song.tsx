@@ -222,7 +222,7 @@ function SongSystem() {
   const search = useDebounced(q);
   const [singer, setSinger] = useState<any>(null);
   const [singerPage, setSingerPage] = useState(1);
-  const [gender, setGender] = useState<"" | "m" | "f">(""); // 1) male or female  2) the artists of that kind, searchable  3) one artist's songs
+  const [gender, setGender] = useState<"" | "all" | "m" | "f">(""); // 1) all, male or female  2) the artists of that kind, searchable  3) one artist's songs
   const [artistQ, setArtistQ] = useState("");
   const [songPage, setSongPage] = useState(1);
   const [vocal, setVocal] = useState<"karaoke" | "original">("karaoke"); // the singer's own voice off (karaoke) or on (original / analog)
@@ -357,6 +357,8 @@ function SongSystem() {
           )}
           {!gender && !listKind && (
             <div className="mb-3 grid grid-cols-2 gap-2.5">
+              {/* The song system files most big stars under neither male nor female, so "All singers" is where everyone is. */}
+              <button type="button" onClick={() => { setGender("all"); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="col-span-2 rounded-2xl border border-amber-400/30 bg-amber-400/10 py-6 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">🎤</span>{t("vn.song.allSingers")}</button>
               {[{ g: "m" as const, label: t("vn.song.maleSingers"), icon: "👨‍🎤" }, { g: "f" as const, label: t("vn.song.femaleSingers"), icon: "👩‍🎤" }].map((x) => (
                 <button key={x.g} type="button" onClick={() => { setGender(x.g); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-8 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
               ))}
@@ -367,7 +369,7 @@ function SongSystem() {
           )}
           {gender && (
             <>
-              <button type="button" onClick={() => { setGender(""); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
+              <button type="button" onClick={() => { setGender(""); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "all" ? t("vn.song.allSingers") : gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
               <div className="relative mb-3">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
                 <input value={artistQ} onChange={(e) => { setArtistQ(e.target.value); setSingerPage(1); setSingerRows([]); }} placeholder={t("vn.song.searchArtistPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
