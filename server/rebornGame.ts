@@ -97,7 +97,7 @@ import { deliverySource, purchaseEntryFromDelivery } from "./accountingReset";
 import { readReceiptPhoto, receiptAiReady, ReceiptReadError } from "./receiptAi";
 import { karaokeSetupBat, karaokeSetupLegacyBat } from "./karaokeSetup";
 import { cameraSetupBat, cleanSetupCameras } from "./cameraSetup";
-import { BoxControlQueue, isBoxControl, isBoxSongAction, isBoxSongId } from "./boxControls";
+import { BoxControlQueue, isBoxControl, isBoxSongAction, isBoxSongId, extraCopies } from "./boxControls";
 import { isYoutubeConfigured, searchYoutubeKaraoke } from "./youtubeSearch";
 import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, splitPaidSuffix, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
 const RECEIPT_TIME_SUFFIX = "T05:00:00Z"; // noon in Jakarta / Singapore: a receipt has a day, not a time
@@ -3359,7 +3359,10 @@ export function registerRebornRoutes(app: Express) {
   app.post("/api/karaoke/box-state", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
     const songsOnBox = (Array.isArray(req.body?.songs) ? req.body.songs : []).slice(0, 50).map((x: any) => ({ id: isBoxSongId(String(x?.id ?? "")) ? String(x.id) : "", title: clean(x?.title), artist: clean(x?.artist), app: x?.app === true })).filter((x: any) => x.title);
-    boxStates.set(String(await rebornCompanyId(req)), { at: Date.now(), songs: songsOnBox });
+    const key = String(await rebornCompanyId(req));
+    boxStates.set(key, { at: Date.now(), songs: songsOnBox });
+    // The same song chosen again (on the box's screen or a phone): the bridge takes the extra copies off.
+    for (const id of extraCopies(songsOnBox)) boxControls.pushSong(key, "remove", id);
     res.json({ ok: true });
   });
   // Remote buttons for the box: staff press one, the bridge takes it on its next round and presses the same button on the box.

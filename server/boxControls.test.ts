@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { BoxControlQueue, isBoxControl, isBoxSongId } from "./boxControls";
+import { BoxControlQueue, isBoxControl, isBoxSongId, extraCopies } from "./boxControls";
 
 describe("BoxControlQueue", () => {
   it("should hand the pressed buttons to the bridge in order", () => {
@@ -59,5 +59,21 @@ describe("BoxControlQueue order", () => {
     const queue = new BoxControlQueue();
     queue.pushOrder("1", ["9", "4"]);
     assert.deepEqual(queue.take("1"), ["Order:9,4"]);
+  });
+});
+
+describe("extraCopies", () => {
+  const song = (id: string, title: string, app = false) => ({ id, title, artist: "A", app });
+
+  it("should take off the later copies of a song, the playing one staying", () => {
+    assert.deepEqual(extraCopies([song("1", "x"), song("2", "x"), song("3", "y"), song("4", "y")]), ["2", "4"]);
+  });
+  it("should keep the app's own copy among the waiting ones", () => {
+    assert.deepEqual(extraCopies([song("1", "z"), song("2", "x"), song("3", "x", true)]), ["2"]);
+  });
+  it("should ask to remove a waiting copy only once", () => {
+    const queue = new BoxControlQueue();
+    queue.pushSong("1", "remove", "7"); queue.pushSong("1", "remove", "7");
+    assert.deepEqual(queue.take("1"), ["Del1:7"]);
   });
 });

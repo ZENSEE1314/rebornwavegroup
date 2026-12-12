@@ -29,6 +29,22 @@ export type BoxSongAction = keyof typeof BOX_SONG_COMMANDS;
 export const isBoxSongAction = (value: unknown): value is BoxSongAction => typeof value === "string" && Object.prototype.hasOwnProperty.call(BOX_SONG_COMMANDS, value);
 export const isBoxSongId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(value);
 
+const MAX_COPIES_PER_REPORT = 10; // leaves room in the queue for what people press
+
+/**
+ * One song is in the box's list only once: the numbers of the extra waiting copies. The first entry (the one playing) is never taken;
+ * of several copies the app's own order is the one kept. The box's list carries no song number, so title + singer tell two songs apart.
+ */
+export function extraCopies(songs: Array<{ id: string; title: string; artist: string; app?: boolean }>): string[] {
+  const keyOf = (song: { title: string; artist: string }) => `${song.title}\n${song.artist}`.toLowerCase();
+  const kept = new Map<string, number>(); // song -> the position that stays
+  songs.forEach((song, index) => {
+    const at = kept.get(keyOf(song));
+    if (at === undefined || (at > 0 && song.app && !songs[at].app)) kept.set(keyOf(song), index);
+  });
+  return songs.filter((song, index) => index > 0 && song.id && kept.get(keyOf(song)) !== index).map((song) => song.id).slice(0, MAX_COPIES_PER_REPORT);
+}
+
 /** What the admin pressed, waiting for the bridge (per company; memory only, gone after a restart). */
 export class BoxControlQueue {
   private readonly pending = new Map<string, Array<{ command: string; at: number }>>();
@@ -45,8 +61,10 @@ export class BoxControlQueue {
   /** Adds a command for one song of the box's own list: "Del1:<id>" / "Pro2:<id>" (the bridge splits it at the colon). */
   pushSong(company: string, action: BoxSongAction, id: string, now = Date.now()): boolean {
     const list = (this.pending.get(company) ?? []).filter((press) => now - press.at <= PRESS_EXPIRES_MS);
+    const command = `${BOX_SONG_COMMANDS[action]}:${id}`;
+    if (list.some((press) => press.command === command)) return true; // already waiting
     if (list.length >= MAX_PENDING) return false;
-    list.push({ command: `${BOX_SONG_COMMANDS[action]}:${id}`, at: now });
+    list.push({ command, at: now });
     this.pending.set(company, list);
     return true;
   }
