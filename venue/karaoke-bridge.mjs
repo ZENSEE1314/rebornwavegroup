@@ -303,7 +303,27 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     return null;
   };
   // The songs waiting on the box itself, so staff and members can see them next to our queue.
-  const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  const rawPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  // One song is in the box's list only once, whoever added it: the extra copies that are waiting are taken off. The song playing (first) is never touched,
+  // and the copy the bridge ordered itself is the one kept.
+  const boxPlaylist = async () => {
+    const list = await rawPlaylist();
+    const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
+    const isOurs = (x) => ours.has(String(x.xH ?? ""));
+    const kept = new Map(); // song number -> the entry that stays
+    for (const x of list) {
+      const code = String(x.sONGBM ?? "");
+      if (code && (!kept.has(code) || (kept.get(code) !== list[0] && !isOurs(kept.get(code)) && isOurs(x)))) kept.set(code, x);
+    }
+    const extra = list.filter((x, i) => i > 0 && x.xH && x.sONGBM && kept.get(String(x.sONGBM)) !== x);
+    for (const x of extra) { await boxCall("CommandServlet", { cmd: "Del1", cmdValue: String(x.xH) }); log(`"${x.sONGNAME}" was on the box twice: the extra copy taken off`); }
+    return list.filter((x) => !extra.includes(x));
+  };
+  // Order a song on the box, unless it is already in its list (then that copy is used).
+  const addToBox = async (code) => {
+    if ((await rawPlaylist()).some((x) => String(x.sONGBM) === String(code))) return;
+    await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+  };
   let systemRule = null; // { on, perTurn } from the app's queue board, set each round
   async function reportBoxState(count, known = null) {
     lastStateAt = now(); lastStateCount = count;
@@ -365,7 +385,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     for (const song of desired.slice(ahead.length)) {
       const code = await codeFor(song);
       if (!code) break; // a song the box does not have: nothing after it is loaded, so the order stays right (the app skips it when its turn comes)
-      await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+      await addToBox(code);
       ahead.push({ id: song.id, code, xH: null, at: now(), repeatDone: song.repeat || 0, group: groupOf(song), isLive: song.id === board.nowPlaying?.id });
       log(`loaded "${song.title}" (${code}) on the box`);
     }
@@ -523,7 +543,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       const wantVocal = current.vocal === "original" ? "original" : "karaoke";
       // the voice button works on the song playing: never on someone else's
       if (count === 0 && wantVocal !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVocal; log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`); }
-      await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+      await addToBox(code);
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0, group: groupOf(current), isLive: true });
       log(`ordered "${current.title}" (${code}) on the box`);
     } else if (isOnAir(list, ahead[0])) { // repeat and voice act on the song playing: only when that is ours

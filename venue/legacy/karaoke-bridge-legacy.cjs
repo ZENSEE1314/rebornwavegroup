@@ -411,7 +411,31 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
     return null;
   };
-  const boxPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  const rawPlaylist = async () => JSON.parse((await boxCall("PlaylistServlet", { onSelectPage: "true", click: "true", type: "1" })).songList || "[]");
+  const boxPlaylist = async () => {
+    var _a;
+    const list = await rawPlaylist();
+    const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
+    const isOurs = (x) => {
+      var _a2;
+      return ours.has(String((_a2 = x.xH) != null ? _a2 : ""));
+    };
+    const kept = /* @__PURE__ */ new Map();
+    for (const x of list) {
+      const code = String((_a = x.sONGBM) != null ? _a : "");
+      if (code && (!kept.has(code) || kept.get(code) !== list[0] && !isOurs(kept.get(code)) && isOurs(x))) kept.set(code, x);
+    }
+    const extra = list.filter((x, i) => i > 0 && x.xH && x.sONGBM && kept.get(String(x.sONGBM)) !== x);
+    for (const x of extra) {
+      await boxCall("CommandServlet", { cmd: "Del1", cmdValue: String(x.xH) });
+      log(`"${x.sONGNAME}" was on the box twice: the extra copy taken off`);
+    }
+    return list.filter((x) => !extra.includes(x));
+  };
+  const addToBox = async (code) => {
+    if ((await rawPlaylist()).some((x) => String(x.sONGBM) === String(code))) return;
+    await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+  };
   let systemRule = null;
   async function reportBoxState(count, known = null) {
     lastStateAt = now();
@@ -488,7 +512,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     for (const song of desired.slice(ahead.length)) {
       const code = await codeFor(song);
       if (!code) break;
-      await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+      await addToBox(code);
       ahead.push({ id: song.id, code, xH: null, at: now(), repeatDone: song.repeat || 0, group: groupOf(song), isLive: song.id === ((_a = board.nowPlaying) == null ? void 0 : _a.id) });
       log(`loaded "${song.title}" (${code}) on the box`);
     }
@@ -669,7 +693,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         boxVocal = wantVocal;
         log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
       }
-      await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
+      await addToBox(code);
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0, group: groupOf(current), isLive: true });
       log(`ordered "${current.title}" (${code}) on the box`);
     } else if (isOnAir(list, ahead[0])) {

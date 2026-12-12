@@ -474,6 +474,22 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
 }
 const req = (id: number, table: string, extra: object = {}) => ({ id, title: "Song " + id, artist: "x", table, vocal: "karaoke", repeat: 0, karaokeCode: "c" + id, ...extra });
 
+describe("one song only once on the box", () => {
+  const onBox = (xH: string, sONGBM: string) => ({ xH, sONGBM, sONGNAME: "song " + sONGBM, sINGER: "x" });
+  it("should take the waiting copies of a song off the box and keep the one playing", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: null, lookahead: 2 });
+    state.playlist.push(onBox("1", "a"), onBox("2", "a"), onBox("3", "b"), onBox("4", "b"));
+    await bridge.tick();
+    assert.deepEqual(state.playlist.map((x) => x.xH), ["1", "3"]);
+  });
+  it("should not order a song that is already in the box's list", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [], lookahead: 2 });
+    state.playlist.push(onBox("1", "c1"));
+    await bridge.tick();
+    assert.deepEqual(state.commands.filter((c) => c.startsWith("Add1")), []);
+  });
+});
+
 describe("loading songs ahead on the box", () => {
   it("should order the song on now and the next songs of the fair queue at once", async () => {
     const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A"), req(3, "B"), req(4, "C")], lookahead: 3 });
