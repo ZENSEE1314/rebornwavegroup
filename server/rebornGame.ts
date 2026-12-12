@@ -84,6 +84,7 @@ import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReor
 import { searchSongCatalog, textPinyin } from "./songSearch";
 import { createLateAnswers } from "./lateAnswers";
 import { popularFirst, titleKey } from "./popularFirst";
+import { isPinyinQuery, singersByPinyin } from "./singerPinyin";
 import { TOP_SONGS_500 } from "./topSongs500";
 import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
@@ -1468,6 +1469,8 @@ async function searchKaraokeBox(key: string, q: string): Promise<BoxSong[] | nul
   return answer ? answer.songs : null;
 }
 const BOX_PAGE_LIMIT = 60;
+const SINGER_PINYIN_PAGES = 30; // the most popular singers (24 a page) that pinyin letters are matched against
+const SINGER_PINYIN_SIZE = 24;
 const BOX_PHOTO_MAX_CHARS = 600_000;
 const BOX_PHOTO_FILE = /^[A-Za-z0-9_.-]{1,60}\.(jpg|jpeg|png)$/i;
 // The box lists groups such as "女歌手" (female singers) beside real artists; they hold thousands of songs, so they led the gallery. Members pick a real artist first.
@@ -3292,13 +3295,28 @@ export function registerRebornRoutes(app: Express) {
     }
     res.json({ ok: !!job });
   });
+  // Pinyin letters: read the box's most popular singer pages and match them here, after what the box itself found (English names).
+  const searchSingersByPinyin = async (key: string, q: string, gender: string, page: number) => {
+    const ask = (query: string, pageNumber: number) => askKaraokeBox(key, { kind: "singers", q: query, gender, page: pageNumber });
+    const [own, first] = await Promise.all([ask(q, 1), ask("", 1)]);
+    if (!first || first.loading) return first;
+    const rest = await Promise.all(Array.from({ length: Math.min(first.maxPage, SINGER_PINYIN_PAGES) - 1 }, (_, i) => ask("", i + 2)));
+    const popular = [first, ...rest].flatMap((answer) => answer?.singers || []);
+    const found = singersByPinyin<any>(popular, q);
+    const names = new Set(found.map((singer) => singer.name));
+    const all = [...found, ...(own?.singers || []).filter((singer: any) => !names.has(singer.name))];
+    return { singers: all.slice((page - 1) * SINGER_PINYIN_SIZE, page * SINGER_PINYIN_SIZE), maxPage: Math.max(1, Math.ceil(all.length / SINGER_PINYIN_SIZE)) };
+  };
   // Members browse the song system: is it online, its singers (most songs first, photo + name), one singer's songs, and the photos (kept in memory after the first ask).
   const boxPhotos = new Map<string, { type: string; buf: Buffer }>();
   const BOX_PHOTO_CACHE = 600;
   app.get("/api/reborn/karaoke/status", requireAuth, async (req, res) => { res.set("Cache-Control", "no-store").json({ online: isBoxOnline(String(await rebornCompanyId(req))) }); });
   app.get("/api/reborn/karaoke/singers", requireAuth, async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    const answer = await askKaraokeBox(key, { kind: "singers", q: clean(req.query.q, 60), gender: toBoxGender(req.query.gender), page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    const q = clean(req.query.q, 60);
+    const gender = toBoxGender(req.query.gender);
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, gender, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
   });
   // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
