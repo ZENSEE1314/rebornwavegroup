@@ -8,19 +8,16 @@ const row = (title: string, artist: string, karaokeCode: string | null, requestC
 const box = [song("想你的夜(T.I)", "Shila", "1"), song("想你的夜", "彦妮", "2")];
 const artists = (list: Array<{ artist: string }>) => list.map((s) => s.artist);
 
-test("should put the most requested singer first when the box writes the name another way", () => {
-  const found = [...box, song("想你的夜", "關喆", "3")];
-  const ordered = popularFirst(found, [row("想你的夜(T.I)", "关哲", null, 7), row("想你的夜", "關喆", "3", 1), row("想你的夜(T.I)", "Shila", "1", 1)], fromRow);
-  assert.deepEqual(artists(ordered), ["關喆", "Shila", "彦妮"]);
+test("should put the most requested singer first", () => {
+  assert.deepEqual(artists(popularFirst(box, [row("想你的夜(T.I)", "彦妮", "2", 7)], fromRow)), ["彦妮", "Shila"]);
 });
 
-test("should list a requested version the box search left out", () => {
-  const ordered = popularFirst(box, [row("想你的夜(T.I)", "关哲", null, 7), row("想你的夜", "關喆", "3", 1)], fromRow);
-  assert.deepEqual(artists(ordered), ["關喆", "Shila", "彦妮"]);
+test("should list an often requested version the box search left out", () => {
+  assert.deepEqual(artists(popularFirst(box, [row("想你的夜(T.I)", "关哲", "9", 7)], fromRow)), ["关哲", "Shila", "彦妮"]);
 });
 
-test("should not add a version that has no box number or was never requested", () => {
-  const ordered = popularFirst(box, [row("想你的夜", "关哲", null, 7), row("想你的夜", "胡蜜丹", "4", 0)], fromRow);
+test("should not add a version requested only once or without a box number", () => {
+  const ordered = popularFirst(box, [row("想你的夜", "關喆", "3", 1), row("想你的夜", "关哲", null, 7)], fromRow);
   assert.deepEqual(artists(ordered), ["Shila", "彦妮"]);
 });
 
