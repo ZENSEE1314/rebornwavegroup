@@ -18,6 +18,7 @@ function useDebounced(value: string, delay = 450) {
 
 const LIBRARY_SHOWN = 100;
 const MATCHING_SINGERS_SHOWN = 12;
+const SLOW_RETRY_MS = 4_000;
 type SearchResponse = { songs: any[]; spotifyConnected: boolean; freeCatalogConnected: boolean; boxConnected?: boolean; slow?: boolean; youtubeOn?: boolean };
 
 export default function RebornSong() {
@@ -232,6 +233,7 @@ function SongSystem() {
     queryKey: ["/api/reborn/songs/search", search, source],
     queryFn: () => apiRequest("GET", `/api/reborn/songs/search?q=${encodeURIComponent(search)}${isYoutube ? "&source=youtube" : ""}`).then((r) => r.json()),
     enabled: search.length > 0, // offline, the server answers from our own library
+    refetchInterval: (q: any) => (q?.state?.data?.slow ? SLOW_RETRY_MS : false), // the box was slow: ask again, its answer is kept when it arrives
   });
   const isOffline = !!status && !status.online;
   const [listKind, setListKind] = useState<"" | "top" | "new">(""); // top songs / new songs lists

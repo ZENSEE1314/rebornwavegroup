@@ -82,6 +82,7 @@ import type { PayslipData } from "@shared/payslip";
 import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
 import { searchSongCatalog, textPinyin } from "./songSearch";
+import { createLateAnswers } from "./lateAnswers";
 import { TOP_SONGS_500 } from "./topSongs500";
 import { summarizeOut } from "../shared/stockOut";
 import QRCode from "qrcode";
@@ -1428,6 +1429,9 @@ const addItemsOnce = createRunOnce();
 // becomes a job it picks up at once, runs on the box and answers. No bridge connected (not polling for 45 s) = no box results, the search still shows the library.
 const BOX_SEARCH_WAIT_MS = 15_000; // the venue PC's round trip to this server is ~2 s each way, so 6 s lost searches to the library fallback
 const BRIDGE_HOLD_MS = 20_000;
+const BOX_JOB_KEEP_MS = 90_000; // how long a late answer from the box is still taken
+const BOX_ANSWER_KEEP_MS = 10 * 60_000;
+const BOX_EMPTY_KEEP_MS = 60_000; // "no such song" is kept briefly, so the app stops asking again
 const BRIDGE_ONLINE_MS = 120_000; // the venue line drops calls for a minute at times; a connector that polled within 2 minutes still counts as connected
 const BOX_RESULT_LIMIT = 40;
 // The box finds Chinese songs by the pinyin initials of the title ("天后" = th, "小幸运" = xxy), not reliably by the characters: the bridge tries the text and the initials.
@@ -1443,18 +1447,19 @@ const boxBridgeSeen = new Map<string, number>();       // company -> last time t
 const isBoxOnline = (key: string) => Date.now() - (boxBridgeSeen.get(key) || 0) <= BRIDGE_ONLINE_MS;
 const wakeBoxBridge = (key: string) => { for (const wake of boxBridgeWaiters.get(key) || []) wake(); boxBridgeWaiters.set(key, []); };
 // A question for the box (kind: search | singers | singer | photo); the answer is what the bridge sends back, or null (no bridge, or too slow).
+// A search the box answers too late is kept and given to the next ask (the app asks again by itself), see lateAnswers.ts.
+const boxAnswers = createLateAnswers<any>({ giveUpMs: BOX_JOB_KEEP_MS, keepMs: (answer) => (!answer || answer.loading || "data" in answer ? 0 : (answer.songs || answer.singers || []).length ? BOX_ANSWER_KEEP_MS : BOX_EMPTY_KEEP_MS) });
 async function askKaraokeBox(key: string, payload: BoxJob["payload"], waitMs = BOX_SEARCH_WAIT_MS): Promise<any | null> {
   if (!isBoxOnline(key)) return null;
-  return new Promise((resolve) => {
-    const job: BoxJob = { id: randomUUID(), payload, resolve: (body) => { clearTimeout(timer); resolve(body); } };
-    const timer = setTimeout(() => {
+  return boxAnswers.ask(`${key}|${JSON.stringify(payload)}`, (deliver) => {
+    const job: BoxJob = { id: randomUUID(), payload, resolve: deliver };
+    setTimeout(() => {
       boxJobsTaken.delete(job.id);
       boxJobsWaiting.set(key, (boxJobsWaiting.get(key) || []).filter((j) => j.id !== job.id));
-      resolve(null);
-    }, waitMs);
+    }, BOX_JOB_KEEP_MS).unref();
     boxJobsWaiting.set(key, [...(boxJobsWaiting.get(key) || []), job]);
     wakeBoxBridge(key);
-  });
+  }, waitMs);
 }
 type BoxSong = { code: string; title: string; artist: string; photo: string };
 async function searchKaraokeBox(key: string, q: string): Promise<BoxSong[] | null> {
