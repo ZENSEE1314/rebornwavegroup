@@ -8,8 +8,8 @@ import * as A from "./engine/actions.ts";
 import { catchUp, settleDay } from "./engine/tick.ts";
 import { issuePuzzle, answerPuzzle } from "./engine/puzzle.ts";
 import { Store } from "./store.ts";
-import { businessView, catalogueView, leaderboard, playerView, worldView } from "./views.ts";
-import { createWorld, dayOf } from "./world.ts";
+import { businessView, catalogueView, govView, justiceView, leaderboard, playerView, worldView } from "./views.ts";
+import { createWorld, dayOf, migrate } from "./world.ts";
 import type { Player, World } from "./types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +63,22 @@ const ACTIONS: Record<string, Handler> = {
   "pay-tax": (w, p, b, n) => A.payTax(w, p, b.billId, n),
   bail: (w, p, _b, n) => A.bailOut(w, p, n),
   autopay: (w, p, b, n) => A.setAutoPay(w, p, b.on, n),
+  // government
+  stand: (w, p, b, n) => A.standFor(w, p, b.office, n),
+  vote: (w, p, b, n) => A.castVote(w, p, b.office, b.candidate, n),
+  "set-tax": (w, p, b, n) => A.setTax(w, p, b, n),
+  "set-budget": (w, p, b, n) => A.setBudget(w, p, b, n),
+  "apply-service": (w, p, b, n) => A.applyService(w, p, b.role, n),
+  "decide-service": (w, p, b, n) => A.decideService(w, p, b.playerId, b.approve, n),
+  "resign-service": (w, p, _b, n) => A.resignService(w, p, n),
+  // crime and justice
+  crime: (w, p, b, n) => A.commit(w, p, b.kind, b.target, n),
+  "report-crime": (w, p, b, n) => A.reportCrime(w, p, b.crimeId, n),
+  "investigate-start": (w, p, b, n) => A.investigateStart(w, p, b.crimeId, n),
+  "investigate-answer": (w, p, b, n) => A.investigateAnswer(w, p, b.id, b.answer, n),
+  "refer-case": (w, p, b, n) => A.referCase(w, p, b.crimeId, n),
+  "vote-charge": (w, p, b, n) => A.voteCharge(w, p, b.caseId, b.vote, n),
+  "vote-verdict": (w, p, b, n) => A.voteVerdict(w, p, b.caseId, b.verdict, b.days, n),
 };
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -99,12 +115,14 @@ const FILES: Record<string, [string, string]> = {
   "/index.html": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/i18n.js": ["i18n.js", "text/javascript; charset=utf-8"],
+  "/i18n-gov.js": ["i18n-gov.js", "text/javascript; charset=utf-8"],
 };
 
 export async function startServer(opts: Options = {}): Promise<Running> {
   const clock = opts.clock ?? (() => Date.now());
   const store = new Store(opts.dbPath ?? ":memory:");
   const world: World = store.load() ?? createWorld(clock());
+  migrate(world);
   catchUp(world, clock());
   store.save(world);
   const adminKey = opts.adminKey ?? process.env.ADMIN_KEY ?? "";
@@ -146,6 +164,13 @@ export async function startServer(opts: Options = {}): Promise<Running> {
 
       if (method === "GET" && path === "/api/world") return json(res, 200, worldView(world, now));
       if (method === "GET" && path === "/api/catalogue") return json(res, 200, catalogueView(world));
+      if (method === "GET" && path === "/api/gov") return json(res, 200, govView(world, token ? me() : null, now));
+      if (method === "GET" && path === "/api/justice") return json(res, 200, justiceView(world, me(), now));
+      if (method === "GET" && path === "/api/here") {
+        const p = me();
+        const here = p.ageBand === "adult" ? world.players.filter((x) => x.id !== p.id && x.ageBand === "adult" && x.place === p.place && !x.travel).map((x) => ({ id: x.id, name: x.name })) : [];
+        return json(res, 200, here);
+      }
       if (method === "GET" && path === "/api/leaderboard") return json(res, 200, leaderboard(world));
       if (method === "GET" && path === "/api/businesses") {
         const type = url.searchParams.get("type");

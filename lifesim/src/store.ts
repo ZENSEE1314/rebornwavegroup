@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./world.ts";
 import type { World } from "./types.ts";
 
 // The whole world is saved as one snapshot. Fine for a first version and a few hundred players;
@@ -11,7 +12,7 @@ export class Store {
   }
   load(): World | null {
     const row = this.db.prepare("select json from snapshot where id = 1").get() as { json: string } | undefined;
-    return row ? (JSON.parse(row.json) as World) : null;
+    return row ? migrate(JSON.parse(row.json) as World) : null;
   }
   save(world: World): void {
     this.db

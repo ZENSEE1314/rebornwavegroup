@@ -110,6 +110,20 @@ export interface Settings {
   work: { wageMin: number; wageMax: number; puzzleBonusPct: number; puzzlePenaltyPct: number; unpaidQuit: number };
   market: { priceSens: number; distSens: number; repSens: number; perStaffCustomers: number; adminBatches: number };
   shopMargin: number; // admin-run buyback of raw goods vs wholesale
+  gov: {
+    termDays: number; nominationDays: number; votingDays: number; firstElectionAfter: number; maxTerms: number;
+    voterTeens: number; // 1 = teens may vote
+    minRepCandidate: number; taxCooldown: number; activeWindowDays: number;
+    limits: { maxIncomePct: number; maxSalesPct: number; maxPropertyPct: number; maxPatrol: number; maxSalary: Record<string, number> };
+    caps: Record<string, number>; // most players per public role
+  };
+  crime: {
+    pickpocketPct: number; pickpocketCap: number; robShopPct: number; robShopCap: number; adminShopLoot: number; embezzleCap: number;
+    success: Record<string, number>; staffPenalty: number; evidence: Record<string, number>;
+    autoCapPolice: number; autoCapNpc: number; referMin: number; chargeMin: number; convictMin: number;
+    statuteDays: number; voteDays: number; discoverPct: number; investigateGain: number; investigateFail: number;
+    penal: Record<string, { min: number; max: number; fine: number }>;
+  };
 }
 
 export interface StaffMember {
@@ -209,6 +223,68 @@ export interface Player {
   createdAt: number;
   lastTickApplied: number;
   log: { tick: number; text: string }[];
+  crimeTick: number;
+  lastConvictionDay: number;
+  invPuzzle: { id: string; crimeId: string; answer: string; expiresAt: number } | null;
+}
+
+export type Office = "president" | "finance" | "justice" | "interior";
+export type Role = "police" | "prosecutor" | "judge";
+export interface OfficeSeat { holder: string | null; since: number; terms: number }
+export interface Election {
+  ns: number; // nomination opens
+  vs: number; // voting opens
+  ve: number; // term of the winners starts
+  tallied: boolean;
+  candidates: { office: Office; playerId: string; voters: string[] }[];
+  voted: Record<string, Office[]>;
+}
+export interface Service { playerId: string; role: Role; status: "pending" | "active"; since: number }
+export interface Gov {
+  treasury: number;
+  collected: number; // all tax and fines ever received
+  offices: Record<Office, OfficeSeat>;
+  termEnd: number;
+  election: Election;
+  salary: Record<Office | Role, number>;
+  patrol: number; // daily spending on NPC patrols
+  patrolPaid: number; // what was really spent yesterday
+  services: Service[];
+  taxChangedDay: number;
+  news: { day: number; key: string; args: string[] }[];
+}
+
+export type CrimeKind = "pickpocket" | "rob_shop" | "embezzle";
+export interface Crime {
+  id: string;
+  kind: CrimeKind;
+  perpId: string;
+  victimKind: "player" | "business" | "gov";
+  victimId: string | null;
+  amount: number;
+  day: number;
+  place: string;
+  evidence: number; // 0-100
+  reported: boolean;
+  caught: boolean; // caught in the act
+  status: "open" | "referred" | "closed";
+  outcome: "none" | "convicted" | "acquitted" | "dropped" | "unsolved";
+  caseId: string | null;
+  investigators: Record<string, number>; // officer id -> last day investigated
+}
+export interface Case {
+  id: string;
+  crimeId: string;
+  accusedId: string;
+  stage: "charging" | "trial" | "closed";
+  panel: string[]; // player prosecutors / judges on this stage
+  npcSeats: number;
+  votes: Record<string, string>;
+  days: Record<string, number>;
+  deadline: number;
+  opened: number;
+  result: "guilty" | "not_guilty" | "dropped" | null;
+  sentence: number;
 }
 
 export interface World {
@@ -225,4 +301,7 @@ export interface World {
   stats: { npcSales: number; tickCount: number };
   nextId: number;
   prices: Record<string, { wholesale: number; ref: number; min: number; max: number }>; // admin price overrides
+  gov: Gov;
+  crimes: Crime[];
+  cases: Case[];
 }

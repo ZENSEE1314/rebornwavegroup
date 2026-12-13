@@ -1,7 +1,9 @@
 import { T } from "./i18n.js";
+import { extend } from "./i18n-gov.js";
+extend(T);
 
 const $ = (sel) => document.querySelector(sel);
-const S = { lang: localStorage.getItem("ls.lang") || "en", token: localStorage.getItem("ls.token") || "", tab: "home", me: null, world: null, cat: null, shops: [], board: null, adminKey: "", admin: null, puzzle: null, gotMe: 0 };
+const S = { lang: localStorage.getItem("ls.lang") || "en", token: localStorage.getItem("ls.token") || "", tab: "home", me: null, world: null, cat: null, shops: [], board: null, adminKey: "", admin: null, puzzle: null, gotMe: 0, gov: null, just: null, here: [], iv: null };
 const L = () => T[S.lang] || T.en;
 const fmt = (s, v = {}) => String(s).replace(/\{(\w+)\}/g, (_, k) => (v[k] ?? ""));
 const money = (n) => "$" + Number(n).toLocaleString(S.lang === "id" ? "id-ID" : "en-US", { maximumFractionDigits: 2 });
@@ -62,6 +64,8 @@ async function refresh() {
     S.world = world; S.me = me; S.gotMe = Date.now();
     if (!S.cat) S.cat = await api("/api/catalogue");
     if (S.token) await refreshShops();
+    if (S.token && S.tab === "gov") await loadGov();
+    if (S.token && S.tab === "justice") await loadJustice();
   } catch (e) {
     if (e.error === "err.login") { S.token = ""; localStorage.removeItem("ls.token"); }
   }
@@ -77,7 +81,14 @@ const placeName = (id) => nm(S.cat.places.find((p) => p.id === id)?.names);
 const bizTitle = (b) => (b.adminRun ? nm(typeOf(b.type).names) + " · " + b.name.replace(/^.*?(\d+)$/, "#$1") : b.name + " — " + nm(typeOf(b.type).names));
 const careerName = (id) => nm(S.cat.careers.find((c) => c.id === id)?.names);
 const bar = (v, max = 100) => h("div", { class: "bar" + (v < max * 0.25 ? " low" : "") }, h("i", { style: `width:${Math.max(0, Math.min(100, (v / max) * 100))}%` }));
-const eventText = (e) => { const [k, arg] = e.text.split(":"); return fmt(L().ev[k] || k, { n: arg }); };
+const rname = (x) => (L().g.role[x] || L().g.off[x] || x);
+const eventText = (e) => {
+  const i = e.text.indexOf(":");
+  const k = i < 0 ? e.text : e.text.slice(0, i);
+  const args = i < 0 ? [] : e.text.slice(i + 1).split("|");
+  return fmt(L().ev[k] || k, { n: args[0], a: /^[a-z_]+$/.test(args[0] || "") ? rname(args[0]) : args[0], b: /^[a-z_]+$/.test(args[1] || "") ? rname(args[1]) : args[1] });
+};
+const newsText = (n) => fmt(L().g.news[n.key] || n.key, Object.fromEntries(n.args.map((x, i) => [i, /^[a-z]+$/.test(x) && (L().g.off[x] || L().g.crime[x] || L().g.role[x]) ? (L().g.off[x] || L().g.crime[x] || L().g.role[x]) : x])));
 const msFmt = (ms) => { const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000); return `${m}:${String(s).padStart(2, "0")}`; };
 
 // ---------- views ----------
@@ -270,7 +281,84 @@ function adminView() {
     S.admin && h("div", { class: "card" }, h("pre", { class: "mute", style: "white-space:pre-wrap;margin:0" }, JSON.stringify(S.admin.settings, null, 1))));
 }
 
-const TABS = ["home", "map", "shops", "work", "business", "law", "ranking", "admin"];
+async function loadGov() { try { S.gov = await api("/api/gov"); } catch { /* not ready */ } }
+async function loadJustice() {
+  try { [S.just, S.here] = await Promise.all([api("/api/justice"), api("/api/here")]); } catch { /* not ready */ }
+}
+const ofc = (o) => L().g.off[o];
+
+function govView() {
+  const t = L(), g = S.gov, me = S.me;
+  if (!g) return h("p", { class: "mute" }, "…");
+  const mine = new Set(g.myOffices);
+  const e = g.election;
+  const num = (v, set) => h("input", { class: "n", type: "number", step: "0.1", value: v, oninput: (ev) => set(Number(ev.target.value)) });
+  let tax = { ...g.tax }, bud = { ...g.budget.salary }, patrol = g.budget.patrol;
+  const doAct = async (n, b) => { const r = await act(n, b); await loadGov(); render(); return r; };
+  return h("div", { class: "grid" },
+    h("div", { class: "card" }, h("h3", {}, t.g.treasury), h("div", { class: "puz" }, money(g.treasury)), h("div", { class: "mute" }, `${t.g.collected}: ${money(g.collected)}`),
+      g.daysToTermEnd !== null && h("div", { class: "mute" }, `${t.g.term} ${g.daysToTermEnd} ${t.g.days}`), !g.isAdult && h("p", { class: "tag w" }, t.g.adultOnly)),
+    h("div", { class: "card" }, h("h3", {}, t.g.powers), h("table", {}, ...g.offices.map((o) => h("tr", {}, h("td", {}, h("b", {}, ofc(o.office))),
+      h("td", {}, o.holder ? o.holder.name : h("span", { class: "mute" }, t.g.vacant)), h("td", { class: "mute" }, t.g.pw[o.office])))),
+      g.myOffices.length ? h("p", { class: "tag ok" }, `${t.g.hold}: ${g.myOffices.map(ofc).join(", ")}`) : null),
+    h("div", { class: "card" }, h("h3", {}, `${t.g.election} — ${t.g.phase[e.phase]}`),
+      e.phase === "idle" && h("div", { class: "mute" }, `${t.g.nextNomination} ${e.daysToNomination} ${t.g.days}`),
+      e.phase !== "idle" && h("div", { class: "mute" }, `${e.daysLeft} ${t.g.daysLeft}`),
+      e.phase === "nomination" && g.isAdult && h("div", { class: "row" }, ...["president", "finance", "justice", "interior"].map((o) => h("button", { class: "btn alt", onclick: () => doAct("stand", { office: o }) }, `${t.g.stand}: ${ofc(o)}`))),
+      ...["president", "finance", "justice", "interior"].map((o) => { const cs = e.candidates.filter((c) => c.office === o);
+        return h("div", {}, h("h4", {}, ofc(o)), cs.length ? h("table", {}, ...cs.map((c) => h("tr", {}, h("td", {}, c.name), h("td", {}, e.phase === "voting" && g.canVote ? (e.myVoted.includes(o) ? h("span", { class: "tag ok" }, t.g.voted) : h("button", { class: "btn", onclick: () => doAct("vote", { office: o, candidate: c.playerId }) }, t.g.vote)) : null)))) : h("div", { class: "mute" }, t.g.noCandidates)); })),
+    h("div", { class: "card" }, h("h3", {}, t.g.tax), h("div", { class: "mute" }, `${t.g.limits}: ${g.limits.maxIncomePct}% / ${g.limits.maxSalesPct}% / ${g.limits.maxPropertyPct}%`),
+      mine.has("president") ? h("div", {}, h("div", { class: "row" }, h("span", {}, t.g.income), num(tax.incomePct, (v) => (tax.incomePct = v)), h("span", {}, t.g.sales), num(tax.salesPct, (v) => (tax.salesPct = v)), h("span", {}, t.g.property), num(tax.propertyPct, (v) => (tax.propertyPct = v))),
+        h("button", { class: "btn", onclick: () => doAct("set-tax", tax) }, t.g.setTax)) : h("div", {}, `${t.g.income} ${g.tax.incomePct} · ${t.g.sales} ${g.tax.salesPct} · ${t.g.property} ${g.tax.propertyPct}`)),
+    h("div", { class: "card" }, h("h3", {}, t.g.budget),
+      mine.has("finance") ? h("div", {}, ...Object.keys(g.budget.salary).map((r) => h("div", { class: "row" }, h("span", { style: "width:140px" }, rname(r)), num(bud[r], (v) => (bud[r] = v)))),
+        h("div", { class: "row" }, h("span", { style: "width:140px" }, t.g.patrol), num(patrol, (v) => (patrol = v))),
+        h("button", { class: "btn", onclick: () => doAct("set-budget", { salary: bud, patrol }) }, t.g.setBudget))
+        : h("table", {}, ...Object.entries(g.budget.salary).map(([r, v]) => h("tr", {}, h("td", {}, rname(r)), h("td", {}, money(v)))), h("tr", {}, h("td", {}, t.g.patrol), h("td", {}, money(g.budget.patrol))))),
+    h("div", { class: "card" }, h("h3", {}, t.g.roles),
+      g.myService ? h("p", {}, `${t.g.youServe}: `, h("b", {}, rname(g.myService.role)), " ", g.myService.status === "pending" ? h("span", { class: "tag w" }, t.g.pending) : null, " ", h("button", { class: "btn alt", onclick: () => doAct("resign-service", {}) }, t.g.resign)) : null,
+      h("table", {}, ...g.roles.map((r) => h("tr", {}, h("td", {}, rname(r.role)), h("td", { class: "mute" }, `${r.active}/${r.cap} ${t.g.cap}`),
+        h("td", {}, g.isAdult && !g.myService ? h("button", { class: "btn", onclick: () => doAct("apply-service", { role: r.role }) }, t.g.apply) : null)))),
+      g.pending.length ? h("div", {}, h("h4", {}, t.g.applications), ...g.pending.map((a) => h("div", { class: "row" }, `${a.name} — ${rname(a.role)}`,
+        h("button", { class: "btn", onclick: () => doAct("decide-service", { playerId: a.playerId, approve: true }) }, t.g.approve), h("button", { class: "btn bad", onclick: () => doAct("decide-service", { playerId: a.playerId, approve: false }) }, t.g.reject)))) : null),
+    h("div", { class: "card" }, h("h3", {}, t.g.newsTitle), ...g.news.slice(0, 15).map((n) => h("div", { class: "mute" }, `· ${t.day} ${n.day}: ${newsText(n)}`))));
+}
+
+function justiceView() {
+  const t = L(), j = S.just, me = S.me;
+  if (!j) return h("p", { class: "mute" }, "…");
+  const cname = (k) => t.g.crime[k];
+  const doAct = async (n, b) => { const r = await act(n, b); await loadJustice(); render(); return r; };
+  let kind = "pickpocket", target = "";
+  const shopsHere = S.shops.filter((b) => b.place === me.place && b.owner?.id !== me.id);
+  const evbar = (v) => h("div", { class: "bar", title: String(v) }, h("i", { style: `width:${v}%` }));
+  const iv = S.iv;
+  return h("div", { class: "grid" },
+    h("div", { class: "card" }, h("h3", {}, t.j.crimeTitle), h("p", { class: "mute" }, t.j.crimeWarn),
+      me.ageBand !== "adult" ? h("p", { class: "tag w" }, t.g.adultOnly) : h("div", {},
+        h("div", { class: "row" }, h("select", { onchange: (e) => { kind = e.target.value; render(); } }, ...["pickpocket", "rob_shop", "embezzle"].map((k) => h("option", { value: k, selected: k === kind }, cname(k)))),
+          h("select", { onchange: (e) => (target = e.target.value) }, h("option", { value: "" }, "—"), ...S.here.map((x) => h("option", { value: x.id }, `${t.j.pick}: ${x.name}`)), ...shopsHere.map((b) => h("option", { value: b.id }, `${t.j.pickShop}: ${b.name}`))),
+          h("button", { class: "btn bad", disabled: !j.canCommit, onclick: async () => { const k = kind === "embezzle" ? "embezzle" : kind; const r = await doAct("crime", { kind: k, target: target || undefined }); if (r) toast(r.result.caught ? t.j.caught : fmt(t.j.success, [money(r.result.amount)])); } }, t.j.commit)))),
+    h("div", { class: "card" }, h("h3", {}, t.j.youDid), j.mine.length ? h("table", {}, ...j.mine.map((c) => h("tr", {}, h("td", {}, cname(c.kind)), h("td", { class: "mute" }, `${t.day} ${c.day}`), h("td", {}, c.caught ? "🚨" : money(c.amount)), h("td", { class: "mute" }, t.g.outcome[c.outcome] || t.g.stage[c.status])))) : h("p", { class: "mute" }, t.j.none),
+      h("h3", { style: "margin-top:10px" }, t.j.victim), j.victim.length ? h("table", {}, ...j.victim.map((c) => h("tr", {}, h("td", {}, cname(c.kind)), h("td", {}, money(c.amount)), h("td", {}, c.reported ? h("span", { class: "tag ok" }, t.j.reported) : h("button", { class: "btn alt", onclick: () => doAct("report-crime", { crimeId: c.id }) }, t.j.report)), h("td", { class: "mute" }, t.g.outcome[c.outcome] || t.g.stage[c.status])))) : h("p", { class: "mute" }, t.j.none)),
+    j.role?.role === "police" && j.role.status === "active" ? h("div", { class: "card" }, h("h3", {}, t.j.policeWork), h("p", { class: "mute" }, t.pzi),
+      iv ? h("div", {}, h("div", { class: "puz" }, iv.prompt.split(":")[1].split(",").join("  ") + "  ?"), (() => { let a = ""; return h("div", { class: "row" }, h("input", { placeholder: t.answer, oninput: (e) => (a = e.target.value) }),
+        h("button", { class: "btn", onclick: async () => { const r = await doAct("investigate-answer", { id: iv.id, answer: a }); S.iv = null; if (r) toast(r.result === "found" ? t.j.found : t.j.little); await loadJustice(); render(); } }, t.send)); })()) : null,
+      j.police.length ? h("table", {}, ...j.police.map((c) => h("tr", {}, h("td", {}, cname(c.kind), h("div", { class: "mute" }, `${placeName(c.place)} · ${t.day} ${c.day}`)), h("td", { style: "width:90px" }, evbar(c.evidence)),
+        h("td", {}, h("div", { class: "row" }, h("button", { class: "btn alt", disabled: c.doneToday || !!iv, onclick: async () => { const r = await act("investigate-start", { crimeId: c.id }); if (r) { S.iv = { id: r.result.id, prompt: r.result.prompt }; render(); } } }, c.doneToday ? t.j.done : t.j.investigate),
+          h("button", { class: "btn", disabled: !c.canRefer, onclick: () => doAct("refer-case", { crimeId: c.id }) }, t.j.refer)))))) : h("p", { class: "mute" }, t.j.none)) : null,
+    j.charging.length ? h("div", { class: "card" }, h("h3", {}, t.j.prosecutorWork), ...j.charging.map((c) => h("div", {}, h("div", {}, h("b", {}, c.accused), ` — ${cname(c.kind)} · ${t.j.evidence}`), evbar(c.evidence),
+      h("div", { class: "mute" }, `${c.voted}/${c.seats} ${t.j.votes} · ${c.daysLeft} ${t.g.daysLeft}`), h("div", { class: "row" }, h("button", { class: "btn bad", onclick: () => doAct("vote-charge", { caseId: c.id, vote: "charge" }) }, t.j.charge), h("button", { class: "btn alt", onclick: () => doAct("vote-charge", { caseId: c.id, vote: "drop" }) }, t.j.drop))))) : null,
+    j.trials.length ? h("div", { class: "card" }, h("h3", {}, t.j.judgeWork), ...j.trials.map((c) => { let days = c.penal.min; return h("div", {}, h("div", {}, h("b", {}, c.accused), ` — ${cname(c.kind)} · ${t.j.evidence}`), evbar(c.evidence),
+      h("div", { class: "mute" }, `${t.j.sentenceRange}: ${c.penal.min}–${c.penal.max} · ${c.voted}/${c.seats} ${t.j.votes} · ${c.daysLeft} ${t.g.daysLeft}`),
+      h("div", { class: "row" }, h("input", { class: "n", type: "number", min: c.penal.min, max: c.penal.max, value: days, oninput: (e) => (days = Number(e.target.value)) }),
+        h("button", { class: "btn bad", onclick: () => doAct("vote-verdict", { caseId: c.id, verdict: "guilty", days }) }, t.j.guilty), h("button", { class: "btn alt", onclick: () => doAct("vote-verdict", { caseId: c.id, verdict: "not_guilty" }) }, t.j.notGuilty))); })) : null,
+    !j.role && me.ageBand === "adult" ? h("div", { class: "card" }, h("p", { class: "mute" }, t.j.join)) : null,
+    h("div", { class: "card" }, h("h3", {}, t.j.recent), j.recent.length ? h("table", {}, ...j.recent.map((r) => h("tr", {}, h("td", {}, r.accused), h("td", {}, cname(r.kind)), h("td", {}, r.result === "guilty" ? `${t.j.resultGuilty} · ${r.sentence} ${t.g.days}` : t.j.resultNot)))) : h("p", { class: "mute" }, t.j.none),
+      h("h4", {}, t.j.rules), h("div", { class: "mute" }, `${t.j.evidence}: ${j.rules.referMin} → ${j.rules.chargeMin} → ${j.rules.convictMin}`)));
+}
+
+const TABS = ["home", "map", "shops", "work", "business", "gov", "justice", "law", "ranking", "admin"];
 function render() {
   const app = $("#app");
   const scroll = window.scrollY;
@@ -278,9 +366,9 @@ function render() {
   document.documentElement.lang = S.lang;
   if (!S.token || !S.me || !S.cat) { app.append(loginView()); return; }
   const t = L();
-  const views = { home: homeView, map: mapView, shops: shopsView, work: workView, business: bizView, law: lawView, ranking: rankView, admin: adminView };
+  const views = { home: homeView, map: mapView, shops: shopsView, work: workView, business: bizView, gov: govView, justice: justiceView, law: lawView, ranking: rankView, admin: adminView };
   app.append(header(),
-    h("nav", {}, ...TABS.map((k) => h("button", { class: S.tab === k ? "on" : "", onclick: async () => { S.tab = k; if (k === "ranking") S.board = await api("/api/leaderboard"); render(); } }, t[k] + (k === "law" && S.me.bills.length ? " ●" : "")))),
+    h("nav", {}, ...TABS.map((k) => h("button", { class: S.tab === k ? "on" : "", onclick: async () => { S.tab = k; if (k === "ranking") S.board = await api("/api/leaderboard"); if (k === "gov") await loadGov(); if (k === "justice") await loadJustice(); render(); } }, t[k] + (k === "law" && S.me.bills.length ? " ●" : "")))),
     h("main", {}, S.me.jail && S.tab !== "law" ? h("div", { class: "card", style: "border-color:var(--bad)" }, `${t.jail}: ${S.me.jail.daysLeft} ${t.daysLeft}`) : null, views[S.tab]()));
   window.scrollTo(0, scroll);
 }

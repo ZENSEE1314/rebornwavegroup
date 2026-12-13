@@ -258,6 +258,23 @@ export function defaultSettings(): Settings {
     work: { wageMin: 0.5, wageMax: 2.5, puzzleBonusPct: 10, puzzlePenaltyPct: 15, unpaidQuit: 3 },
     market: { priceSens: 3, distSens: 0.04, repSens: 0.5, perStaffCustomers: 60, adminBatches: 40 },
     shopMargin: 0.9,
+    gov: {
+      termDays: 30, nominationDays: 3, votingDays: 3, firstElectionAfter: 5, maxTerms: 2, voterTeens: 1,
+      minRepCandidate: 40, taxCooldown: 3, activeWindowDays: 3,
+      limits: {
+        maxIncomePct: 20, maxSalesPct: 15, maxPropertyPct: 3, maxPatrol: 300,
+        maxSalary: { president: 150, finance: 100, justice: 100, interior: 100, police: 60, prosecutor: 70, judge: 80 },
+      },
+      caps: { police: 20, prosecutor: 9, judge: 9 },
+    },
+    crime: {
+      pickpocketPct: 5, pickpocketCap: 200, robShopPct: 20, robShopCap: 1000, adminShopLoot: 150, embezzleCap: 500,
+      success: { pickpocket: 0.55, rob_shop: 0.5, embezzle: 0.7 }, staffPenalty: 0.25,
+      evidence: { pickpocket: 25, rob_shop: 40, embezzle: 20 },
+      autoCapPolice: 45, autoCapNpc: 65, referMin: 30, chargeMin: 50, convictMin: 60,
+      statuteDays: 10, voteDays: 4, discoverPct: 8, investigateGain: 20, investigateFail: 5,
+      penal: { pickpocket: { min: 1, max: 3, fine: 2 }, rob_shop: { min: 2, max: 6, fine: 2 }, embezzle: { min: 3, max: 10, fine: 3 } },
+    },
   };
 }
 

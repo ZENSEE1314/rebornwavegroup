@@ -4,6 +4,7 @@ import { isJailed } from "./engine/actions.ts";
 import { netWorth } from "./engine/tick.ts";
 import { congestion } from "./engine/travel.ts";
 import { HOUR_MS, dayOf, isAdminRun, isOpen, offers, ownerWorking, presentStaff, unitPrice } from "./world.ts";
+import { OFFICES, ROLES, activeRoleHolders, electionPhase, serviceOf } from "./engine/gov.ts";
 import type { Business, Player, World } from "./types.ts";
 
 export function catalogueView(world: World) {
@@ -99,5 +100,54 @@ export function leaderboard(world: World) {
   return {
     richest: [...rows].sort((a, b) => b.netWorth - a.netWorth).slice(0, 20),
     reputation: [...rows].sort((a, b) => b.reputation - a.reputation).slice(0, 20),
+  };
+}
+
+const nameOf = (world: World, id: string | null): string | null => (id ? world.players.find((p) => p.id === id)?.name ?? "?" : null);
+
+export function govView(world: World, p: Player | null, now: number) {
+  const day = dayOf(now), g = world.gov, e = g.election, s = world.settings.gov;
+  const phase = electionPhase(e, day);
+  const mySvc = p ? serviceOf(world, p) : undefined;
+  const myOffices = p ? OFFICES.filter((o) => g.offices[o].holder === p.id) : [];
+  const authority = (r: string) => (r === "police" ? "interior" : "justice");
+  const pending = p ? g.services.filter((x) => x.status === "pending" && myOffices.includes(authority(x.role) as never)).map((x) => ({ playerId: x.playerId, name: nameOf(world, x.playerId), role: x.role })) : [];
+  return {
+    day, treasury: g.treasury, collected: g.collected, termEnd: g.termEnd, daysToTermEnd: g.termEnd ? Math.max(0, g.termEnd - day) : null,
+    offices: OFFICES.map((o) => ({ office: o, holder: g.offices[o].holder ? { id: g.offices[o].holder, name: nameOf(world, g.offices[o].holder) } : null, terms: g.offices[o].terms })),
+    election: {
+      phase, ns: e.ns, vs: e.vs, ve: e.ve, daysToNomination: Math.max(0, e.ns - day), daysLeft: phase === "nomination" ? e.vs - day : phase === "voting" ? e.ve - day : 0,
+      candidates: e.candidates.map((c) => ({ office: c.office, playerId: c.playerId, name: nameOf(world, c.playerId) })),
+      myVoted: p ? e.voted[p.id] ?? [] : [],
+    },
+    tax: world.settings.tax, limits: s.limits, budget: { salary: g.salary, patrol: g.patrol, patrolPaid: g.patrolPaid },
+    roles: ROLES.map((r) => ({ role: r, active: g.services.filter((x) => x.role === r && x.status === "active").length, working: activeRoleHolders(world, r, day).length, cap: s.caps[r] })),
+    myService: mySvc ?? null, myOffices, pending,
+    canVote: !!p && (p.ageBand === "adult" || (p.ageBand === "teen" && s.voterTeens === 1)),
+    isAdult: !!p && p.ageBand === "adult",
+    news: g.news.slice(-30).reverse(),
+  };
+}
+
+export function justiceView(world: World, p: Player, now: number) {
+  const day = dayOf(now), c = world.settings.crime;
+  const svc = serviceOf(world, p);
+  const police = svc?.role === "police" && svc.status === "active";
+  const kindOf = (id: string) => world.crimes.find((x) => x.id === id);
+  const ownsBiz = (bizId: string | null) => world.businesses.find((b) => b.id === bizId)?.ownerId === p.id;
+  const caseRow = (cs: (typeof world.cases)[number]) => {
+    const cr = kindOf(cs.crimeId)!;
+    return { id: cs.id, kind: cr.kind, accused: nameOf(world, cs.accusedId), evidence: cr.evidence, deadline: cs.deadline, daysLeft: Math.max(0, cs.deadline - day), voted: Object.keys(cs.votes).length, seats: cs.panel.length + cs.npcSeats, amount: cr.amount, penal: c.penal[cr.kind] };
+  };
+  return {
+    day, rules: { referMin: c.referMin, chargeMin: c.chargeMin, convictMin: c.convictMin, statuteDays: c.statuteDays, penal: c.penal, voteDays: c.voteDays },
+    canCommit: p.ageBand === "adult" && p.crimeTick !== day,
+    mine: world.crimes.filter((x) => x.perpId === p.id).slice(-15).reverse().map((x) => ({ id: x.id, kind: x.kind, day: x.day, amount: x.amount, caught: x.caught, status: x.status, outcome: x.outcome })),
+    victim: world.crimes.filter((x) => x.victimId === p.id || (x.victimKind === "business" && ownsBiz(x.victimId))).slice(-15).reverse().map((x) => ({ id: x.id, kind: x.kind, day: x.day, amount: x.amount, reported: x.reported, status: x.status, outcome: x.outcome })),
+    police: police ? world.crimes.filter((x) => x.status === "open" && x.reported && x.perpId !== p.id).slice(-30).reverse().map((x) => ({ id: x.id, kind: x.kind, day: x.day, place: x.place, evidence: x.evidence, doneToday: x.investigators[p.id] === day, canRefer: x.evidence >= c.referMin })) : [],
+    role: svc ?? null,
+    charging: world.cases.filter((x) => x.stage === "charging" && x.panel.includes(p.id) && !x.votes[p.id]).map(caseRow),
+    trials: world.cases.filter((x) => x.stage === "trial" && x.panel.includes(p.id) && !x.votes[p.id]).map(caseRow),
+    recent: world.cases.filter((x) => x.stage === "closed" && x.result && x.result !== "dropped").slice(-12).reverse().map((x) => ({ kind: kindOf(x.crimeId)?.kind, accused: nameOf(world, x.accusedId), result: x.result, sentence: x.sentence })),
   };
 }

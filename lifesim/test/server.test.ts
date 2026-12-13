@@ -70,6 +70,29 @@ test("http: register, play, error codes, admin key, and the page is served", asy
   }
 });
 
+test("http: government and justice endpoints, public roles and crime refused for teens", async () => {
+  const now = T0 + 5_000;
+  const run = await startServer({ port: 0, adminKey: "k", clock: () => now, tickCheckMs: 3_600_000 });
+  try {
+    const gov = (await call(run.port, "/api/gov")).json;
+    assert.equal(gov.offices.length, 4);
+    assert.equal(gov.election.phase, "idle");
+    const adult = (await call(run.port, "/api/register", { body: { name: "Ada", ageBand: "adult" } })).json.token;
+    const teen = (await call(run.port, "/api/register", { body: { name: "Teo", ageBand: "teen" } })).json.token;
+    assert.equal((await call(run.port, "/api/justice")).json.error, "err.login");
+    assert.equal((await call(run.port, "/api/do/stand", { body: { office: "president" }, token: adult })).json.error, "err.notNomination");
+    assert.equal((await call(run.port, "/api/do/crime", { body: { kind: "pickpocket", target: "x" }, token: teen })).json.error, "err.adultOnly");
+    assert.equal((await call(run.port, "/api/do/apply-service", { body: { role: "police" }, token: teen })).json.error, "err.adultOnly");
+    const ok = await call(run.port, "/api/do/apply-service", { body: { role: "police" }, token: adult });
+    assert.equal(ok.status, 200); // no minister yet: the caretaker government accepts
+    const j = (await call(run.port, "/api/justice", { token: adult })).json;
+    assert.equal(j.role.role, "police");
+    assert.deepEqual((await call(run.port, "/api/here", { token: teen })).json, []);
+  } finally {
+    await run.close();
+  }
+});
+
 test("http: admin API is off when no key is set", async () => {
   const run = await startServer({ port: 0, adminKey: "", clock: () => T0, tickCheckMs: 3_600_000 });
   try {

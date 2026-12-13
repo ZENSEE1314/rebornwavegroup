@@ -1,9 +1,11 @@
 import { BUSINESS_TYPES, CAREERS, GOODS } from "../catalogue.ts";
 import {
-  burn, dayOf, isAdminRun, ledger, logLine, mint, offers, presentStaff, priceInfo, r2, unitPrice, topUpAdminStock,
+  burn, dayOf, isAdminRun, ledger, logLine, mint, offers, presentStaff, priceInfo, r2, unitPrice, topUpAdminStock, toGov,
 } from "../world.ts";
 import { allocate, integerize } from "./market.ts";
 import { issueBill, processBills } from "./law.ts";
+import { govDay } from "./gov.ts";
+import { justiceDay } from "./justice.ts";
 import { distanceTable, loadFromPaths, shortestPath, trip } from "./travel.ts";
 import type { Business, Mode, Player, World } from "../types.ts";
 
@@ -35,6 +37,8 @@ export function settleDay(world: World, day: number): void {
   businessCosts(world, day);
   commutesAndPay(world, day);
   playerDay(world, day);
+  govDay(world, day);
+  justiceDay(world, day);
   if (day > 0 && day % world.settings.ticksPerMonth === 0) issueMonthlyBills(world, day);
   world.tick = day;
   world.stats.tickCount++;
@@ -270,7 +274,7 @@ function commutesAndPay(world: World, day: number): void {
     }
     const tax = p.ageBand === "child" ? 0 : r2((gross * s.tax.incomePct) / 100);
     ledger(p, day, gross - tax, "wage", b.name);
-    if (tax > 0) burn(world, tax);
+    if (tax > 0) toGov(world, tax);
     if (shift === "win") p.reputation = Math.min(100, p.reputation + 1);
   }
 }

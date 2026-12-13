@@ -7,7 +7,9 @@ import {
 import { bail, isFrozen, payBill } from "./law.ts";
 import { STOCK_CAP, resetToAdmin } from "./tick.ts";
 import { trip } from "./travel.ts";
-import type { AgeBand, Business, Mode, Player, World } from "../types.ts";
+import * as G from "./gov.ts";
+import * as J from "./justice.ts";
+import type { AgeBand, Business, CrimeKind, Mode, Office, Player, Role, World } from "../types.ts";
 
 const clean = (s: unknown, lo: number, hi: number): string => {
   const v = typeof s === "string" ? s.trim().replace(/\s+/g, " ") : "";
@@ -57,6 +59,9 @@ export function register(world: World, nameRaw: unknown, band: unknown, now: num
     createdAt: now,
     lastTickApplied: dayOf(now) - 1,
     log: [],
+    crimeTick: -1,
+    lastConvictionDay: -999,
+    invPuzzle: null,
   };
   p.ledger.push({ tick: dayOf(now), amount: world.settings.startCash, reason: "start", balance: p.cash });
   world.players.push(p);
@@ -424,3 +429,24 @@ export function adminPrice(world: World, id: unknown, patch: unknown): void {
   if (next.min > next.max) fail("err.badSetting", { key: "min" });
   world.prices[key] = next;
 }
+
+// ---------------------------------------------------------------- government and justice
+
+const office = (o: unknown): Office => (G.OFFICES.includes(o as Office) ? (o as Office) : fail("err.badOffice"));
+const role = (r: unknown): Role => (G.ROLES.includes(r as Role) ? (r as Role) : fail("err.badRole"));
+
+export const standFor = (world: World, p: Player, o: unknown, now: number): void => G.standForOffice(world, p, office(o), ready(p, now));
+export const castVote = (world: World, p: Player, o: unknown, cand: unknown, now: number): void => G.castVote(world, p, office(o), String(cand), ready(p, now));
+export const setTax = (world: World, p: Player, vals: Record<string, unknown>, now: number): void => G.setTax(world, p, vals, ready(p, now));
+export const setBudget = (world: World, p: Player, vals: Record<string, unknown>, now: number): void => G.setBudget(world, p, vals as { salary?: Record<string, unknown>; patrol?: unknown }, ready(p, now));
+export const applyService = (world: World, p: Player, r: unknown, now: number): void => G.applyService(world, p, role(r), ready(p, now));
+export const decideService = (world: World, p: Player, who: unknown, approve: unknown, now: number): void => G.decideService(world, p, String(who), !!approve, ready(p, now));
+export const resignService = (world: World, p: Player, now: number): void => { ready(p, now); G.resignService(world, p); };
+export const commit = (world: World, p: Player, kind: unknown, target: unknown, now: number) =>
+  J.commitCrime(world, p, String(kind) as CrimeKind, target ? String(target) : undefined, ready(p, now));
+export const reportCrime = (world: World, p: Player, id: unknown, now: number): void => J.reportCrime(world, p, String(id), ready(p, now));
+export const investigateStart = (world: World, p: Player, id: unknown, now: number) => J.startInvestigation(world, p, String(id), now, ready(p, now));
+export const investigateAnswer = (world: World, p: Player, id: unknown, ans: unknown, now: number) => J.finishInvestigation(world, p, String(id), String(ans ?? ""), now, ready(p, now));
+export const referCase = (world: World, p: Player, id: unknown, now: number): void => J.referCase(world, p, String(id), ready(p, now));
+export const voteCharge = (world: World, p: Player, id: unknown, vote: unknown, now: number): void => J.voteCharge(world, p, String(id), String(vote), ready(p, now));
+export const voteVerdict = (world: World, p: Player, id: unknown, verdict: unknown, days: unknown, now: number): void => J.voteVerdict(world, p, String(id), String(verdict), days, ready(p, now));

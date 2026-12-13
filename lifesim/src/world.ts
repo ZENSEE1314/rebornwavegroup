@@ -1,5 +1,5 @@
 import { BUSINESS_TYPES, GOODS, PLACES, ROADS, SERVICES, defaultSettings } from "./catalogue.ts";
-import type { Business, Player, World } from "./types.ts";
+import type { Business, Gov, Office, Player, Role, World } from "./types.ts";
 
 export const HOUR_MS = 3_600_000;
 export const dayOf = (now: number): number => Math.floor(now / HOUR_MS);
@@ -24,7 +24,11 @@ export function createWorld(now: number): World {
     stats: { npcSales: 0, tickCount: 0 },
     nextId: 1,
     prices: {},
+    gov: undefined as unknown as Gov,
+    crimes: [],
+    cases: [],
   };
+  world.gov = newGov(world);
   // every business type starts admin-run: two shops of each type that people buy from,
   // one of each factory / mine so the supply chain exists from day one
   for (const type of Object.values(BUSINESS_TYPES)) {
@@ -43,6 +47,50 @@ export function topUpAdminStock(world: World): void {
     const level = type.kind === "producer" || type.kind === "processor" ? 3000 : 500;
     for (const g of type.sells ?? []) b.stock[g] = Math.max(b.stock[g] ?? 0, level);
   }
+}
+
+export function newGov(world: World): Gov {
+  const g = world.settings.gov;
+  const ns = world.tick + 1 + g.firstElectionAfter;
+  const seat = () => ({ holder: null, since: 0, terms: 0 });
+  const office: Record<Office, { holder: string | null; since: number; terms: number }> = { president: seat(), finance: seat(), justice: seat(), interior: seat() };
+  return {
+    treasury: 0, collected: 0, offices: office, termEnd: 0,
+    election: { ns, vs: ns + g.nominationDays, ve: ns + g.nominationDays + g.votingDays, tallied: false, candidates: [], voted: {} },
+    salary: { president: 100, finance: 70, justice: 70, interior: 70, police: 40, prosecutor: 45, judge: 50 } as Record<Office | Role, number>,
+    patrol: 0, patrolPaid: 0, services: [], taxChangedDay: -99, news: [],
+  };
+}
+
+// Tax and fines go to the government treasury (spent on the officials' pay and patrols).
+export function toGov(world: World, amount: number): void {
+  world.gov.treasury = r2(world.gov.treasury + amount);
+  world.gov.collected = r2(world.gov.collected + amount);
+}
+export function news(world: World, day: number, key: string, ...args: (string | number)[]): void {
+  world.gov.news.push({ day, key, args: args.map(String) });
+  if (world.gov.news.length > 80) world.gov.news.splice(0, world.gov.news.length - 80);
+}
+
+// Fill in anything a snapshot saved by an older version does not have yet.
+export function migrate(world: World): World {
+  const fill = (target: any, def: any): void => {
+    for (const [k, v] of Object.entries(def)) {
+      if (target[k] === undefined) target[k] = structuredClone(v);
+      else if (v && typeof v === "object" && !Array.isArray(v)) fill(target[k], v);
+    }
+  };
+  fill(world.settings, defaultSettings());
+  if (!world.gov) world.gov = newGov(world);
+  world.gov.patrolPaid ??= 0;
+  world.crimes ??= [];
+  world.cases ??= [];
+  for (const p of world.players) {
+    p.crimeTick ??= -1;
+    p.lastConvictionDay ??= -999;
+    p.invPuzzle ??= null;
+  }
+  return world;
 }
 
 export function newAdminBusiness(world: World, typeId: string, n: number): Business {
