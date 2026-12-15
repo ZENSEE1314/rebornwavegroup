@@ -30,7 +30,7 @@ async function fetchState(token: string): Promise<TvState | null> {
 function PictureCard({ token, image }: { token: string; image: TvImage }) {
   return (
     <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-[2vh] p-[3vw]" style={{ background: "rgba(0,0,0,.9)" }}>
-      <img src={`/api/tv/${token}/image/${image.id}`} alt="" style={{ maxWidth: "94vw", maxHeight: image.caption ? "78vh" : "94vh", objectFit: "contain" }} />
+      <img src={`/api/tv/${token}/image/${image.id}`} alt="" style={{ width: "94vw", height: image.caption ? "78vh" : "94vh", objectFit: "contain" }} />
       {image.caption && <p className="text-center text-white" style={{ fontSize: "3.6vw", fontWeight: 900, textShadow: "0 3px 10px rgba(0,0,0,.9)" }}>{image.caption}</p>}
     </div>
   );

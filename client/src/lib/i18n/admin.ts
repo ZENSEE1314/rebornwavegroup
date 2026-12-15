@@ -207,6 +207,7 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.tv.img.seconds': { en: "Stays for", zh: "显示时长", id: "Tampil selama" },
   'admin.tv.img.secondsOption': { en: "{n} seconds", zh: "{n} 秒", id: "{n} detik" },
   'admin.tv.img.forever': { en: "Until I take it off", zh: "直到我撤下", id: "Sampai saya turunkan" },
+  'admin.tv.img.notOpen': { en: "“{name}” is not open on any screen, so no picture and no gift can show on it. On the karaoke box: open the Reborn app, go to Admin › Lights & TV › TV, allow drawing over other apps, then press “Show “{name}” on this device”. (Or open the TV address in the TV's own browser.)", zh: "“{name}”没有在任何屏幕上打开，所以图片和礼物都无法显示。在点歌机上：打开 Reborn 应用，进入 管理 › 灯光和电视 › 电视，允许显示在其他应用上方，然后点“在本设备显示“{name}””。（或在电视自带的浏览器中打开电视地址。）", id: "“{name}” tidak terbuka di layar mana pun, jadi gambar dan hadiah tidak bisa tampil. Di mesin karaoke: buka aplikasi Reborn, masuk Admin › Lampu & TV › TV, izinkan tampil di atas aplikasi lain, lalu tekan “Tampilkan “{name}” di perangkat ini”. (Atau buka alamat TV di browser bawaan TV.)" },
   'admin.tv.img.target': { en: "Show on", zh: "显示在", id: "Tampilkan di" },
   'admin.tv.img.all': { en: "All TVs", zh: "所有电视", id: "Semua TV" },
   'admin.tv.img.show': { en: "Show on TV", zh: "在电视上显示", id: "Tampilkan di TV" },

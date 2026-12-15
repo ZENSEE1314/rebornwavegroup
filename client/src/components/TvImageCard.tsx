@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ImageUp, X } from "lucide-react";
 import { ImageUpload } from "@/components/ImageUpload";
 import { useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 
 interface Props { screens: Array<{ token: string; name: string; view: string }> }
+interface TvStatus { token: string; name: string; online?: number }
 
 const UNTIL_REMOVED = 0; // the picture stays on until the admin takes it off
 const SECONDS = [5, 10, 20, 30, 60, UNTIL_REMOVED];
 const DEFAULT_SECONDS = 10;
 const NOTICE_MS = 6000;
+const STATUS_EVERY_MS = 8000;
 const PICTURE_WIDTH = 1280; // a poster this wide is sharp on a TV and still only ~150 KB
 const PICTURE_QUALITY = 0.8;
 const ALL_TVS = "all";
@@ -27,6 +29,18 @@ export default function TvImageCard({ screens }: Props) {
   const [isBusy, setIsBusy] = useState(false);
   const [notice, setNotice] = useState<{ isError: boolean; text: string } | null>(null);
   const saved = screens.filter((screen) => screen.token);
+  const [status, setStatus] = useState<TvStatus[]>([]);
+
+  // Which TVs have their page open right now: a picture (or a gift) can only show on a TV whose page is open.
+  const loadStatus = async () => {
+    try { setStatus((await (await apiRequest("GET", "/api/reborn/admin/tv")).json()).screens ?? []); } catch { /* the notice on pressing Show says what went wrong */ }
+  };
+  useEffect(() => {
+    void loadStatus();
+    const timer = window.setInterval(() => void loadStatus(), STATUS_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  const closedTvs = status.filter((tv) => tv.token && !tv.online);
 
   const say = (text: string, isError = false) => {
     setNotice({ isError, text });
@@ -37,6 +51,7 @@ export default function TvImageCard({ screens }: Props) {
     setIsBusy(true);
     try {
       const data = await (await apiRequest("POST", "/api/reborn/admin/tv/show-image", { image: picture, caption, seconds, token: target })).json();
+      void loadStatus();
       if (!data.shown) say(t("admin.tv.img.noTv"), true);
       else if (!data.delivered) say(t("admin.tv.testNobody"), true);
       else say(t("admin.tv.img.sent", { n: data.screens }));
@@ -60,6 +75,14 @@ export default function TvImageCard({ screens }: Props) {
     <div className={card}>
       <h3 className="font-bold mb-1 flex items-center gap-2"><ImageUp className="w-4 h-4 text-cyan-300" /> {t("admin.tv.img.title")}</h3>
       <p className="text-[11px] text-white/60 mb-3">{t("admin.tv.img.intro")}</p>
+      {status.some((tv) => tv.token) && (
+        <ul className="mb-3 space-y-1 text-xs">
+          {status.filter((tv) => tv.token).map((tv) => (
+            <li key={tv.token} className={tv.online ? "text-emerald-300" : "text-red-300"}>{tv.online ? "✅" : "❌"} {tv.name}: {tv.online ? t("admin.tv.online", { n: tv.online }) : t("admin.tv.offline")}</li>
+          ))}
+        </ul>
+      )}
+      {closedTvs.length > 0 && <p className="mb-3 rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-[11px] text-red-100">{t("admin.tv.img.notOpen", { name: closedTvs[0].name })}</p>}
       <ImageUpload value={picture} onChange={setPicture} label={t("admin.tv.img.pick")} output="jpeg" maxDim={PICTURE_WIDTH} quality={PICTURE_QUALITY} />
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-white/60 grow basis-56">{t("admin.tv.img.caption")}
