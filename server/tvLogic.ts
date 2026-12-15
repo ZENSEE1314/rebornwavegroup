@@ -42,7 +42,7 @@ export function tvPhoto(url: unknown): string {
 
 const IMAGE_FORMAT = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
 export const MAX_IMAGE_BYTES = 1_500_000;
-export const IMAGE_SECONDS = { min: 3, max: 120, fallback: 10 };
+export const IMAGE_SECONDS = { min: 3, max: 120, fallback: 10, untilRemoved: 0 }; // 0 = stays until the admin takes it off
 const MAX_CAPTION = 80;
 
 export interface ImageRequest { mime: string; bytes: Buffer; caption: string; seconds: number; token: string }
@@ -56,7 +56,7 @@ export function cleanImageRequest(raw: unknown): ImageRequest | { error: "image"
   if (!bytes.length) return { error: "image" };
   if (bytes.length > MAX_IMAGE_BYTES) return { error: "big" };
   const wanted = Math.round(Number(body.seconds));
-  const seconds = Number.isFinite(wanted) && wanted > 0 ? Math.min(IMAGE_SECONDS.max, Math.max(IMAGE_SECONDS.min, wanted)) : IMAGE_SECONDS.fallback;
+  const seconds = wanted === IMAGE_SECONDS.untilRemoved && body.seconds !== "" && body.seconds != null ? IMAGE_SECONDS.untilRemoved : Number.isFinite(wanted) && wanted > 0 ? Math.min(IMAGE_SECONDS.max, Math.max(IMAGE_SECONDS.min, wanted)) : IMAGE_SECONDS.fallback;
   return { mime: match[1], bytes, caption: text(body.caption, MAX_CAPTION), seconds, token: text(body.token, 40) };
 }
 

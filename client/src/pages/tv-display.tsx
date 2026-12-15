@@ -8,7 +8,7 @@ import { sfx } from "@/lib/sfx";
 interface Song { title: string; artist: string; table: string; name: string }
 interface Gift { id: string; giftName: string; emoji: string; imageUrl: string; animation: string; fromName: string; fromTable: string; toName: string; toTable: string; kgold: number; fromPhoto?: string; toPhoto?: string; topGifters?: Array<{ name: string; photo: string; sent: number }> }
 interface TvImage { id: string; caption: string; seconds: number }
-interface TvState { name: string; view: "overlay" | "queue" | "gifts" | "off"; tables: string[]; now: Song | null; next: Song[]; gifts: Gift[]; image?: TvImage | null }
+interface TvState { name: string; view: "overlay" | "queue" | "gifts" | "off"; tables: string[]; now: Song | null; next: Song[]; gifts: Gift[]; image?: TvImage | null; build?: string }
 
 const GIFT_SHOWN_MS = 14000;
 const SAFETY_REFRESH_MS = 30_000;
@@ -178,13 +178,14 @@ export default function TvDisplay() {
   const isPlaying = useRef(false);
   const [picture, setPicture] = useState<TvImage | null>(null);
   const pictureTimer = useRef<number | undefined>(undefined);
+  const knownBuild = useRef(""); // the app version this page started with
   const lastPicture = useRef(""); // a picture already shown is not shown again when the next refresh still lists it for a second
 
   const showPicture = useCallback((image: TvImage) => {
     lastPicture.current = image.id;
     window.clearTimeout(pictureTimer.current);
     setPicture(image);
-    pictureTimer.current = window.setTimeout(() => setPicture(null), image.seconds * 1000);
+    if (image.seconds > 0) pictureTimer.current = window.setTimeout(() => setPicture(null), image.seconds * 1000); // 0 = stays until the admin takes it off
   }, []);
 
   const hidePicture = useCallback(() => {
@@ -196,6 +197,10 @@ export default function TvDisplay() {
     try {
       const next = await fetchState(token);
       if (next) {
+        if (next.build) { // a new version of the app was published: load it, so a TV that stays open for days never runs old code
+          if (knownBuild.current && knownBuild.current !== next.build) { window.location.reload(); return; }
+          knownBuild.current = next.build;
+        }
         setState(next);
         setInvalid(false);
         if (next.image && next.image.id !== lastPicture.current) showPicture(next.image); // the page opened while a picture was on

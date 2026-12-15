@@ -6,7 +6,8 @@ import { apiRequest } from "@/lib/queryClient";
 
 interface Props { screens: Array<{ token: string; name: string; view: string }> }
 
-const SECONDS = [5, 10, 20, 30, 60];
+const UNTIL_REMOVED = 0; // the picture stays on until the admin takes it off
+const SECONDS = [5, 10, 20, 30, 60, UNTIL_REMOVED];
 const DEFAULT_SECONDS = 10;
 const NOTICE_MS = 6000;
 const PICTURE_WIDTH = 1280; // a poster this wide is sharp on a TV and still only ~150 KB
@@ -66,7 +67,7 @@ export default function TvImageCard({ screens }: Props) {
         </label>
         <label className="flex flex-col gap-1 text-xs text-white/60 grow basis-32">{t("admin.tv.img.seconds")}
           <select value={seconds} onChange={(event) => setSeconds(Number(event.target.value))} className={field}>
-            {SECONDS.map((n) => <option key={n} value={n}>{t("admin.tv.img.secondsOption", { n })}</option>)}
+            {SECONDS.map((n) => <option key={n} value={n}>{n === UNTIL_REMOVED ? t("admin.tv.img.forever") : t("admin.tv.img.secondsOption", { n })}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-white/60 grow basis-40">{t("admin.tv.img.target")}

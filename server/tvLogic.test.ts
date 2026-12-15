@@ -135,5 +135,6 @@ describe("cleanImageRequest", () => {
     assert.equal(at(1), IMAGE_SECONDS.min);
     assert.equal(at(100000), IMAGE_SECONDS.max);
     assert.equal(at("abc"), IMAGE_SECONDS.fallback);
+    assert.equal(at(0), IMAGE_SECONDS.untilRemoved);
   });
 });

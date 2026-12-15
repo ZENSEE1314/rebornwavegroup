@@ -3,7 +3,7 @@
 // and which tables it follows. Everything the public pages receive is first names, song titles and table labels only.
 import type { Express, Request, Response } from "express";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { MAX_TV_SCREENS, cleanImageRequest, cleanSetup, screenCovers, songLinesFor, type GiftEvent, type TvScreen, type TvSetup } from "./tvLogic";
+import { IMAGE_SECONDS, MAX_TV_SCREENS, cleanImageRequest, cleanSetup, screenCovers, songLinesFor, type GiftEvent, type TvScreen, type TvSetup } from "./tvLogic";
 import { tr } from "./i18n";
 import { TV_CODE_TTL_MS, TvPairings, isTvCode, type KaraokeLink } from "./tvPairing";
 
@@ -23,6 +23,8 @@ export interface TvDeps {
   karaokeLink(req: Request): Promise<KaraokeLink>;
 }
 
+// Which version of the app answers: a TV page left open for days reloads itself when this changes, so it never keeps old code.
+const SERVER_BUILD = process.env.RAILWAY_GIT_COMMIT_SHA || process.env.RAILWAY_DEPLOYMENT_ID || "";
 const MAX_PAGES_PER_TV = 20;
 const HEARTBEAT_MS = 20_000;
 const REFRESH_DELAY_MS = 250;
@@ -41,7 +43,7 @@ const pages = new Map<string, Set<Response>>(); // TV token → the pages open o
 const recentGifts = new Map<number, GiftEvent[]>(); // company → latest gifts (in memory: starts empty after a restart)
 
 /** A picture the admin put on a TV for a while (memory only: gone after a restart, which is fine for something shown for seconds). */
-interface ImageShow { id: string; mime: string; bytes: Buffer; caption: string; endsAt: number }
+interface ImageShow { id: string; mime: string; bytes: Buffer; caption: string; endsAt: number } // endsAt Infinity = until the admin takes it off
 const shownImages = new Map<string, ImageShow>(); // TV token → what it shows now
 
 const imageOn = (token: string): ImageShow | null => {
@@ -50,7 +52,7 @@ const imageOn = (token: string): ImageShow | null => {
   return show ?? null;
 };
 /** What a TV page is told about its picture: the length is "seconds left", so a TV with a different clock still ends it on time. */
-const imageNote = (show: ImageShow | null) => (show ? { id: show.id, caption: show.caption, seconds: Math.max(1, Math.ceil((show.endsAt - Date.now()) / 1000)) } : null);
+const imageNote = (show: ImageShow | null) => (show ? { id: show.id, caption: show.caption, seconds: Number.isFinite(show.endsAt) ? Math.max(1, Math.ceil((show.endsAt - Date.now()) / 1000)) : IMAGE_SECONDS.untilRemoved } : null);
 
 /** The admin typed the code a song-system box shows: the box receives the bridge's key and address (the code is used up once the box has read it). */
 export function linkKaraokeBox(code: string, link: KaraokeLink): boolean {
@@ -177,7 +179,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     }
     const { screens } = await loadSetup();
     const targets = screens.filter((screen) => screen.token && screen.view !== "off" && (!wanted.token || wanted.token === "all" || wanted.token === screen.token));
-    const show: ImageShow = { id: randomBytes(6).toString("hex"), mime: wanted.mime, bytes: wanted.bytes, caption: wanted.caption, endsAt: Date.now() + wanted.seconds * 1000 };
+    const show: ImageShow = { id: randomBytes(6).toString("hex"), mime: wanted.mime, bytes: wanted.bytes, caption: wanted.caption, endsAt: wanted.seconds === IMAGE_SECONDS.untilRemoved ? Infinity : Date.now() + wanted.seconds * 1000 };
     let delivered = 0;
     for (const screen of targets) {
       shownImages.set(screen.token, show);
@@ -251,7 +253,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
       const companyId = await injected.companyId(req);
       const lines = songLinesFor(await injected.songBoard(companyId), screen);
       const gifts = (recentGifts.get(companyId) ?? []).filter((gift) => screenCovers(screen, [gift.fromTable, gift.toTable])).slice(0, RECENT_GIFTS_SHOWN);
-      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts, image: imageNote(imageOn(screen.token)) });
+      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts, image: imageNote(imageOn(screen.token)), build: SERVER_BUILD });
     } catch (error) {
       console.error("tv state", error);
       res.status(500).json({ message: "TV data is not available" });
