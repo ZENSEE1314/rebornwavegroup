@@ -3498,7 +3498,22 @@ export function registerRebornRoutes(app: Express) {
   // <site>/pos-app: the Windows POS app (works on Windows 7 and newer).
   app.get("/pos-app", (_req, res) => res.redirect(302, POS_APP_URL));
   app.get("/venue-pc", (_req, res) => res.redirect(302, VENUE_PACK_URL));
-  app.get(["/overlay", "/overlay.apk"], (_req, res) => res.redirect(302, OVERLAY_APK_URL));
+  // The box app is handed over by this server itself (not a redirect to GitHub): an old Android browser on a karaoke box often cannot open GitHub's download address ("download error").
+  let overlayApk: { bytes: Buffer; at: number } | null = null;
+  const OVERLAY_APK_KEPT_MS = 5 * 60_000;
+  app.get(["/overlay", "/overlay.apk"], async (_req, res) => {
+    try {
+      if (!overlayApk || Date.now() - overlayApk.at > OVERLAY_APK_KEPT_MS) {
+        const answer = await fetch(OVERLAY_APK_URL, { signal: AbortSignal.timeout(30_000) });
+        if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
+        overlayApk = { bytes: Buffer.from(await answer.arrayBuffer()), at: Date.now() };
+      }
+      res.set({ "Content-Type": "application/vnd.android.package-archive", "Content-Disposition": "attachment; filename=reborn-tv-overlay.apk", "Content-Length": String(overlayApk.bytes.length), "Cache-Control": "no-store" }).send(overlayApk.bytes);
+    } catch (error) {
+      console.error("overlay apk", error);
+      res.redirect(302, OVERLAY_APK_URL); // the old way, if our copy could not be made
+    }
+  });
   app.get("/api/karaoke/bridge.mjs", async (_req, res) => {
     try {
       const fs = await import("node:fs/promises");
