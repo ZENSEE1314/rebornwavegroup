@@ -20,6 +20,12 @@ final class TvFeed {
     interface Listener {
         void onGift(Gift gift);
 
+        /** A picture the admin put on this TV: draw it over the whole screen for `seconds` (0 = until it is taken off). */
+        void onPicture(android.graphics.Bitmap bitmap, String words, int seconds);
+
+        /** The picture was taken off (or the TV has none). */
+        void onPictureOff();
+
         /** The server no longer knows the linked TV screen (removed, or its address changed): the box should ask for a new link by itself. */
         void onScreenUnknown();
     }
@@ -43,6 +49,8 @@ final class TvFeed {
     private static final int CONNECT_MS = 10_000;
     private static final int STREAM_READ_MS = 70_000; // the server sends a keep-alive every 20 s
     private static final long RETRY_AFTER_MS = 5_000;
+    private static final int PICTURE_READ_MS = 30_000;
+    private static final int PICTURE_MAX_SIDE_PX = 2048; // a bigger picture is shrunk while it is read, so a TV never runs out of memory
 
     private final Context context;
     private final Handler ui;
@@ -98,6 +106,7 @@ final class TvFeed {
             }
             unknownInRow = 0;
             OverlayLog.add("feed: connected");
+            showCurrentPicture(mine, token, tenant); // a picture that was put on before this box connected (or is meant to stay)
             BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
             String event = "";
             StringBuilder data = new StringBuilder();
@@ -117,7 +126,16 @@ final class TvFeed {
     }
 
     private void handle(final int mine, final String token, final String tenant, String event, String data) {
-        if ("gift".equals(event)) {
+        if ("image".equals(event)) {
+            try {
+                JSONObject json = new JSONObject(data);
+                loadPicture(mine, token, tenant, json.optString("id"), json.optString("caption"), json.optInt("seconds"));
+            } catch (Exception unreadable) {
+                OverlayLog.add("feed: could not read a picture: " + unreadable.getMessage());
+            }
+        } else if ("image-off".equals(event)) {
+            ui.post(new Runnable() { @Override public void run() { listener.onPictureOff(); } });
+        } else if ("gift".equals(event)) {
             try {
                 JSONObject json = new JSONObject(data);
                 final Gift gift = new Gift();
@@ -145,8 +163,77 @@ final class TvFeed {
         }
     }
 
+    /** The state answer says which picture is on now (if any): shown, or taken off when there is none. */
+    private void showCurrentPicture(int mine, String token, String tenant) {
+        try {
+            HttpURLConnection connection = open("/api/tv/" + token + "/state", tenant, CONNECT_MS);
+            try {
+                if (connection.getResponseCode() != 200) return;
+                JSONObject image = new JSONObject(readText(connection.getInputStream())).optJSONObject("image");
+                if (image == null) ui.post(new Runnable() { @Override public void run() { listener.onPictureOff(); } });
+                else loadPicture(mine, token, tenant, image.optString("id"), image.optString("caption"), image.optInt("seconds"));
+            } finally {
+                connection.disconnect();
+            }
+        } catch (Exception failure) {
+            OverlayLog.add("feed: could not read the TV state: " + failure.getClass().getSimpleName() + " " + failure.getMessage());
+        }
+    }
+
+    /** Downloads the picture on its own thread (the live stream keeps being read) and hands it to the screen. */
+    private void loadPicture(final int mine, final String token, final String tenant, final String id, final String words, final int seconds) {
+        if (id.isEmpty()) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    HttpURLConnection connection = open("/api/tv/" + token + "/image/" + id, tenant, PICTURE_READ_MS);
+                    try {
+                        if (connection.getResponseCode() != 200) {
+                            OverlayLog.add("feed: the picture answered " + connection.getResponseCode());
+                            return;
+                        }
+                        final android.graphics.Bitmap bitmap = decode(readBytes(connection.getInputStream()));
+                        if (bitmap == null || mine != generation) return;
+                        OverlayLog.add("feed: picture " + id + (seconds > 0 ? " for " + seconds + " s" : " until taken off"));
+                        ui.post(new Runnable() { @Override public void run() { listener.onPicture(bitmap, words, seconds); } });
+                    } finally {
+                        connection.disconnect();
+                    }
+                } catch (Exception failure) {
+                    OverlayLog.add("feed: the picture failed: " + failure.getClass().getSimpleName() + " " + failure.getMessage());
+                }
+            }
+        }, "tv-picture").start();
+    }
+
+    private static byte[] readBytes(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int count;
+        while ((count = in.read(buffer)) > 0) out.write(buffer, 0, count);
+        return out.toByteArray();
+    }
+
+    private static String readText(java.io.InputStream in) throws java.io.IOException {
+        return new String(readBytes(in), "UTF-8");
+    }
+
+    private static android.graphics.Bitmap decode(byte[] bytes) {
+        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PICTURE_MAX_SIDE_PX) sample *= 2;
+        android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+        options.inSampleSize = sample;
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+    }
+
     private HttpURLConnection open(String route, String tenant, int readTimeoutMs) throws Exception {
-        String address = Link.server(context) + route + (tenant.isEmpty() ? "" : "?tenant=" + URLEncoder.encode(tenant, "UTF-8"));
+        // img=1 tells the server this box draws pictures itself (an older box is sent the picture as a gift instead).
+        String query = route.endsWith("/stream") ? "?img=1" : "";
+        if (!tenant.isEmpty()) query += (query.isEmpty() ? "?" : "&") + "tenant=" + URLEncoder.encode(tenant, "UTF-8");
+        String address = Link.server(context) + route + query;
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setConnectTimeout(CONNECT_MS);
         connection.setReadTimeout(readTimeoutMs);

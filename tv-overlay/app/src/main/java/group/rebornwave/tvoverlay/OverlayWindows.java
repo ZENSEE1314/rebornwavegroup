@@ -56,6 +56,9 @@ final class OverlayWindows {
     private String bar = "";
     private boolean listening = false;
     private volatile int relinkId = 0;
+    private android.graphics.Bitmap picture = null; // the picture on the TV now, so a screen plugged in later gets it too
+    private String pictureWords = "";
+    private long pictureEndsAt = 0; // 0 = until it is taken off
     private static final long RELINK_CODE_MS = 14 * 60_000L; // a code lasts 15 minutes on the server
     private static final long RELINK_POLL_MS = 2_000;
     private static final long RELINK_RETRY_MS = 10_000;
@@ -77,6 +80,19 @@ final class OverlayWindows {
             @Override public void onGift(TvFeed.Gift gift) {
                 raise();
                 for (Layer layer : layers.values()) layer.view.play(gift);
+            }
+
+            @Override public void onPicture(android.graphics.Bitmap bitmap, String words, int seconds) {
+                picture = bitmap;
+                pictureWords = words;
+                pictureEndsAt = seconds > 0 ? System.currentTimeMillis() + seconds * 1000L : 0;
+                raise();
+                for (Layer layer : layers.values()) layer.view.showPicture(bitmap, words, seconds);
+            }
+
+            @Override public void onPictureOff() {
+                picture = null;
+                for (Layer layer : layers.values()) layer.view.hidePicture();
             }
 
             @Override public void onScreenUnknown() { relink(); }
@@ -290,6 +306,9 @@ final class OverlayWindows {
         }
         OverlayLog.add("screen " + id + ": window added");
         view.setBar(bar);
+        if (picture != null && (pictureEndsAt == 0 || pictureEndsAt > System.currentTimeMillis())) {
+            view.showPicture(picture, pictureWords, pictureEndsAt == 0 ? 0 : (int) Math.max(1, (pictureEndsAt - System.currentTimeMillis()) / 1000));
+        }
         layers.put(id, new Layer(windows, view, params));
     }
 

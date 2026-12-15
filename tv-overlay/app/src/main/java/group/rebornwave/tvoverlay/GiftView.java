@@ -101,8 +101,15 @@ final class GiftView extends FrameLayout {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
     private final ArrayDeque<TvFeed.Gift> waiting = new ArrayDeque<TvFeed.Gift>();
+    private static final int PICTURE_WORDS_SP = 40;
     private final TextView bar;
     private final FrameLayout stage;
+    private final FrameLayout pictureLayer; // a picture the admin put on the TV: over the whole screen, under the gifts
+    private final ImageView pictureView;
+    private final TextView pictureWords;
+    private final Runnable hidePictureLater = new Runnable() {
+        @Override public void run() { hidePicture(); }
+    };
     private boolean playing = false;
     private boolean closed = false;
 
@@ -121,8 +128,36 @@ final class GiftView extends FrameLayout {
         bar.setPadding(24, 12, 24, 12);
         GiftArt.prefetch(context);
         stage = new FrameLayout(context);
-        addView(stage, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        pictureLayer = new FrameLayout(context);
+        pictureLayer.setBackgroundColor(Color.BLACK);
+        pictureLayer.setVisibility(GONE);
+        pictureView = new ImageView(context);
+        pictureView.setScaleType(ImageView.ScaleType.FIT_CENTER); // the whole picture, never cut
+        pictureLayer.addView(pictureView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        pictureWords = text("", PICTURE_WORDS_SP, true);
+        pictureWords.setBackgroundColor(GREY_BOX);
+        pictureWords.setPadding(WORDS_PAD_PX, WORDS_PAD_PX / 2, WORDS_PAD_PX, WORDS_PAD_PX / 2);
+        pictureLayer.addView(pictureWords, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         addView(bar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        addView(pictureLayer, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        addView(stage, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+
+    /** Covers the screen with this picture for `seconds` (0 = until hidePicture): the whole picture, with the words under it. */
+    void showPicture(Bitmap bitmap, String words, int seconds) {
+        if (closed) return;
+        handler.removeCallbacks(hidePictureLater);
+        pictureView.setImageBitmap(bitmap);
+        pictureWords.setText(words);
+        pictureWords.setVisibility(words.isEmpty() ? GONE : VISIBLE);
+        pictureLayer.setVisibility(VISIBLE);
+        if (seconds > 0) handler.postDelayed(hidePictureLater, seconds * 1000L);
+    }
+
+    void hidePicture() {
+        handler.removeCallbacks(hidePictureLater);
+        pictureLayer.setVisibility(GONE);
+        pictureView.setImageDrawable(null);
     }
 
     void setBar(String text) {

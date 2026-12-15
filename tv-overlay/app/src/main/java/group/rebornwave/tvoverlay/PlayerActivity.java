@@ -472,6 +472,9 @@ public class PlayerActivity extends Activity {
         feed = new TvFeed(this, ui, new TvFeed.Listener() {
             @Override public void onGift(TvFeed.Gift gift) { gifts.play(gift); }
 
+            @Override public void onPicture(android.graphics.Bitmap bitmap, String words, int seconds) { gifts.showPicture(bitmap, words, seconds); }
+
+            @Override public void onPictureOff() { gifts.hidePicture(); }
 
             @Override public void onScreenUnknown() { }
         });

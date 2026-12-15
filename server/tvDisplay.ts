@@ -151,19 +151,19 @@ export async function publishTvGift(companyId: number, gift: GiftEvent): Promise
 
 // A TV page opened before pictures existed only knows "gift": it is sent the picture as a gift (the picture rises behind the gift effect) until it reloads.
 const picturePages = new WeakSet<Response>(); // pages that know the "image" event (they ask for the stream with ?img=1)
-const pictureAsGift = (token: string, show: ImageShow): GiftEvent => ({
-  id: `picture-${show.id}`, giftName: show.caption || "🖼️", emoji: "🖼️", imageUrl: `/api/tv/${token}/image/${show.id}`, animation: "",
+const pictureAsGift = (token: string, show: ImageShow, address: string, query: string): GiftEvent => ({
+  id: `picture-${show.id}`, giftName: show.caption || "🖼️", emoji: "🖼️", imageUrl: `${address}/api/tv/${token}/image/${show.id}${query}`, animation: "",
   fromName: "", fromTable: "", toName: "", toTable: "", kgold: 0,
 });
 
-function sendPicture(token: string, show: ImageShow): number {
+function sendPicture(token: string, show: ImageShow, address: string, query: string): number {
   const open = pages.get(token);
   if (!open) return 0;
   let delivered = 0;
   Array.from(open).forEach((res) => {
     try {
       if (picturePages.has(res)) write(res, "image", imageNote(show));
-      else write(res, "gift", pictureAsGift(token, show));
+      else write(res, "gift", pictureAsGift(token, show, address, query));
       delivered++;
     } catch { open.delete(res); }
   });
@@ -236,6 +236,10 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     const targets = screens.filter((screen) => screen.token && screen.view !== "off" && (!wanted.token || wanted.token === "all" || wanted.token === screen.token));
     const show: ImageShow = { id: randomBytes(6).toString("hex"), mime: wanted.mime, bytes: wanted.bytes, caption: wanted.caption, endsAt: wanted.seconds === IMAGE_SECONDS.untilRemoved ? Infinity : Date.now() + wanted.seconds * 1000 };
     rememberPicture(show);
+    // An older box app draws the picture as a gift and needs the whole address (a company on the shared host also its name).
+    const slug = injected.tenantSlug(req);
+    const address = (await injected.karaokeLink(req)).cloudUrl.replace(/\/+$/, "");
+    const withTenant = slug ? `?tenant=${encodeURIComponent(slug)}` : "";
     let delivered = 0;
     const isPermanent = !Number.isFinite(show.endsAt);
     await keepPictures((kept) => {
@@ -246,7 +250,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     });
     for (const screen of targets) {
       shownImages.set(screen.token, show);
-      delivered += sendPicture(screen.token, show);
+      delivered += sendPicture(screen.token, show, address, withTenant);
     }
     res.json({ shown: targets.length > 0, screens: targets.length, delivered });
   }));
