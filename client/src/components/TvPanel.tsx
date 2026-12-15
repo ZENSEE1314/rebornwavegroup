@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import NearbyDevices, { type NearbyDevice } from "@/components/NearbyDevices";
 import { Copy, Monitor, Plus, QrCode, Sparkles, Trash2 } from "lucide-react";
 import { qrSvgNow } from "@/lib/qr-download";
 import { useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 import { rememberedTenantSlug } from "@/hooks/useTenantBrand";
+
+const TvImageCard = lazy(() => import("@/components/TvImageCard"));
 
 type TvView = "overlay" | "queue" | "gifts" | "off";
 interface TestGift { name: string; emoji: string; kgold: number }
@@ -118,7 +120,7 @@ export default function TvPanel() {
     try {
       const data = await (await apiRequest("POST", "/api/reborn/admin/tv/test-gift", { token: screen.token, all, giftIndex })).json();
       if (!data.shown) say(t("admin.tv.testNoGifts"), true);
-      else if (!data.delivered) return; // the TV's own card already says when no screen has it open
+      else if (!data.delivered) say(t("admin.tv.testNobody"), true); // nobody has this TV's page open: the gift would play to an empty room
       else say(all ? t("admin.tv.testAllSent", { n: data.count }) : t("admin.tv.testSent"));
     } catch (error) {
       say(t("admin.tv.failed", { error: errorText(error) }), true);
@@ -179,6 +181,8 @@ export default function TvPanel() {
           <span className="text-[11px] text-white/40">{t("admin.tv.limit", { n: max })}</span>
         </div>
       </div>
+
+      <Suspense fallback={null}><TvImageCard screens={screens} /></Suspense>
 
       {screens.length === 0 && <p className="text-xs text-white/50">{t("admin.tv.none")}</p>}
 

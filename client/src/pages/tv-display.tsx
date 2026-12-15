@@ -7,7 +7,8 @@ import { sfx } from "@/lib/sfx";
 
 interface Song { title: string; artist: string; table: string; name: string }
 interface Gift { id: string; giftName: string; emoji: string; imageUrl: string; animation: string; fromName: string; fromTable: string; toName: string; toTable: string; kgold: number; fromPhoto?: string; toPhoto?: string; topGifters?: Array<{ name: string; photo: string; sent: number }> }
-interface TvState { name: string; view: "overlay" | "queue" | "gifts" | "off"; tables: string[]; now: Song | null; next: Song[]; gifts: Gift[] }
+interface TvImage { id: string; caption: string; seconds: number }
+interface TvState { name: string; view: "overlay" | "queue" | "gifts" | "off"; tables: string[]; now: Song | null; next: Song[]; gifts: Gift[]; image?: TvImage | null }
 
 const GIFT_SHOWN_MS = 14000;
 const SAFETY_REFRESH_MS = 30_000;
@@ -23,6 +24,16 @@ const MARQUEE_CSS = `
 async function fetchState(token: string): Promise<TvState | null> {
   const res = await fetch(`/api/tv/${token}/state`, { cache: "no-store" });
   return res.ok ? res.json() : null;
+}
+
+// A picture the admin put on this TV: it covers the screen for a few seconds, then the page takes it away by itself.
+function PictureCard({ token, image }: { token: string; image: TvImage }) {
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-[2vh] p-[3vw]" style={{ background: "rgba(0,0,0,.9)" }}>
+      <img src={`/api/tv/${token}/image/${image.id}`} alt="" style={{ maxWidth: "94vw", maxHeight: image.caption ? "78vh" : "94vh", objectFit: "contain" }} />
+      {image.caption && <p className="text-center text-white" style={{ fontSize: "3.6vw", fontWeight: 900, textShadow: "0 3px 10px rgba(0,0,0,.9)" }}>{image.caption}</p>}
+    </div>
+  );
 }
 
 function songText(song: Song, t: (key: string, vars?: Record<string, string>) => string): string {
@@ -165,13 +176,32 @@ export default function TvDisplay() {
   const [playing, setPlaying] = useState<Gift | null>(null);
   const waiting = useRef<Gift[]>([]);
   const isPlaying = useRef(false);
+  const [picture, setPicture] = useState<TvImage | null>(null);
+  const pictureTimer = useRef<number | undefined>(undefined);
+  const lastPicture = useRef(""); // a picture already shown is not shown again when the next refresh still lists it for a second
+
+  const showPicture = useCallback((image: TvImage) => {
+    lastPicture.current = image.id;
+    window.clearTimeout(pictureTimer.current);
+    setPicture(image);
+    pictureTimer.current = window.setTimeout(() => setPicture(null), image.seconds * 1000);
+  }, []);
+
+  const hidePicture = useCallback(() => {
+    window.clearTimeout(pictureTimer.current);
+    setPicture(null);
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
       const next = await fetchState(token);
-      if (next) { setState(next); setInvalid(false); } else setInvalid(true);
+      if (next) {
+        setState(next);
+        setInvalid(false);
+        if (next.image && next.image.id !== lastPicture.current) showPicture(next.image); // the page opened while a picture was on
+      } else setInvalid(true);
     } catch { /* offline for a moment: the next nudge or the safety refresh tries again */ }
-  }, [token]);
+  }, [token, showPicture]);
 
   const playNext = useCallback(() => {
     const gift = waiting.current.shift();
@@ -204,9 +234,11 @@ export default function TvDisplay() {
       if (!isPlaying.current) playNext();
       void refresh();
     });
+    source.addEventListener("image", (event) => showPicture(JSON.parse((event as MessageEvent).data) as TvImage));
+    source.addEventListener("image-off", hidePicture);
     const safety = window.setInterval(() => void refresh(), SAFETY_REFRESH_MS);
-    return () => { source.close(); window.clearInterval(safety); };
-  }, [token, refresh, playNext]);
+    return () => { source.close(); window.clearInterval(safety); window.clearTimeout(pictureTimer.current); };
+  }, [token, refresh, playNext, showPicture, hidePicture]);
 
   const view = state?.view;
   const showsGifts = view === "overlay" || view === "gifts";
@@ -219,6 +251,7 @@ export default function TvDisplay() {
       {state && view === "queue" && <QueueBoard state={state} />}
       {state && view === "gifts" && <GiftWall gifts={state.gifts} />}
       {state && showsGifts && playing && <GiftPlayer key={playing.id} gift={playing} dim={view === "overlay"} />}
+      {state && view !== "off" && picture && <PictureCard token={token} image={picture} />}
     </div>
   );
 }

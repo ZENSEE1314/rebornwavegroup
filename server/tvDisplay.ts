@@ -3,7 +3,8 @@
 // and which tables it follows. Everything the public pages receive is first names, song titles and table labels only.
 import type { Express, Request, Response } from "express";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { MAX_TV_SCREENS, cleanSetup, screenCovers, songLinesFor, type GiftEvent, type TvScreen, type TvSetup } from "./tvLogic";
+import { MAX_TV_SCREENS, cleanImageRequest, cleanSetup, screenCovers, songLinesFor, type GiftEvent, type TvScreen, type TvSetup } from "./tvLogic";
+import { tr } from "./i18n";
 import { TV_CODE_TTL_MS, TvPairings, isTvCode, type KaraokeLink } from "./tvPairing";
 
 export interface TvDeps {
@@ -38,6 +39,18 @@ let testCounter = 0;
 const pairings = new TvPairings(); // codes shown on TVs that are waiting to be linked
 const pages = new Map<string, Set<Response>>(); // TV token → the pages open on that TV right now
 const recentGifts = new Map<number, GiftEvent[]>(); // company → latest gifts (in memory: starts empty after a restart)
+
+/** A picture the admin put on a TV for a while (memory only: gone after a restart, which is fine for something shown for seconds). */
+interface ImageShow { id: string; mime: string; bytes: Buffer; caption: string; endsAt: number }
+const shownImages = new Map<string, ImageShow>(); // TV token → what it shows now
+
+const imageOn = (token: string): ImageShow | null => {
+  const show = shownImages.get(token);
+  if (show && show.endsAt <= Date.now()) { shownImages.delete(token); return null; }
+  return show ?? null;
+};
+/** What a TV page is told about its picture: the length is "seconds left", so a TV with a different clock still ends it on time. */
+const imageNote = (show: ImageShow | null) => (show ? { id: show.id, caption: show.caption, seconds: Math.max(1, Math.ceil((show.endsAt - Date.now()) / 1000)) } : null);
 
 /** The admin typed the code a song-system box shows: the box receives the bridge's key and address (the code is used up once the box has read it). */
 export function linkKaraokeBox(code: string, link: KaraokeLink): boolean {
@@ -154,6 +167,36 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     res.json({ shown: true, delivered: sendToTv(screen.token, "gift", makeTestGift(tapped ?? (own.length ? own[index % own.length] : null), index)), count: 1 });
   }));
 
+  // A picture on the TVs (Admin › Lights & TV › TV): one screen or every screen, for a few seconds, with an optional line under it.
+  app.post("/api/reborn/admin/tv/show-image", injected.requireAdmin(async (req, res) => {
+    const wanted = cleanImageRequest(req.body);
+    if ("error" in wanted) {
+      return res.status(400).json({ message: wanted.error === "big"
+        ? tr(req, { en: "That picture is too big. Choose a smaller one.", zh: "图片太大，请选择较小的图片。", id: "Gambar terlalu besar. Pilih yang lebih kecil." })
+        : tr(req, { en: "Choose a picture first (png, jpg, webp or gif).", zh: "请先选择图片（png、jpg、webp 或 gif）。", id: "Pilih gambar dulu (png, jpg, webp atau gif)." }) });
+    }
+    const { screens } = await loadSetup();
+    const targets = screens.filter((screen) => screen.token && screen.view !== "off" && (!wanted.token || wanted.token === "all" || wanted.token === screen.token));
+    const show: ImageShow = { id: randomBytes(6).toString("hex"), mime: wanted.mime, bytes: wanted.bytes, caption: wanted.caption, endsAt: Date.now() + wanted.seconds * 1000 };
+    let delivered = 0;
+    for (const screen of targets) {
+      shownImages.set(screen.token, show);
+      delivered += sendToTv(screen.token, "image", imageNote(show));
+    }
+    res.json({ shown: targets.length > 0, screens: targets.length, delivered });
+  }));
+
+  app.post("/api/reborn/admin/tv/hide-image", injected.requireAdmin(async (req, res) => {
+    const token = String(req.body?.token ?? "");
+    const { screens } = await loadSetup();
+    for (const screen of screens) {
+      if (token && token !== "all" && token !== screen.token) continue;
+      shownImages.delete(screen.token);
+      sendToTv(screen.token, "image-off", {});
+    }
+    res.json({ ok: true });
+  }));
+
   // The admin types the code a TV shows next to one of the TV screens: the TV then opens that screen's page by itself.
   app.post("/api/reborn/admin/tv/pair", injected.requireAdmin(async (req, res) => {
     const code = String(req.body?.code ?? "").replace(/\s/g, "");
@@ -208,11 +251,18 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
       const companyId = await injected.companyId(req);
       const lines = songLinesFor(await injected.songBoard(companyId), screen);
       const gifts = (recentGifts.get(companyId) ?? []).filter((gift) => screenCovers(screen, [gift.fromTable, gift.toTable])).slice(0, RECENT_GIFTS_SHOWN);
-      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts });
+      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts, image: imageNote(imageOn(screen.token)) });
     } catch (error) {
       console.error("tv state", error);
       res.status(500).json({ message: "TV data is not available" });
     }
+  });
+
+  app.get("/api/tv/:token/image/:id", async (req, res) => {
+    const screen = await screenFor(req.params.token);
+    const show = screen ? imageOn(screen.token) : null;
+    if (!show || show.id !== req.params.id) return res.status(404).end();
+    res.set({ "Content-Type": show.mime, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).send(show.bytes);
   });
 
   app.get("/api/tv/:token/stream", async (req, res) => {

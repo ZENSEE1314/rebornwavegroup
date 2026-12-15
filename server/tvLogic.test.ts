@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_NEXT_SONGS, MAX_TV_SCREENS, cleanSetup, screenCovers, songLinesFor, tableKey } from "./tvLogic";
+import { IMAGE_SECONDS, MAX_NEXT_SONGS, MAX_TV_SCREENS, cleanImageRequest, cleanSetup, screenCovers, songLinesFor, tableKey } from "./tvLogic";
 
 let counter = 0;
 const makeId = () => `id-${++counter}`;
@@ -110,5 +110,30 @@ describe("the moving bar's songs", () => {
     assert.deepEqual(songLinesFor({}, { tables: [] }), { now: null, next: [] });
     const long = { queue: Array.from({ length: 40 }, (_, i) => ({ title: `S${i}`, table: "1" })) };
     assert.equal(songLinesFor(long, { tables: [] }).next.length, MAX_NEXT_SONGS);
+  });
+});
+
+describe("cleanImageRequest", () => {
+  const png = (bytes = "iVBORw0KGgo=") => `data:image/png;base64,${bytes}`;
+
+  it("should read a small picture with its caption and length", () => {
+    const got = cleanImageRequest({ image: png(), caption: "  Happy hour  ", seconds: 20, token: "all" });
+    assert.ok(!("error" in got));
+    if (!("error" in got)) { assert.equal(got.mime, "image/png"); assert.equal(got.caption, "Happy hour"); assert.equal(got.seconds, 20); assert.equal(got.token, "all"); assert.ok(got.bytes.length > 0); }
+  });
+  it("should refuse anything that is not a png, jpeg, webp or gif picture", () => {
+    assert.deepEqual(cleanImageRequest({ image: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }), { error: "image" });
+    assert.deepEqual(cleanImageRequest({ image: "data:text/html;base64,PGI+aGk8L2I+" }), { error: "image" });
+    assert.deepEqual(cleanImageRequest({ image: "https://example.com/a.png" }), { error: "image" });
+    assert.deepEqual(cleanImageRequest({}), { error: "image" });
+  });
+  it("should refuse a picture that is too big", () => {
+    assert.deepEqual(cleanImageRequest({ image: png("A".repeat(2_100_000)) }), { error: "big" });
+  });
+  it("should keep the time on screen between the shortest and the longest", () => {
+    const at = (seconds: unknown) => { const got = cleanImageRequest({ image: png(), seconds }); return "error" in got ? -1 : got.seconds; };
+    assert.equal(at(1), IMAGE_SECONDS.min);
+    assert.equal(at(100000), IMAGE_SECONDS.max);
+    assert.equal(at("abc"), IMAGE_SECONDS.fallback);
   });
 });

@@ -40,6 +40,26 @@ export function tvPhoto(url: unknown): string {
   return typeof url === "string" && url.length <= MAX_PHOTO_CHARS ? url : "";
 }
 
+const IMAGE_FORMAT = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+export const MAX_IMAGE_BYTES = 1_500_000;
+export const IMAGE_SECONDS = { min: 3, max: 120, fallback: 10 };
+const MAX_CAPTION = 80;
+
+export interface ImageRequest { mime: string; bytes: Buffer; caption: string; seconds: number; token: string }
+
+/** The picture the admin wants on the TVs: a small png / jpeg / webp / gif (never svg), how long it stays and an optional line under it. */
+export function cleanImageRequest(raw: unknown): ImageRequest | { error: "image" | "big" } {
+  const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const match = typeof body.image === "string" ? IMAGE_FORMAT.exec(body.image) : null;
+  if (!match) return { error: "image" };
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.length) return { error: "image" };
+  if (bytes.length > MAX_IMAGE_BYTES) return { error: "big" };
+  const wanted = Math.round(Number(body.seconds));
+  const seconds = Number.isFinite(wanted) && wanted > 0 ? Math.min(IMAGE_SECONDS.max, Math.max(IMAGE_SECONDS.min, wanted)) : IMAGE_SECONDS.fallback;
+  return { mime: match[1], bytes, caption: text(body.caption, MAX_CAPTION), seconds, token: text(body.token, 40) };
+}
+
 export interface SongLine { title: string; artist: string; table: string; name: string }
 
 export const MAX_TV_SCREENS = 12;
