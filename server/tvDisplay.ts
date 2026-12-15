@@ -118,6 +118,27 @@ export async function publishTvGift(companyId: number, gift: GiftEvent): Promise
   }
 }
 
+// A TV page opened before pictures existed only knows "gift": it is sent the picture as a gift (the picture rises behind the gift effect) until it reloads.
+const picturePages = new WeakSet<Response>(); // pages that know the "image" event (they ask for the stream with ?img=1)
+const pictureAsGift = (token: string, show: ImageShow): GiftEvent => ({
+  id: `picture-${show.id}`, giftName: show.caption || "🖼️", emoji: "🖼️", imageUrl: `/api/tv/${token}/image/${show.id}`, animation: "",
+  fromName: "", fromTable: "", toName: "", toTable: "", kgold: 0,
+});
+
+function sendPicture(token: string, show: ImageShow): number {
+  const open = pages.get(token);
+  if (!open) return 0;
+  let delivered = 0;
+  Array.from(open).forEach((res) => {
+    try {
+      if (picturePages.has(res)) write(res, "image", imageNote(show));
+      else write(res, "gift", pictureAsGift(token, show));
+      delivered++;
+    } catch { open.delete(res); }
+  });
+  return delivered;
+}
+
 const withOnline = (screen: TvScreen) => ({ ...screen, online: pages.get(screen.token)?.size ?? 0 });
 
 export function registerTvRoutes(app: Express, injected: TvDeps) {
@@ -183,7 +204,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     let delivered = 0;
     for (const screen of targets) {
       shownImages.set(screen.token, show);
-      delivered += sendToTv(screen.token, "image", imageNote(show));
+      delivered += sendPicture(screen.token, show);
     }
     res.json({ shown: targets.length > 0, screens: targets.length, delivered });
   }));
@@ -280,6 +301,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
       write(res, "ready", { at: Date.now() });
+      if (req.query.img === "1") picturePages.add(res);
       open.add(res);
       pages.set(screen.token, open);
       const heartbeat = setInterval(() => {

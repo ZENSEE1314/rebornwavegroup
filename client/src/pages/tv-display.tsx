@@ -232,7 +232,7 @@ export default function TvDisplay() {
     if (!token) return;
     rememberedTenantSlug(); // saves ?tenant=<slug> as the cookie so every call below reaches this company's data
     void refresh();
-    const source = new EventSource(`/api/tv/${token}/stream`);
+    const source = new EventSource(`/api/tv/${token}/stream?img=1`); // img=1: this page shows pictures itself
     source.addEventListener("refresh", () => void refresh());
     source.addEventListener("gift", (event) => {
       waiting.current.push(JSON.parse((event as MessageEvent).data) as Gift);
