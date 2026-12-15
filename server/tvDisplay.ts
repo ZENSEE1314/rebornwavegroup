@@ -17,6 +17,9 @@ export interface TvDeps {
   writeSetting(value: string): Promise<void>;
   /** Every gift this company sells (its name, picture, effect and price), cheapest first, for the TV test. */
   giftTypes(companyId: number): Promise<Array<{ name: string; emoji: string; imageUrl: string; animation: string; kgoldCost: number }>>;
+  /** Any other saved value of the company (the pictures that stay on a TV are kept so a new version of the app does not drop them). */
+  readValue(key: string): Promise<string | null>;
+  writeValue(key: string, value: string): Promise<void>;
   /** Told whenever anything changes in the app (a song queued, a song finished …). */
   onAppChange(listener: (resource: string) => void): void;
   /** The song system's address and key, handed to the box with the TV link so one code links both. */
@@ -46,11 +49,39 @@ const recentGifts = new Map<number, GiftEvent[]>(); // company → latest gifts 
 interface ImageShow { id: string; mime: string; bytes: Buffer; caption: string; endsAt: number } // endsAt Infinity = until the admin takes it off
 const shownImages = new Map<string, ImageShow>(); // TV token → what it shows now
 
-const imageOn = (token: string): ImageShow | null => {
+// A picture that is no longer on show can still be fetched for a while: a TV page that started drawing it as a gift asks for it again and again while the effect plays.
+const RECENT_PICTURE_MS = 60 * 60 * 1000;
+const recentPictures = new Map<string, { show: ImageShow; at: number }>(); // picture id → it
+function rememberPicture(show: ImageShow) {
+  const now = Date.now();
+  recentPictures.forEach((entry, id) => { if (now - entry.at > RECENT_PICTURE_MS) recentPictures.delete(id); });
+  recentPictures.set(show.id, { show, at: now });
+}
+
+const PICTURES_KEY = "tvPictures";
+type StoredPicture = { id: string; mime: string; data: string; caption: string };
+
+async function storedPictures(): Promise<Record<string, StoredPicture>> {
+  try { return JSON.parse((await deps!.readValue(PICTURES_KEY)) || "{}"); } catch { return {}; }
+}
+
+/** What a TV shows now: a picture for a few seconds (memory), or one set to stay until taken off (kept in the database, so it survives a new version of the app). */
+async function imageOn(token: string): Promise<ImageShow | null> {
   const show = shownImages.get(token);
-  if (show && show.endsAt <= Date.now()) { shownImages.delete(token); return null; }
-  return show ?? null;
-};
+  if (show && show.endsAt <= Date.now()) shownImages.delete(token);
+  else if (show) return show;
+  const kept = (await storedPictures())[token];
+  if (!kept) return null;
+  const restored: ImageShow = { id: kept.id, mime: kept.mime, bytes: Buffer.from(kept.data, "base64"), caption: kept.caption, endsAt: Infinity };
+  shownImages.set(token, restored);
+  return restored;
+}
+
+async function keepPictures(change: (kept: Record<string, StoredPicture>) => void): Promise<void> {
+  const kept = await storedPictures();
+  change(kept);
+  await deps!.writeValue(PICTURES_KEY, JSON.stringify(kept));
+}
 /** What a TV page is told about its picture: the length is "seconds left", so a TV with a different clock still ends it on time. */
 const imageNote = (show: ImageShow | null) => (show ? { id: show.id, caption: show.caption, seconds: Number.isFinite(show.endsAt) ? Math.max(1, Math.ceil((show.endsAt - Date.now()) / 1000)) : IMAGE_SECONDS.untilRemoved } : null);
 
@@ -139,7 +170,10 @@ function sendPicture(token: string, show: ImageShow): number {
   return delivered;
 }
 
-const withOnline = (screen: TvScreen) => ({ ...screen, online: pages.get(screen.token)?.size ?? 0 });
+const withOnline = (screen: TvScreen) => {
+  const open = Array.from(pages.get(screen.token) ?? []);
+  return { ...screen, online: open.length, upToDate: open.filter((res) => picturePages.has(res)).length }; // upToDate: pages that know the picture feature
+};
 
 export function registerTvRoutes(app: Express, injected: TvDeps) {
   deps = injected;
@@ -201,7 +235,15 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
     const { screens } = await loadSetup();
     const targets = screens.filter((screen) => screen.token && screen.view !== "off" && (!wanted.token || wanted.token === "all" || wanted.token === screen.token));
     const show: ImageShow = { id: randomBytes(6).toString("hex"), mime: wanted.mime, bytes: wanted.bytes, caption: wanted.caption, endsAt: wanted.seconds === IMAGE_SECONDS.untilRemoved ? Infinity : Date.now() + wanted.seconds * 1000 };
+    rememberPicture(show);
     let delivered = 0;
+    const isPermanent = !Number.isFinite(show.endsAt);
+    await keepPictures((kept) => {
+      for (const screen of targets) {
+        if (isPermanent) kept[screen.token] = { id: show.id, mime: show.mime, data: show.bytes.toString("base64"), caption: show.caption };
+        else delete kept[screen.token];
+      }
+    });
     for (const screen of targets) {
       shownImages.set(screen.token, show);
       delivered += sendPicture(screen.token, show);
@@ -212,8 +254,9 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
   app.post("/api/reborn/admin/tv/hide-image", injected.requireAdmin(async (req, res) => {
     const token = String(req.body?.token ?? "");
     const { screens } = await loadSetup();
-    for (const screen of screens) {
-      if (token && token !== "all" && token !== screen.token) continue;
+    const hidden = screens.filter((screen) => !token || token === "all" || token === screen.token);
+    await keepPictures((kept) => { for (const screen of hidden) delete kept[screen.token]; });
+    for (const screen of hidden) {
       shownImages.delete(screen.token);
       sendToTv(screen.token, "image-off", {});
     }
@@ -274,7 +317,7 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
       const companyId = await injected.companyId(req);
       const lines = songLinesFor(await injected.songBoard(companyId), screen);
       const gifts = (recentGifts.get(companyId) ?? []).filter((gift) => screenCovers(screen, [gift.fromTable, gift.toTable])).slice(0, RECENT_GIFTS_SHOWN);
-      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts, image: imageNote(imageOn(screen.token)), build: SERVER_BUILD });
+      res.set("Cache-Control", "no-store").json({ name: screen.name, view: screen.view, tables: screen.tables, ...lines, gifts, image: imageNote(await imageOn(screen.token)), build: SERVER_BUILD });
     } catch (error) {
       console.error("tv state", error);
       res.status(500).json({ message: "TV data is not available" });
@@ -283,9 +326,10 @@ export function registerTvRoutes(app: Express, injected: TvDeps) {
 
   app.get("/api/tv/:token/image/:id", async (req, res) => {
     const screen = await screenFor(req.params.token);
-    const show = screen ? imageOn(screen.token) : null;
-    if (!show || show.id !== req.params.id) return res.status(404).end();
-    res.set({ "Content-Type": show.mime, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).send(show.bytes);
+    const show = screen ? ((await imageOn(screen.token)) ?? null) : null;
+    const wanted = show && show.id === req.params.id ? show : screen ? recentPictures.get(req.params.id)?.show : undefined;
+    if (!wanted) return res.status(404).end();
+    res.set({ "Content-Type": wanted.mime, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).send(wanted.bytes);
   });
 
   app.get("/api/tv/:token/stream", async (req, res) => {

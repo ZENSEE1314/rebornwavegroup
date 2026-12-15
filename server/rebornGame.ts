@@ -8951,6 +8951,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     },
     giftTypes: async (companyId) => (await db.select().from(kosGiftTypes).where(and(eq(kosGiftTypes.companyId, companyId), eq(kosGiftTypes.active, true))).orderBy(kosGiftTypes.kgoldCost, kosGiftTypes.sortOrder, kosGiftTypes.id))
       .map((row) => ({ name: row.name, emoji: row.emoji || "", imageUrl: row.imageUrl || "", animation: row.animation || "", kgoldCost: row.kgoldCost || 0 })),
+    readValue: async (key) => (await db.select().from(appSettings).where(eq(appSettings.key, key)))[0]?.value ?? null,
+    writeValue: async (key, value) => {
+      await db.insert(appSettings).values({ key, value, updatedAt: new Date() })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+    },
     onAppChange: onLiveUpdate,
     karaokeLink: async (req) => ({ token: await venueBridgeToken(), cloudUrl: publicBase(req), tenantSlug: currentTenant()?.slug || "" }),
   });
