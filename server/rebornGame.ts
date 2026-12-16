@@ -80,6 +80,7 @@ import { cloudSyncStatus, enableVenueSync } from "./venueSync/cloudRoutes";
 import { syncNow, venueSyncStatus } from "./venueSync/engine";
 import { registerPayslipRoutes, savePayslip, runPayrollReminder, runBonusReminder, type PayslipDeps } from "./payslips";
 import { bonusDueDate } from "@shared/bonusPay";
+import { coveredAdvances } from "@shared/advances";
 import type { PayslipData } from "@shared/payslip";
 import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
@@ -108,7 +109,7 @@ import {
   spinPrizes, spinResults, faqItems, supportTickets, supportMessages,
   kosGifts, songs, songRequests, friendships, chatMessages,
   appSettings, kosGiftTypes, adminLogs, topUpRequests, events,
-  posProducts, referrals, posTickets, posTicketItems, stockMovements, ledgerEntries, receiptMemory, staffCharges, staffItemCommissions, bottleKeeps, gameRanks, crmContacts, crmMessages, appointments,
+  posProducts, referrals, posTickets, posTicketItems, stockMovements, ledgerEntries, receiptMemory, staffCharges, staffAdvances, staffItemCommissions, bottleKeeps, gameRanks, crmContacts, crmMessages, appointments,
   staffAttendance, workerShifts, leaveRequests, bridgeCompanies, bridgeCompanyMembers, bridgePositions, bridgeStaffProfiles, bridgeStaffReviews, commissionHistory, expenseUploads, expenseVendors, supplierPayables, cashDrawerSessions,
   venueCheckins, memberWalletTransactions, memberPackages,
 } from "@shared/schema";
@@ -6769,6 +6770,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     // The service fee bonus of the period: added to each person's gross pay.
     const bonus=await payrollBonus({month,from,to,companyId:reborn.id,staff:staff as any[],settings:await readBonusSettings(),payDays:leaveRules.payDays,timeZone:countryOf(companyCountry()).timezone,venueDayOf:VENUE_DAY_OF,round:roundMoney});
     // The bonus is NOT part of the salary: it is paid on its own day (the 5th of the month after the period, `bonusDue`) with its own button, so it never enters `total` or the contributions.
+    const openAdvances=await db.select().from(staffAdvances).where(and(isNull(staffAdvances.repaidAt),isNull(staffAdvances.voidedAt)));
+    for(const row of staff as any[])row.advances=openAdvances.filter((x)=>x.userId===row.user_id).map((x)=>({id:x.id,amount:Number(x.amount),note:x.note||"",at:x.givenAt}));
     const bonusDue=bonusDueDate(month,periodStartDay);
     const bonusPaidRows=(((await db.execute(sql`SELECT user_id,amount,created_at FROM ledger_entries WHERE ref_type='payroll_bonus' AND ref_id LIKE ${`%:${month}`}`)) as any).rows||[]) as any[];
     const bonusPaidOf=new Map<string,any>(bonusPaidRows.map((r:any)=>[r.user_id,{amount:Number(r.amount),at:r.created_at}]));
@@ -6873,6 +6876,39 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await logAdmin(req,{targetType:"staff",targetId:userId,action:resigned?"staff_resigned":"staff_back",entityType:"profile",description:resigned?`Staff ${userId} marked as resigned (left the payroll list)`:`Staff ${userId} brought back to the payroll list`});
     res.json({message:tr(req, resigned?{ en: "Removed from the payroll list", zh: "已从工资名单移除", id: "Dihapus dari daftar gaji" }:{ en: "Brought back to the payroll list", zh: "已恢复到工资名单", id: "Dikembalikan ke daftar gaji" })});
   }));
+  // Early pay: money a staff member takes before payday. It is booked as a salary expense when it is given; at payday it is taken off the pay (the deduction) and the salary expense is that much smaller.
+  app.post("/api/reborn/admin/payroll/advance", requireAdmin(async(req,res)=>{
+    const b=req.body||{};const amount=roundMoney(Math.max(0,Number(b.amount)||0));const userId=String(b.userId||"");const note=String(b.note||"").trim().slice(0,200)||null;
+    if(!amount||!userId)return res.status(400).json({message:tr(req, { en: "Staff and amount are required", zh: "请填写员工和金额", id: "Staf dan jumlah wajib diisi" })});
+    const company=(await db.select().from(bridgeCompanies).where(eq(bridgeCompanies.slug,homeCompanySlug())).limit(1))[0];
+    if(!company)return res.status(404).json({message:tr(req, { en: "Company not found", zh: "找不到该公司", id: "Perusahaan tidak ditemukan" })});
+    const row=await db.transaction(async(tx:any)=>{
+      const [advance]=await tx.insert(staffAdvances).values({companyId:company.id,userId,amount:String(amount),note,givenBy:getUserId(req)}).returning();
+      await tx.insert(ledgerEntries).values({kind:"expense",category:"salary",amount:String(amount),note:`Early pay ${b.name||userId}${note?` · ${note}`:""} (taken off the next pay)`,refType:"staff_advance",refId:String(advance.id),userId});
+      return advance;
+    });
+    await logAdmin(req,{targetType:"payroll",targetId:String(row.id),action:"give_advance",entityType:"accounting",description:`Early pay ${b.name||userId}: ${amount}${note?` (${note})`:""}`});
+    void notifyUserI18n(userId,"advance_given",(lang)=>({title:pick(lang,{ en: "💵 Early pay recorded", zh: "💵 已记录预支工资", id: "💵 Gaji dimuka dicatat" }),body:`${formatMoneyIn(companyMoney(),amount)}${note?` · ${note}`:""}`})).catch(()=>{});
+    res.json({message:tr(req, { en: "Early pay recorded: {amount}", zh: "已记录预支工资：{amount}", id: "Gaji dimuka dicatat: {amount}" },{amount:formatMoneyIn(companyMoney(),amount)}),advance:row});
+  }));
+  // Cancel an early pay entered by mistake (only while it is not taken off a pay yet): the salary expense is put back as income.
+  app.post("/api/reborn/admin/payroll/advance/:id/void", requireAdmin(async(req,res)=>{
+    const id=Number(req.params.id);
+    const result=await db.transaction(async(tx:any)=>{
+      const [row]=await tx.update(staffAdvances).set({voidedAt:new Date(),voidedBy:getUserId(req)}).where(and(eq(staffAdvances.id,id),isNull(staffAdvances.repaidAt),isNull(staffAdvances.voidedAt))).returning();
+      if(!row)return null;
+      await tx.insert(ledgerEntries).values({kind:"income",category:"expense_reversal",amount:row.amount,note:`Early pay cancelled (${row.note||row.userId})`,refType:"staff_advance_void",refId:String(row.id),userId:row.userId});
+      return row;
+    });
+    if(!result)return res.status(404).json({message:tr(req, { en: "Early pay not found, or it is already taken off a pay", zh: "找不到该预支，或已从工资中扣除", id: "Gaji dimuka tidak ditemukan, atau sudah dipotong dari gaji" })});
+    await logAdmin(req,{targetType:"payroll",targetId:String(id),action:"void_advance",entityType:"accounting",description:`Early pay cancelled: ${result.amount} for ${result.userId}`});
+    res.json({ok:true});
+  }));
+  // A staff member's own early pay (what they took, and whether it was taken off a pay).
+  app.get("/api/reborn/my-advances", requireStaff(async(req,res)=>{
+    const rows=await db.select().from(staffAdvances).where(and(eq(staffAdvances.userId,getUserId(req)!),isNull(staffAdvances.voidedAt))).orderBy(desc(staffAdvances.givenAt)).limit(60);
+    res.json(rows.map((x)=>({id:x.id,amount:Number(x.amount),note:x.note||"",at:x.givenAt,repaidAt:x.repaidAt,repaidMonth:x.repaidMonth})));
+  }));
   // Pay the service fee bonus of a period (on the 5th of the month after it): its own expense, never mixed with the salary. One per person per period.
   app.post("/api/reborn/admin/payroll/bonus/pay", requireAdmin(async(req,res)=>{
     const b=req.body||{};const amount=roundMoney(Math.max(0,Number(b.amount)||0));const month=String(b.month||"");const userId=String(b.userId||"");
@@ -6904,6 +6940,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const {from:settleFrom,to:settleTo}=await payPeriodOf(month);
     const chargeIds=(Array.isArray(b.chargeIds)?b.chargeIds:[]).map((x:unknown)=>Number(x)).filter((x:number)=>Number.isInteger(x)&&x>0);
     await db.execute(sql`UPDATE staff_item_commissions SET settled_at=now() WHERE user_id=${userId} AND voided_at IS NULL AND settled_at IS NULL AND created_at>=${new Date(settleFrom+"T00:00:00Z")} AND created_at<${new Date(settleTo+"T00:00:00Z")}`);
+    // Early pay taken off this pay: only the advances the deduction really covers (after the charges ticked above) are marked paid back.
+    const advanceIds=(Array.isArray(b.advanceIds)?b.advanceIds:[]).map((x:unknown)=>Number(x)).filter((x:number)=>Number.isInteger(x)&&x>0);
+    if(advanceIds.length){
+      const chargeTotal=chargeIds.length?(await db.select().from(staffCharges).where(and(inArray(staffCharges.id,chargeIds),eq(staffCharges.userId,userId)))).reduce((n,x)=>n+Number(x.amount),0):0;
+      const mine=await db.select().from(staffAdvances).where(and(inArray(staffAdvances.id,advanceIds),eq(staffAdvances.userId,userId),isNull(staffAdvances.repaidAt),isNull(staffAdvances.voidedAt)));
+      const covered=coveredAdvances(mine.map((x)=>({id:x.id,amount:Number(x.amount)})),deduction-chargeTotal);
+      if(covered.length)await db.update(staffAdvances).set({repaidAt:new Date(),repaidMonth:month}).where(inArray(staffAdvances.id,covered));
+    }
     if(chargeIds.length)await db.update(staffCharges).set({settledAt:new Date(),settledNote:`Taken from the pay of ${month}`}).where(and(inArray(staffCharges.id,chargeIds),eq(staffCharges.userId,userId),isNull(staffCharges.settledAt)));
     await logAdmin(req,{targetType:"payroll",targetId:`${userId}:${month}`,action:"record_payroll",entityType:"accounting",description:`Payroll ${b.name||userId} ${month}: gross ${amount}, deduction ${deduction}${deductionNote?` (${deductionNote})`:""}, net ${netPay}, employer ${c.employer}`});
     // The payslip: what was earned (the parts must add up to the gross, else it is all "basic"), what the staff member paid, and the net pay.

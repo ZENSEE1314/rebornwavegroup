@@ -1194,6 +1194,21 @@ export const staffCharges = pgTable("staff_charges", {
   settledNote: varchar("settled_note"),
 });
 
+// Early pay: money a staff member took before payday. Given -> booked as a salary expense at once; taken off the pay at payday (repaid_at), or cancelled by mistake (voided_at).
+export const staffAdvances = pgTable("staff_advances", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id"),
+  userId: varchar("user_id").notNull(),
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
+  note: varchar("note"),
+  givenBy: varchar("given_by"),
+  givenAt: timestamp("given_at").defaultNow().notNull(),
+  repaidAt: timestamp("repaid_at"),
+  repaidMonth: varchar("repaid_month"),
+  voidedAt: timestamp("voided_at"),
+  voidedBy: varchar("voided_by"),
+});
+
 export const posTickets = pgTable("pos_tickets", {
   id: serial("id").primaryKey(),
   companyId: integer("company_id"),

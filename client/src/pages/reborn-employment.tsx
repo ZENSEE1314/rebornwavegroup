@@ -6,7 +6,8 @@ import { useToast } from "@/hooks/use-toast";
 import { RebornLayout } from "@/components/RebornLayout";
 import { useTranslation, localeTag } from "@/lib/i18n";
 import { SignaturePad, photoToDataUrl, type SignaturePadHandle } from "@/components/SignaturePad";
-import { FileText, IdCard, Landmark } from "lucide-react";
+import { FileText, IdCard, Landmark, Wallet } from "lucide-react";
+import { money } from "@/lib/money";
 
 const card = "rounded-2xl border border-white/10 bg-white/5 p-4 mb-4";
 
@@ -34,6 +35,27 @@ function Payslips() {
           <div><p className="text-sm font-semibold">{monthName(slip.month)}</p><p className="text-xs text-emerald-200">{t("emp.slipNet", { v: `${slip.currency.symbol} ${slip.net.toLocaleString("en-US", { minimumFractionDigits: slip.currency.decimals, maximumFractionDigits: slip.currency.decimals })}` })}</p></div>
           <button type="button" onClick={() => download(slip.month)} className="rounded-xl bg-white/10 px-3 py-2 text-xs font-bold">{t("emp.slipDownload")}</button>
         </div>
+      ))}
+    </div>
+  );
+}
+
+// The staff member's own early pay: what was taken before payday and whether it was taken off a pay already.
+function MyAdvances() {
+  const { t, language } = useTranslation();
+  const { data: list = [] } = useQuery<Array<{ id: number; amount: number; note: string; at: string; repaidAt: string | null; repaidMonth: string | null }>>({ queryKey: ["/api/reborn/my-advances"], queryFn: () => apiRequest("GET", "/api/reborn/my-advances").then((r) => r.json()) });
+  if (list.length === 0) return null;
+  const owed = list.filter((x) => !x.repaidAt).reduce((n, x) => n + x.amount, 0);
+  const day = (v: string) => new Date(v).toLocaleDateString(localeTag(language));
+  return (
+    <div className={card}>
+      <p className="font-bold flex items-center gap-2 mb-1"><Wallet className="w-4 h-4 text-sky-300" /> {t("emp.advTitle")}</p>
+      {owed > 0 && <p className="text-xs text-sky-200 mb-2">{t("emp.advOwed", { v: money(owed) })}</p>}
+      {list.map((x) => (
+        <p key={x.id} className="flex justify-between gap-2 text-xs py-1 border-t border-white/10">
+          <span className="min-w-0">{day(x.at)}{x.note ? ` · ${x.note}` : ""}{x.repaidAt && x.repaidMonth ? <span className="block text-white/40">{t("emp.advRepaid", { m: x.repaidMonth })}</span> : null}</span>
+          <b className={x.repaidAt ? "text-white/40" : "text-sky-200"}>{money(x.amount)}</b>
+        </p>
       ))}
     </div>
   );
@@ -145,6 +167,7 @@ export default function RebornEmployment() {
         )}
       </div>
 
+      <MyAdvances />
       <BankAccount />
 
       <div className={card}>
