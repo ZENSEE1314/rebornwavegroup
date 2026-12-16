@@ -6,7 +6,7 @@ import { useToast } from "@/hooks/use-toast";
 import { RebornLayout } from "@/components/RebornLayout";
 import { useTranslation, localeTag } from "@/lib/i18n";
 import { SignaturePad, photoToDataUrl, type SignaturePadHandle } from "@/components/SignaturePad";
-import { FileText, IdCard } from "lucide-react";
+import { FileText, IdCard, Landmark } from "lucide-react";
 
 const card = "rounded-2xl border border-white/10 bg-white/5 p-4 mb-4";
 
@@ -35,6 +35,34 @@ function Payslips() {
           <button type="button" onClick={() => download(slip.month)} className="rounded-xl bg-white/10 px-3 py-2 text-xs font-bold">{t("emp.slipDownload")}</button>
         </div>
       ))}
+    </div>
+  );
+}
+
+// The staff member's bank account for the salary; the admin can also type it in Payroll.
+function BankAccount() {
+  const { t, language } = useTranslation();
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const key = ["/api/reborn/my-bank"];
+  const { data } = useQuery<{ bankName: string; accountNumber: string; accountHolder: string; updatedAt: string | null }>({ queryKey: key, queryFn: () => apiRequest("GET", "/api/reborn/my-bank").then((r) => r.json()) });
+  const [edit, setEdit] = useState<{ bankName: string; accountNumber: string; accountHolder: string } | null>(null);
+  const shown = edit ?? { bankName: data?.bankName || "", accountNumber: data?.accountNumber || "", accountHolder: data?.accountHolder || "" };
+  const save = useMutation({
+    mutationFn: () => apiRequest("PUT", "/api/reborn/my-bank", shown).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: (d: any) => { toast({ title: d.message }); setEdit(null); qc.invalidateQueries({ queryKey: key }); },
+    onError: (e: any) => toast({ title: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
+  });
+  const field = "mt-2 w-full rounded-xl bg-white/10 px-3 py-2.5 text-sm";
+  return (
+    <div className={card}>
+      <p className="font-bold flex items-center gap-2 mb-1"><Landmark className="w-4 h-4 text-emerald-300" /> {t("emp.bankTitle")}</p>
+      <p className="text-xs text-white/50 mb-1">{t("emp.bankHint")}</p>
+      {data?.updatedAt && <p className="text-[11px] text-white/40">{t("emp.bankSavedOn", { d: new Date(data.updatedAt).toLocaleDateString(localeTag(language)) })}</p>}
+      <input value={shown.bankName} onChange={(e) => setEdit({ ...shown, bankName: e.target.value })} maxLength={60} placeholder={t("emp.bankName")} className={field} />
+      <input value={shown.accountNumber} onChange={(e) => setEdit({ ...shown, accountNumber: e.target.value })} maxLength={42} placeholder={t("emp.bankNo")} className={field} />
+      <input value={shown.accountHolder} onChange={(e) => setEdit({ ...shown, accountHolder: e.target.value })} maxLength={80} placeholder={t("emp.bankHolder")} className={field} />
+      <button onClick={() => save.mutate()} disabled={!edit || save.isPending} className="mt-2 w-full rounded-xl bg-emerald-400 py-2.5 text-sm font-bold text-black disabled:opacity-40">{t("emp.bankSave")}</button>
     </div>
   );
 }
@@ -116,6 +144,8 @@ export default function RebornEmployment() {
           </>
         )}
       </div>
+
+      <BankAccount />
 
       <div className={card}>
         <p className="font-bold flex items-center gap-2 mb-1"><FileText className="w-4 h-4 text-amber-300" /> {t("emp.contractTitle")}</p>

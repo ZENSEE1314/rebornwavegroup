@@ -182,6 +182,10 @@ export const bridgeStaffProfiles = pgTable("bridge_staff_profiles", {
   statutoryOn: boolean("statutory_on").notNull().default(true),
   deposit: decimal("deposit", { precision: 14, scale: 2 }).default("0").notNull(), // money the staff member left with the company
   depositNote: text("deposit_note"),
+  bankName: varchar("bank_name"), // where the salary is paid: typed by the staff member (App › Profile › My employment) or by the admin (Payroll)
+  bankAccountNumber: varchar("bank_account_number"),
+  bankAccountHolder: varchar("bank_account_holder"),
+  bankUpdatedAt: timestamp("bank_updated_at"), // the admin sees when it last changed, so a changed number is noticed before a payment
   realName: varchar("real_name"), // set by the admin: the real name of a person whose account uses another name
   staffKind: varchar("staff_kind").notNull().default("staff"), // staff | guard (a security guard works fixed hours and needs no attendance)
   shiftStart: varchar("shift_start"), // "HH:MM" — a guard's fixed shift, e.g. 18:00 to 06:00 (past midnight is fine)
