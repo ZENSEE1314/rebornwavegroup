@@ -78,7 +78,8 @@ import { isFoodItem } from "@shared/foodItems";
 import { VENUE_MODE, BACKGROUND_JOBS_OFF, CLOUD_URL } from "./venueMode";
 import { cloudSyncStatus, enableVenueSync } from "./venueSync/cloudRoutes";
 import { syncNow, venueSyncStatus } from "./venueSync/engine";
-import { registerPayslipRoutes, savePayslip, runPayrollReminder, type PayslipDeps } from "./payslips";
+import { registerPayslipRoutes, savePayslip, runPayrollReminder, runBonusReminder, type PayslipDeps } from "./payslips";
+import { bonusDueDate } from "@shared/bonusPay";
 import type { PayslipData } from "@shared/payslip";
 import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
@@ -1749,7 +1750,7 @@ export function registerRebornRoutes(app: Express) {
     payrollDay: async () => (await getSettings()).payrollDay,
     payrollStartDay: async () => (await getSettings()).payrollStartDay,
   };
-  if (!BACKGROUND_JOBS_OFF) setInterval(() => { void inEveryDataSpace(async () => { await runPayrollReminder(payslipDeps); }).catch((error) => console.error("[payroll reminder]", error)); }, PAYROLL_REMINDER_CHECK_MS);
+  if (!BACKGROUND_JOBS_OFF) setInterval(() => { void inEveryDataSpace(async () => { await runPayrollReminder(payslipDeps); await runBonusReminder(payslipDeps); }).catch((error) => console.error("[payroll reminder]", error)); }, PAYROLL_REMINDER_CHECK_MS);
 
   console.log("*** REBORN GAME ROUTES REGISTERED");
   void dedupeGiftTypes();
@@ -6767,7 +6768,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const refs=await db.execute(sql`SELECT c.introducer_id,COALESCE(NULLIF(trim(concat(u.first_name,' ',u.last_name)),''),u.email) name,count(*) referrals,sum(c.transaction_amount::numeric) referred_sales,sum(c.commission_amount::numeric) commission FROM commission_history c JOIN users u ON u.id=c.introducer_id WHERE c.status='completed' AND c.created_at>=${new Date(from+"T00:00:00Z")} AND c.created_at<${new Date(to+"T00:00:00Z")} GROUP BY c.introducer_id,u.first_name,u.last_name,u.email ORDER BY commission DESC`);
     // The service fee bonus of the period: added to each person's gross pay.
     const bonus=await payrollBonus({month,from,to,companyId:reborn.id,staff:staff as any[],settings:await readBonusSettings(),payDays:leaveRules.payDays,timeZone:countryOf(companyCountry()).timezone,venueDayOf:VENUE_DAY_OF,round:roundMoney});
-    for(const row of staff as any[]){row.bonus=bonus.people.get(row.user_id)||null;if(row.bonus?.amount){row.total=roundMoney(row.total+row.bonus.amount);row.contributions=computeContributions(rules,row.total,{birthDate:row.birth_date,residency:row.residency,statutoryOn:row.statutory_on},month,money.decimals);}}
+    // The bonus is NOT part of the salary: it is paid on its own day (the 5th of the month after the period, `bonusDue`) with its own button, so it never enters `total` or the contributions.
+    const bonusDue=bonusDueDate(month,periodStartDay);
+    const bonusPaidRows=(((await db.execute(sql`SELECT user_id,amount,created_at FROM ledger_entries WHERE ref_type='payroll_bonus' AND ref_id LIKE ${`%:${month}`}`)) as any).rows||[]) as any[];
+    const bonusPaidOf=new Map<string,any>(bonusPaidRows.map((r:any)=>[r.user_id,{amount:Number(r.amount),at:r.created_at}]));
+    for(const row of staff as any[]){row.bonus=bonus.people.get(row.user_id)||null;row.bonusDue=bonusDue;row.bonusPaid=bonusPaidOf.get(row.user_id)||null;}
     res.json({month,from,to,startDay:periodStartDay,staff,referrals:refs.rows||refs,rules,money,country:companyCountry(),leaveRules,bonusPool:{revenue:bonus.revenue,losses:bonus.losses,pool:bonus.pool,qualified:bonus.qualified,share:bonus.share}});
   }));
   const readBonusSettings=async():Promise<BonusSettings>=>({excused:await readSetting<string[]>("bonusExcused",[]),members:await readSetting<Record<string,boolean>>("bonusMembers",{}),forfeited:await readSetting<string[]>("bonusForfeited",[])});
@@ -6867,6 +6872,18 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(bridgeStaffProfiles).values({companyId:reborn.id,userId,status}).onConflictDoUpdate({target:[bridgeStaffProfiles.companyId,bridgeStaffProfiles.userId],set:{status,updatedAt:new Date()}});
     await logAdmin(req,{targetType:"staff",targetId:userId,action:resigned?"staff_resigned":"staff_back",entityType:"profile",description:resigned?`Staff ${userId} marked as resigned (left the payroll list)`:`Staff ${userId} brought back to the payroll list`});
     res.json({message:tr(req, resigned?{ en: "Removed from the payroll list", zh: "已从工资名单移除", id: "Dihapus dari daftar gaji" }:{ en: "Brought back to the payroll list", zh: "已恢复到工资名单", id: "Dikembalikan ke daftar gaji" })});
+  }));
+  // Pay the service fee bonus of a period (on the 5th of the month after it): its own expense, never mixed with the salary. One per person per period.
+  app.post("/api/reborn/admin/payroll/bonus/pay", requireAdmin(async(req,res)=>{
+    const b=req.body||{};const amount=roundMoney(Math.max(0,Number(b.amount)||0));const month=String(b.month||"");const userId=String(b.userId||"");
+    if(!amount||!/^\d{4}-\d{2}$/.test(month)||!userId)return res.status(400).json({message:tr(req, { en: "Staff, month and amount are required", zh: "请填写员工、月份和金额", id: "Staf, bulan, dan jumlah wajib diisi" })});
+    const refId=`${userId}:${month}`;
+    const existing=await db.select().from(ledgerEntries).where(and(eq(ledgerEntries.refType,"payroll_bonus"),eq(ledgerEntries.refId,refId))).limit(1);
+    if(existing.length)return res.status(409).json({message:tr(req, { en: "This bonus has already been recorded as paid", zh: "该奖金已记录为已付", id: "Bonus ini sudah dicatat dibayar" })});
+    const [row]=await db.insert(ledgerEntries).values({kind:"expense",category:"salary",amount:String(amount),note:`Service fee bonus ${b.name||userId} · ${month} (paid separately from the salary)`,refType:"payroll_bonus",refId,userId}).returning();
+    await logAdmin(req,{targetType:"payroll",targetId:refId,action:"pay_bonus",entityType:"accounting",description:`Service fee bonus ${b.name||userId} ${month}: ${amount}`});
+    void notifyUserI18n(userId,"bonus_paid",(lang)=>({title:pick(lang,{ en: "🎁 Your bonus is paid", zh: "🎁 奖金已发放", id: "🎁 Bonusmu sudah dibayar" }),body:formatMoneyIn(companyMoney(),amount)})).catch(()=>{});
+    res.json({message:tr(req, { en: "Bonus recorded as paid: {amount}", zh: "奖金已记录为已付：{amount}", id: "Bonus dicatat dibayar: {amount}" },{amount:formatMoneyIn(companyMoney(),amount)}),row});
   }));
   // Record a month's pay: the gross salary as an expense, plus the employer's statutory
   // contributions (CPF / BPJS…) as their own expense. The employee's share is part of the

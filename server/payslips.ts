@@ -10,6 +10,7 @@ import { registerCjk } from "./contractPdf";
 import { tr, asLang, type Lang } from "./i18n";
 import { sendEmailDetailed } from "./emailService";
 import { periodToPay } from "@shared/payPeriod";
+import { bonusDueDate, bonusPeriodDue, isBonusReminderDue } from "@shared/bonusPay";
 import { PAYSLIP_TEXT, formatAmount, isReminderDue, monthLabel, previousMonth, type PayrollClock, type PayslipData, type PayslipLang } from "@shared/payslip";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -158,6 +159,27 @@ export async function runPayrollReminder(deps: PayslipDeps, now = new Date()): P
     en: `💰 Payday: ${unpaid} staff still need to be paid for ${label("en")}. Open Admin › Payroll, check the month and press Record paid.`,
     zh: `💰 发薪日：还有 ${unpaid} 位员工未发放 ${label("zh")} 的工资。请打开 管理 › 薪资，核对月份后按“记录已付”。`,
     id: `💰 Hari gajian: ${unpaid} staf belum dibayar untuk ${label("id")}. Buka Admin › Penggajian, cek bulannya lalu tekan Catat dibayar.`,
+  });
+  return true;
+}
+
+const BONUS_REMINDED_KEY = "bonusRemindedFor";
+
+/** Run hourly in every company's data space: on the 5th the admins are told that the service fee bonus of the period that ended last month is due (it is never paid with the salary). Once per period; nothing if a bonus was already paid for it. */
+export async function runBonusReminder(deps: PayslipDeps, now = new Date()): Promise<boolean> {
+  const clock = wibClock(now);
+  const startDay = await deps.payrollStartDay();
+  const [marker] = await db.select().from(appSettings).where(eq(appSettings.key, BONUS_REMINDED_KEY));
+  if (!isBonusReminderDue(clock, startDay, marker?.value ?? null)) return false;
+  const label = bonusPeriodDue(clock, startDay);
+  await db.insert(appSettings).values({ key: BONUS_REMINDED_KEY, value: label, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value: label, updatedAt: new Date() } });
+  const alreadyPaid = rowsOf(await db.execute(sql`SELECT 1 FROM ledger_entries WHERE ref_type='payroll_bonus' AND ref_id LIKE ${`%:${label}`} LIMIT 1`)).length > 0;
+  if (alreadyPaid) return false;
+  const name = (lang: PayslipLang) => monthLabel(label, lang);
+  await deps.notifyAdmins({
+    en: `🎁 Bonus day (${bonusDueDate(label, startDay)}): the service fee bonus for ${name("en")} is paid today, not with the salary. Open Admin › Payroll, pick that month and press Bonus paid for each person.`,
+    zh: `🎁 奖金日（${bonusDueDate(label, startDay)}）：${name("zh")} 的服务费奖金今天发放，不与工资一起。请打开 管理 › 薪资，选择该月份，逐人点“奖金已付”。`,
+    id: `🎁 Hari bonus (${bonusDueDate(label, startDay)}): bonus biaya layanan ${name("id")} dibayar hari ini, bukan bersama gaji. Buka Admin › Penggajian, pilih bulannya lalu tekan Bonus dibayar untuk tiap orang.`,
   });
   return true;
 }
