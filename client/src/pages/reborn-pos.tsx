@@ -137,7 +137,8 @@ function useSavedCommission(billId: number) {
   }, [billId, sales, commission]);
   return { sales, setSales, commission, setCommission };
 }
-const commissionToSend = (c: CommissionInput) => (c.value > 0 ? c : undefined);
+// A bill can carry a second person (the PR who accompanied the client) with no agency on it, so it is sent for that too.
+const commissionToSend = (c: CommissionInput) => (c.value > 0 || c.bringerId ? c : undefined);
 const commissionAmountOf = (c: CommissionInput, base: number) => (c.value > 0 ? Math.min(Math.max(0, base), roundMoney(c.kind === "percent" ? (base * c.value) / 100 : c.value)) : 0);
 const commissionPreview = (c: CommissionInput, base: number) => { const amount = commissionAmountOf(c, base); return amount > 0 ? { commissionLabel: c.label, commissionPayee: c.payee, commissionAmount: amount } : {}; };
 
@@ -199,7 +200,7 @@ function CommissionPayer({ sales, onSales, value, onChange, base }: { sales: str
       return;
     }
     setIsAgencyPicked(false);
-    onChange(emptyCommission());
+    onChange({ ...emptyCommission(), bringerId: value.bringerId });
     onSales(choice);
   };
   return (
@@ -212,6 +213,13 @@ function CommissionPayer({ sales, onSales, value, onChange, base }: { sales: str
         </select>
       </label>
       {sales && <p className="mt-2 text-white/45">{t("pos.com.staffNote")}</p>}
+      <label className="mt-2 block font-semibold">🙋 {t("pos.com.bringer", { p: rates?.bringerPercent ?? 0 })}
+        <select value={value.bringerId ?? ""} onChange={(e) => onChange({ ...value, bringerId: e.target.value })} className={field}>
+          <option value="">{t("pos.com.bringerNone")}</option>
+          {staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+      </label>
+      {value.bringerId && <p className="mt-1 text-white/45">{t("pos.com.bringerNote", { p: rates?.bringerPercent ?? 0 })}</p>}
       {isAgency && (
         <>
           <p className="my-2 text-white/45">{t("pos.com.hint")}</p>
@@ -230,12 +238,6 @@ function CommissionPayer({ sales, onSales, value, onChange, base }: { sales: str
             </select>
             <input type="number" min={0} value={value.value || ""} onChange={(e) => onChange({ ...value, value: Math.max(0, Number(e.target.value)) })} className={field} />
           </div>
-          <label className="mt-2 block">{t("pos.com.bringer", { p: rates?.bringerPercent ?? 0 })}
-            <select value={value.bringerId ?? ""} onChange={(e) => onChange({ ...value, bringerId: e.target.value })} className={field}>
-              <option value="">{t("pos.com.bringerNone")}</option>
-              {staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-            </select>
-          </label>
           <p className="mt-1 text-white/45">{t("pos.com.leftOut")}</p>
           <button type="button" onClick={() => { onChange(emptyCommission()); setIsAgencyPicked(false); }} className="mt-2 text-white/50 underline">{t("pos.com.clear")}</button>
         </>

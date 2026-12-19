@@ -1208,10 +1208,12 @@ async function switchOffAutoAcceptOnce() {
   await db.insert(appSettings).values({ key: "appOrdersAutoAccept", value: "false", updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value: "false", updatedAt: new Date() } });
 }
 const SONG_LOOKAHEAD_FLAG = "songLookaheadAllByDefault";
+const SONG_LOOKAHEAD_ALL_AGAIN_FLAG = "songLookaheadAllAgain2026Dec"; // the choice was found back on 3 ("playing + 2") at some venues: put it on "all waiting songs" once more; the admin can still pick a number afterwards
 const DEFAULT_SONG_LOOKAHEAD = "30";
 // The saved "one song at a time" choice (0 / 1, or none) is raised to 30 (all waiting songs) once per company, so every queued song is already on the karaoke system; a higher saved number stays.
 async function raiseSongLookaheadOnce() {
-  if (!(await claimFlag(SONG_LOOKAHEAD_FLAG))) return;
+  const again = await claimFlag(SONG_LOOKAHEAD_ALL_AGAIN_FLAG);
+  if (!(await claimFlag(SONG_LOOKAHEAD_FLAG)) && !again) return;
   const [row] = await db.select().from(appSettings).where(eq(appSettings.key, "songLookahead"));
   if (Number(row?.value) >= Number(DEFAULT_SONG_LOOKAHEAD)) return;
   await db.insert(appSettings).values({ key: "songLookahead", value: DEFAULT_SONG_LOOKAHEAD, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value: DEFAULT_SONG_LOOKAHEAD, updatedAt: new Date() } });

@@ -23,6 +23,7 @@ describe("POS pay panels", () => {
   });
   it("should not book a separate commission for a staff member", () => {
     const section = source.slice(source.indexOf("function CommissionPayer("), source.indexOf("// Admin: the saved commissions"));
-    assert.ok(section.includes("onChange(emptyCommission());\n    onSales(choice);"));
+    // Choosing a staff member clears any agency commission but keeps the 2nd person (the PR who accompanied the client).
+    assert.ok(section.includes("onChange({ ...emptyCommission(), bringerId: value.bringerId });\n    onSales(choice);"));
   });
 });
