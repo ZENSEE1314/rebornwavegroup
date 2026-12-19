@@ -2603,6 +2603,8 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.adv.cancelAsk': { en: "Cancel this early pay? Use it only if it was entered by mistake.", zh: "取消这笔预支？仅在录入错误时使用。", id: "Batalkan gaji dimuka ini? Hanya jika salah input." },
   'admin.hr.lateWhy': { en: "Late {m} min: {why}", zh: "迟到 {m} 分钟：{why}", id: "Terlambat {m} menit: {why}" },
   'admin.hr.lateNoWhy': { en: "Late {m} min: no reason yet", zh: "迟到 {m} 分钟：尚无原因", id: "Terlambat {m} menit: belum ada alasan" },
+  'admin.pr.payPeriodAsk': { en: "You are paying: {month} ({from} – {to}). Is this the right month?", zh: "你正在发放：{month}（{from} – {to}）。月份对吗？", id: "Kamu membayar: {month} ({from} – {to}). Apakah bulannya benar?" },
+  'admin.pr.payNotEnded': { en: "⚠️ This period has NOT ended yet. To pay the last one, press Cancel and choose the month before.", zh: "⚠️ 这个周期还没有结束。要发上一期，请按取消并选择上个月。", id: "⚠️ Periode ini BELUM selesai. Untuk membayar periode sebelumnya, tekan Batal dan pilih bulan sebelumnya." },
   'admin.pr.paid': { en: "Paid", zh: "已付", id: "Sudah dibayar" },
   'admin.pr.paidHint': { en: "Press Paid after you have sent the salary.", zh: "工资发出后，请点“已付”。", id: "Tekan Sudah dibayar setelah gaji dikirim." },
   'admin.pr.paidDone': { en: "✓ Paid for {month}", zh: "✓ {month} 已付", id: "✓ Sudah dibayar untuk {month}" },
