@@ -126,6 +126,7 @@ export default function Login() {
   // ?next=/kos?table=V1&k=… — the member scanned a table QR before logging in.
   const nextPath = new URLSearchParams(window.location.search).get("next") || "";
   const scannedTable = (() => { try { return new URL(nextPath, window.location.origin).searchParams.get("table") || ""; } catch { return ""; } })();
+  const scannedKey = (() => { try { return new URL(nextPath, window.location.origin).searchParams.get("k") || ""; } catch { return ""; } })();
   const isPhoneBrowser = /Android|iPhone|iPad/i.test(navigator.userAgent) && !(window as any).__REBORN_NATIVE_APP__ && !/RebornWaveGroupApp/i.test(navigator.userAgent);
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -522,6 +523,12 @@ export default function Login() {
               <div className="mb-5 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3.5 text-center">
                 <p className="font-bold text-amber-200 text-sm">📷 {t("ac.login.tableScan", { t: scannedTable })}</p>
                 <p className="text-xs text-white/60 mt-1">{t("ac.login.tableScanHint")}</p>
+                {scannedKey && (
+                  <>
+                    <a href={`/open-order?table=${encodeURIComponent(scannedTable)}&k=${encodeURIComponent(scannedKey)}`} className="mt-3 block min-h-11 w-full rounded-xl bg-amber-300 py-2.5 text-center text-sm font-bold text-black no-underline">{t("ac.guest.order")}</a>
+                    <p className="mt-1 text-[11px] text-white/50">{t("ac.guest.orderHint")}</p>
+                  </>
+                )}
                 {isPhoneBrowser && (
                   <a href={`rebornwave://open?path=${encodeURIComponent(nextPath)}`} className="inline-block mt-2.5 px-4 py-2 rounded-xl bg-amber-300 text-black text-xs font-bold">{t("ac.login.openInApp")}</a>
                 )}
