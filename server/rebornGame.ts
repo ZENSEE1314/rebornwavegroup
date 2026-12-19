@@ -2606,6 +2606,44 @@ export function registerRebornRoutes(app: Express) {
     await changeServiceCalls((calls) => ({ calls: calls.filter((call) => call.id !== req.params.id), result: null }));
     res.json({ ok: true });
   }));
+  // ── Guests: someone who scanned a table QR and has no account can order. ──
+  // The guest is a real (password-less) member row with authProvider "guest", made only from a valid table QR, so its bills and points are kept. It gets no sign-up KGOLD.
+  // Later they sign up or log in: `claim` moves the guest's bills and points to that account (the guest keeps a signed token on the phone, so nobody can claim someone else's).
+  const GUEST_PROVIDER = "guest";
+  const guestToken = async (guestId: string) => (await import("crypto")).createHmac("sha256", await tableQrSecret()).update(`guest:${guestId}`).digest("base64url").slice(0, 24);
+  app.post("/api/auth/guest", async (req, res) => {
+    try {
+      const table = String(req.body?.table || "").trim().slice(0, MAX_TABLE_LABEL_LENGTH);
+      if (!table || String(req.body?.k || "") !== await tableSig(table)) return res.status(400).json({ message: tr(req, { en: "This table QR isn't valid. Ask staff for help.", zh: "此桌位二维码无效，请联系员工。", id: "QR meja ini tidak valid. Minta bantuan staf." }) });
+      const id = `guest_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const [guest] = await db.insert(users).values({ id, email: null, username: `guest-${id.slice(-6)}`, firstName: "Guest", lastName: "", password: null, authProvider: GUEST_PROVIDER, referralCode: await storage.createReferralCode(), loyaltyPoints: 0, createdAt: new Date(), updatedAt: new Date() }).returning();
+      await new Promise<void>((resolve, reject) => req.login(guest as any, (err) => (err ? reject(err) : resolve())));
+      await venueCheckIn(guest.id, table);
+      await markArrivedFromScan(guest.id, table).catch(() => {});
+      res.json({ guest: true, id: guest.id, token: await guestToken(guest.id), table });
+    } catch (e) { console.error("guest account", e); res.status(500).json({ message: tr(req, { en: "Could not start. Please try again.", zh: "无法开始，请重试。", id: "Tidak bisa memulai. Coba lagi." }) }); }
+  });
+  app.post("/api/reborn/guest/claim", requireAuth, async (req, res) => {
+    try {
+      const me = getUserId(req)!;
+      const guestId = String(req.body?.guestId || "");
+      const [guest] = guestId ? await db.select().from(users).where(eq(users.id, guestId)).limit(1) : [];
+      const [owner] = await db.select().from(users).where(eq(users.id, me)).limit(1);
+      const expected = guestId ? await guestToken(guestId) : "";
+      if (!guest || guest.authProvider !== GUEST_PROVIDER || !owner || owner.authProvider === GUEST_PROVIDER || me === guestId || String(req.body?.token || "") !== expected)
+        return res.status(400).json({ message: tr(req, { en: "Nothing to move.", zh: "没有可转移的内容。", id: "Tidak ada yang dipindahkan." }) });
+      const name = [owner.firstName, owner.lastName].filter(Boolean).join(" ") || owner.username || null;
+      const result = await db.transaction(async (tx: any) => {
+        const tickets = await tx.update(posTickets).set({ memberId: me, memberCode: owner.referralCode || null, memberName: name }).where(eq(posTickets.memberId, guestId)).returning({ id: posTickets.id });
+        await tx.update(songRequests).set({ userId: me }).where(eq(songRequests.userId, guestId));
+        const points = Number(guest.loyaltyPoints) || 0, lifetime = Number(guest.lifetimePoints) || 0;
+        if (points || lifetime) await tx.update(users).set({ loyaltyPoints: sql`${users.loyaltyPoints} + ${points}`, lifetimePoints: sql`${users.lifetimePoints} + ${lifetime}`, updatedAt: new Date() }).where(eq(users.id, me));
+        await tx.update(users).set({ authProvider: "guest_merged", loyaltyPoints: 0, lifetimePoints: 0, updatedAt: new Date() }).where(eq(users.id, guestId));
+        return { bills: tickets.length, points };
+      });
+      res.json({ ...result, message: tr(req, { en: "Your guest orders and points are now on your account.", zh: "你的访客订单和积分已转入你的账户。", id: "Pesanan tamu dan poinmu sekarang ada di akunmu." }) });
+    } catch (e) { console.error("guest claim", e); res.status(500).json({ message: tr(req, { en: "Could not move your orders.", zh: "无法转移你的订单。", id: "Tidak bisa memindahkan pesananmu." }) }); }
+  });
   app.post("/api/reborn/venue/checkin", requireAuth, async (req, res) => {
     const userId = getUserId(req)!;
     // Table QR (fixed, printed on each table): checks in and seats you at that table.

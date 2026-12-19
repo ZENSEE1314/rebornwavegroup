@@ -1,3 +1,4 @@
+import { GuestBenefits } from "@/components/GuestBenefits";
 import { forgetOfflineData, prepareOfflinePos, useIsOffline } from "@/lib/offline-sales";
 import { PasswordInput } from "@/components/PasswordInput";
 import { useState, useEffect, useRef, type ReactNode } from "react";
@@ -188,6 +189,7 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
       <PullToRefresh />
       {festival && <FestivalParticles theme={festival.theme} />}
       <ServiceCallAlert />
+      <GuestBenefits />
       <AlarmEnableBar />
       <NewOrderAlert />
       <ReadyItemsAlert />
