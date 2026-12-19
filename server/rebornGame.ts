@@ -4844,6 +4844,20 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const bill = ticket ? { salesStaffId: ticket.salesStaffId, salesStaffName: ticket.salesStaffName, commissionLabel: ticket.commissionLabel, commissionPayee: ticket.commissionPayee, commissionAmount: ticket.commissionAmount, bringerId: ticket.bringerId, bringerName: ticket.bringerName, base: await agencyBaseOf(ticket.id, Number(ticket.subtotal), Number(ticket.discount)), isPaid: ticket.status === "paid" } : null;
     res.json({ bill, items, rows: rows.map((r) => ({ ...r, staffName: [r.firstName, r.lastName].filter(Boolean).join(" ") || r.userId, isSettled: !!r.settledAt, isCashPaid: !!r.paidLedgerId })) });
   }));
+  // The staff member picked in "Commission to" on an OPEN bill is saved on the bill at once (not only on the cashier's device), so whoever pays it, from any device, credits the right person.
+  app.post("/api/reborn/pos/orders/:id/sales-staff", requireStaff(async (req, res) => {
+    const [order] = await db.select().from(posTickets).where(eq(posTickets.id, Number(req.params.id)));
+    if (!order || order.status !== "open") return res.status(400).json({ message: tr(req, { en: "Only an open bill can be changed here", zh: "这里只能修改未结账单", id: "Hanya tagihan terbuka yang bisa diubah di sini" }) });
+    const asked = String(req.body?.staffId || "").trim();
+    let name: string | null = null;
+    if (asked) {
+      const person = await storage.getUser(asked);
+      if (!person || (person.role !== "staff" && person.role !== "admin")) return res.status(400).json({ message: tr(req, { en: "Pick a staff member", zh: "请选择员工", id: "Pilih staf" }) });
+      name = [person.firstName, person.lastName].filter(Boolean).join(" ") || person.username || person.email || asked;
+    }
+    await db.update(posTickets).set({ salesStaffId: asked || null, salesStaffName: name }).where(eq(posTickets.id, order.id));
+    res.json({ salesStaffId: asked || null, salesStaffName: name });
+  }));
   // Change who is credited with a bill ("Commission to" the staff member on the pay panel): their daily sales and tier commission follow the bill. Empty = no one.
   app.post("/api/reborn/admin/accounting/orders/:id/sales-staff", requireAdmin(async (req, res) => {
     const [order] = await db.select().from(posTickets).where(eq(posTickets.id, Number(req.params.id)));
@@ -5714,10 +5728,18 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   app.get("/api/reborn/pos/orders", requireStaff(async (req, res) => {
     const status = String(req.query.status || "open");
     const cid = await rebornCompanyId(req);
-    const rows = await db.select().from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.status, status))).orderBy(desc(posTickets.createdAt)).limit(100);
+    // Paid / refunded bills of one venue day (`day`) or a whole month (`month`, "YYYY-MM"): any past date, not only the newest 100.
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || "")) ? String(req.query.day) : "";
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? String(req.query.month) : "";
+    const billDay = VENUE_DAY_OF(sql`COALESCE(${posTickets.paidAt}, ${posTickets.createdAt})`);
+    const range = status === "open" ? undefined : day ? sql`${billDay} = ${day}::date` : month ? sql`${billDay} >= ${`${month}-01`}::date AND ${billDay} < (${`${month}-01`}::date + interval '1 month')` : undefined;
+    const rows = await db.select().from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.status, status), range)).orderBy(desc(sql`COALESCE(${posTickets.paidAt}, ${posTickets.createdAt})`)).limit(range ? 3000 : 100);
     const numbers = status === "open" ? new Map<number, { seq: number; day: string }>() : await receiptNumbers(cid, rows.map((o) => o.id));
-    const withItems = await Promise.all(rows.map(async (o) => ({ ...o, receiptSeq: numbers.get(o.id)?.seq, receiptDay: numbers.get(o.id)?.day, items: await db.select().from(posTicketItems).where(eq(posTicketItems.orderId, o.id)) })));
-    res.json(withItems);
+    const ids = rows.map((o) => o.id);
+    const allItems = ids.length ? await db.select().from(posTicketItems).where(inArray(posTicketItems.orderId, ids)) : [];
+    const itemsOf = new Map<number, typeof allItems>();
+    for (const item of allItems) itemsOf.set(item.orderId, [...(itemsOf.get(item.orderId) || []), item]);
+    res.json(rows.map((o) => ({ ...o, receiptSeq: numbers.get(o.id)?.seq, receiptDay: numbers.get(o.id)?.day, items: itemsOf.get(o.id) || [] })));
   }));
   // Not paid at closing time: the bill is kept open "on account" with who owes it, printed for them, and the table is free again. Next day it is still in the POS list; when it is paid it is paid like any bill (and counts that day).
   const ON_ACCOUNT_CUSTOMER_MAX = 80;

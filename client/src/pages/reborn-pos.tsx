@@ -127,14 +127,21 @@ function writeSavedCommission(billId: number, saved: SavedCommission | null) {
     else localStorage.removeItem(SAVED_COMMISSION_KEY + billId);
   } catch { /* storage blocked: the commission just is not remembered */ }
 }
-function useSavedCommission(billId: number) {
-  const [initial] = useState(() => readSavedCommission(billId));
+// `serverSales` = who the bill already credits in the data: the pick is saved on the bill itself (any device or cashier sees it), this device's copy only keeps the rest.
+function useSavedCommission(billId: number, serverSales?: string | null) {
+  const [initial] = useState(() => { const saved = readSavedCommission(billId); return { ...saved, sales: saved.sales || serverSales || "" }; });
   const [sales, setSales] = useState(initial.sales);
   const [commission, setCommission] = useState(initial.commission);
+  const lastSaved = useRef(serverSales || "");
   useEffect(() => {
-    const isEmpty = !sales && !commission.payee && commission.value <= 0;
+    const isEmpty = !sales && !commission.payee && commission.value <= 0 && !commission.bringerId;
     writeSavedCommission(billId, isEmpty ? null : { sales, commission });
   }, [billId, sales, commission]);
+  useEffect(() => {
+    if (sales === lastSaved.current) return;
+    lastSaved.current = sales;
+    apiRequest("POST", `/api/reborn/pos/orders/${billId}/sales-staff`, { staffId: sales }).catch(() => { lastSaved.current = "\u0000"; });
+  }, [billId, sales]);
   return { sales, setSales, commission, setCommission };
 }
 // A bill can carry a second person (the PR who accompanied the client) with no agency on it, so it is sent for that too.
@@ -835,7 +842,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
   const productById = useMemo(() => new Map(products.map((p)=>[p.id,p])), [products]);
   const orderDrinks = (order.items || []).filter((item:any)=>!OFF_BILL.includes(item.status)).map((item:any)=>({ name:item.name, category:productById.get(item.productId)?.category || "", productId:item.productId, qty:item.qty })).filter((item:any)=>isDrink(item.category,item.name));
   const [code, setCode] = useState("");
-  const { sales, setSales, commission, setCommission } = useSavedCommission(order.id);
+  const { sales, setSales, commission, setCommission } = useSavedCommission(order.id, (order as any).salesStaffId);
   const [discount, setDiscount] = useState(Number((order as any).discount) || 0);
   const [discPct, setDiscPct] = useState("");
   const [discReason, setDiscReason] = useState((order as any).discountReason || "");
@@ -1287,12 +1294,14 @@ function collectedByMethod(paid: any[]): Record<CollectedMethod, number> {
 function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const { data: orders = [], isLoading } = useQuery<Order[]>({ queryKey: ["/api/reborn/pos/orders", "paid"], queryFn: () => apiRequest("GET", "/api/reborn/pos/orders?status=paid").then((r) => r.json()) });
-  const { data: refunded = [] } = useQuery<Order[]>({ queryKey: ["/api/reborn/pos/orders", "refunded"], queryFn: () => apiRequest("GET", "/api/reborn/pos/orders?status=refunded").then((r) => r.json()) });
   const { t, language } = useTranslation();
   const [day, setDay] = useState(() => businessDayOf(new Date()));
+  const [wholeMonth, setWholeMonth] = useState(false); // any past day or month can be opened: the server sends only that day / month, not just the newest bills
+  const scope = wholeMonth ? `month=${day.slice(0, 7)}` : `day=${day}`;
+  const { data: orders = [], isLoading } = useQuery<Order[]>({ queryKey: ["/api/reborn/pos/orders", "paid", scope], queryFn: () => apiRequest("GET", `/api/reborn/pos/orders?status=paid&${scope}`).then((r) => r.json()) });
+  const { data: refunded = [] } = useQuery<Order[]>({ queryKey: ["/api/reborn/pos/orders", "refunded", scope], queryFn: () => apiRequest("GET", `/api/reborn/pos/orders?status=refunded&${scope}`).then((r) => r.json()) });
   const [openBillId, setOpenBillId] = useState<number | null>(null);
-  const isToday = (o: any) => businessDayOf(o.paidAt || o.createdAt || Date.now()) === day;
+  const isToday = (o: any) => { const billDay = businessDayOf(o.paidAt || o.createdAt || Date.now()); return wholeMonth ? billDay.slice(0, 7) === day.slice(0, 7) : billDay === day; };
   const paidToday = orders.filter(isToday);
   const refundedToday = refunded.filter(isToday);
   const all = [...paidToday, ...refundedToday].sort((a: any, b: any) => new Date(b.paidAt || b.createdAt).getTime() - new Date(a.paidAt || a.createdAt).getTime());
@@ -1323,6 +1332,7 @@ function SalesTodayTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </div>
       <label className="flex items-center gap-2 text-xs text-white/60">{t("pos.sales.day")}<input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="rounded-lg border border-white/10 bg-black/30 px-2 py-1.5 text-sm text-white" /></label>
+      <label className="flex items-center gap-2 text-xs text-white/60"><input type="checkbox" checked={wholeMonth} onChange={(e) => setWholeMonth(e.target.checked)} />{t("pos.sales.wholeMonth")}</label>
       {totalCommission > 0 && (
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-2xl bg-white/5 border border-white/10 p-3"><p className="text-[11px] text-white/45">{t("pos.rc.commissionBase")}</p><p className="text-lg font-extrabold">{rp(salesNoFeeTax)}</p></div>

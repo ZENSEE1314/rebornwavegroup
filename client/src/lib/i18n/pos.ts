@@ -79,6 +79,7 @@ export const posT: Record<string, { en: string; zh: string; id: string }> = {
   'pos.rc.duplicate': { en: "DUPLICATE", zh: "副本", id: "DUPLIKAT" },
   'pos.rc.reprinted': { en: "Printed again {when}", zh: "重新打印于 {when}", id: "Dicetak ulang {when}" },
   'pos.sales.printDuplicate': { en: "Print duplicate", zh: "打印副本", id: "Cetak duplikat" },
+  'pos.sales.wholeMonth': { en: "Whole month of this date (to count commission)", zh: "整个月（用于计算佣金）", id: "Satu bulan penuh dari tanggal ini (untuk hitung komisi)" },
   'pos.sales.day': { en: "Day", zh: "日期", id: "Tanggal" },
   'pos.kitchen.open': { en: "Kitchen & bar screen", zh: "厨房 / 吧台屏幕", id: "Layar dapur & bar" },
   'pos.kitchen.title': { en: "Kitchen screen", zh: "厨房屏幕", id: "Layar dapur" },
