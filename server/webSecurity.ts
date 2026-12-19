@@ -73,7 +73,7 @@ const RULES: LimitRule[] = [
   { name: "reset-password", method: "POST", pattern: /^\/api\/auth\/reset-password\/?$/, perAddress: { windowMinutes: 60, max: 30 } },
   { name: "change-password", method: "POST", pattern: /^\/api\/auth\/change-password\/?$/, perAddress: { windowMinutes: 60, max: 30 } },
   { name: "apply-referral", method: "POST", pattern: /^\/api\/auth\/apply-referral\/?$/, perAddress: { windowMinutes: 60, max: 60 } },
-  { name: "guest-signup", method: "POST", pattern: /^\/api\/auth\/guest\/?$/, perAddress: { windowMinutes: 10, max: 15 } },
+  { name: "open-order", method: "POST", pattern: /^\/api\/open\/order\/?$/, perAddress: { windowMinutes: 10, max: 20 } },
   { name: "chat-login", method: "GET", pattern: /^\/api\/chat-login\/[^/]+\/?$/, perAddress: { windowMinutes: 10, max: 60 } },
 ];
 

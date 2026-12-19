@@ -1,4 +1,3 @@
-import { GUEST_ORDER_EVENT } from "@/components/GuestBenefits";
 import { ScanFirstCard } from "@/components/VenueScan";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -68,7 +67,6 @@ export default function RebornOrder() {
     onSuccess: ({ ok, d }) => {
       if (!ok) { toast({ title: t("vn.order.couldntOrder"), description: d.message, variant: "destructive" }); return; }
       toast({ title: t("vn.order.sentToast"), description: d.message });
-      window.dispatchEvent(new Event(GUEST_ORDER_EVENT)); // a guest is then asked to sign up for the points of this order
       setCart({});
       qc.invalidateQueries({ queryKey: ["/api/reborn/shop/my-orders"] });
       qc.invalidateQueries({ queryKey: ["/api/reborn/shop/products"] });

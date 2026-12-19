@@ -142,6 +142,7 @@ const RebornEggClaim       = lazy(() => import("@/pages/reborn-puzzle").then((m)
 const RebornGames          = withText("games", () => import("@/pages/reborn-games"));
 const RebornAttend         = lazy(() => import("@/pages/reborn-attend"));
 const OrderTable           = lazy(() => import("@/pages/order-table"));
+const OpenOrder            = lazy(() => import("@/pages/open-order"));
 const TicketView           = lazy(() => import("@/pages/ticket-view"));
 const TenantEntry          = lazy(() => import("@/pages/tenant-entry"));
 const RebornSupport        = lazy(() => import("@/pages/reborn-support"));
@@ -427,6 +428,7 @@ function Router() {
         <Route path="/welcome" component={Landing} />
         <Route path="/attend" component={RebornAttend} />
         <Route path="/order/t/:token" component={OrderTable} />
+        <Route path="/open-order" component={OpenOrder} />
         <Route path="/ticket/:code" component={TicketView} />
         <Route path="/t/:slug" component={TenantEntry} />
         <Route path="/tv/:token" component={TvDisplay} />

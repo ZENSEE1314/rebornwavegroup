@@ -2606,43 +2606,70 @@ export function registerRebornRoutes(app: Express) {
     await changeServiceCalls((calls) => ({ calls: calls.filter((call) => call.id !== req.params.id), result: null }));
     res.json({ ok: true });
   }));
-  // ── Guests: someone who scanned a table QR and has no account can order. ──
-  // The guest is a real (password-less) member row with authProvider "guest", made only from a valid table QR, so its bills and points are kept. It gets no sign-up KGOLD.
-  // Later they sign up or log in: `claim` moves the guest's bills and points to that account (the guest keeps a signed token on the phone, so nobody can claim someone else's).
-  const GUEST_PROVIDER = "guest";
-  const guestToken = async (guestId: string) => (await import("crypto")).createHmac("sha256", await tableQrSecret()).update(`guest:${guestId}`).digest("base64url").slice(0, 24);
-  app.post("/api/auth/guest", async (req, res) => {
-    try {
-      const table = String(req.body?.table || "").trim().slice(0, MAX_TABLE_LABEL_LENGTH);
-      if (!table || String(req.body?.k || "") !== await tableSig(table)) return res.status(400).json({ message: tr(req, { en: "This table QR isn't valid. Ask staff for help.", zh: "此桌位二维码无效，请联系员工。", id: "QR meja ini tidak valid. Minta bantuan staf." }) });
-      const id = `guest_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      const [guest] = await db.insert(users).values({ id, email: null, username: `guest-${id.slice(-6)}`, firstName: "Guest", lastName: "", password: null, authProvider: GUEST_PROVIDER, referralCode: await storage.createReferralCode(), loyaltyPoints: 0, createdAt: new Date(), updatedAt: new Date() }).returning();
-      await new Promise<void>((resolve, reject) => req.login(guest as any, (err) => (err ? reject(err) : resolve())));
-      await venueCheckIn(guest.id, table);
-      await markArrivedFromScan(guest.id, table).catch(() => {});
-      res.json({ guest: true, id: guest.id, token: await guestToken(guest.id), table });
-    } catch (e) { console.error("guest account", e); res.status(500).json({ message: tr(req, { en: "Could not start. Please try again.", zh: "无法开始，请重试。", id: "Tidak bisa memulai. Coba lagi." }) }); }
+  // ── Open orders: anyone who scanned a table QR can order with no account and no sign-in ──
+  // The order lands on the table's bill like any app order but waits for the counter to accept it (an anonymous order is never auto-accepted). The phone keeps a signed
+  // token per order: signing up or logging in afterwards moves that order to the account (`claim`), and its points go there too (paid later = at payment, already paid = at once).
+  const OPEN_ORDER_USER = "open-order";
+  const orderClaimToken = async (orderNo: string) => (await import("crypto")).createHmac("sha256", await tableQrSecret()).update(`order:${orderNo}`).digest("base64url").slice(0, 24);
+  const openTableOk = async (req: Request) => {
+    const table = String(req.query.table ?? req.body?.table ?? "").trim().slice(0, MAX_TABLE_LABEL_LENGTH);
+    const k = String(req.query.k ?? req.body?.k ?? "");
+    return table && k === await tableSig(table) ? table : "";
+  };
+  app.get("/api/open/menu", async (req, res) => {
+    const table = await openTableOk(req);
+    if (!table) return res.status(400).json({ message: tr(req, { en: "This table QR isn't valid. Ask staff for help.", zh: "此桌位二维码无效，请联系员工。", id: "QR meja ini tidak valid. Minta bantuan staf." }) });
+    res.set("Cache-Control", "no-store").json({ table, products: await shopMenu(req) });
   });
-  app.post("/api/reborn/guest/claim", requireAuth, async (req, res) => {
+  app.post("/api/open/order", async (req, res) => {
+    try {
+      const table = await openTableOk(req);
+      if (!table) return res.status(400).json({ message: tr(req, { en: "This table QR isn't valid. Ask staff for help.", zh: "此桌位二维码无效，请联系员工。", id: "QR meja ini tidak valid. Minta bantuan staf." }) });
+      const cid = await rebornCompanyId(req);
+      let [order] = await db.select().from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.status, "open"), eq(posTickets.onAccount, false), eq(posTickets.tableNumber, table))).limit(1);
+      const { clean, error } = await resolveItems(Array.isArray(req.body?.items) ? req.body.items : [], reqLang(req), false, await unitsOnBill(order?.id));
+      if (error) return res.status(400).json({ message: error });
+      if (!clean!.length) return res.status(400).json({ message: tr(req, { en: "Your order is empty", zh: "你的订单是空的", id: "Pesananmu kosong" }) });
+      if (!order) {
+        [order] = await db.insert(posTickets).values({ companyId: cid, orderNo: "A" + Date.now().toString(36).toUpperCase(), source: "app", status: "open", ...(await ticketRates()), memberName: "Guest", tableNumber: table, orderMode: req.body?.orderMode === "take_away" ? "take_away" : "dine_in", subtotal: "0", total: "0" }).returning();
+      }
+      await appendItems(order.id, order.orderNo, clean!, OPEN_ORDER_USER, "pending", "app");
+      emitLiveUpdate("/api/reborn/pos/orders", { action: "NEW_ORDER", resource: String(order.id) });
+      const itemCount = clean!.length;
+      notifyStaffI18n("new_order", (lang) => ({
+        title: pick(lang, { en: "New order {no}", zh: "新订单 {no}", id: "Pesanan baru {no}" }, { no: order.orderNo }),
+        body: pick(lang, { en: "Guest · Table {t} · {n} item(s)", zh: "访客 · {t} 号桌 · {n} 件商品", id: "Tamu · Meja {t} · {n} item" }, { t: table, n: itemCount }),
+      }), { path: "/reborn-pos", ticketId: order.id }).catch((e) => console.warn("new_order open push failed", e));
+      pushAdminsI18n((lang) => ({ title: pick(lang, { en: "🛎️ New order", zh: "🛎️ 新订单", id: "🛎️ Pesanan baru" }), body: pick(lang, { en: "Table {t} · Guest — needs Accept/Reject", zh: "{t} 号桌 · 访客 — 需要接单/拒单", id: "Meja {t} · Tamu — perlu Terima/Tolak" }, { t: table }) })).catch(() => {});
+      res.json({ message: tr(req, { en: "Order sent — waiting for the counter to accept.", zh: "订单已发送——等待柜台接单。", id: "Pesanan terkirim — menunggu kasir menerima." }), orderNo: order.orderNo, token: await orderClaimToken(order.orderNo), total: Number(order.total) });
+    } catch (e) { console.error("open order", e); res.status(500).json({ message: tr(req, { en: "Could not send the order. Please try again.", zh: "无法发送订单，请重试。", id: "Pesanan gagal dikirim. Coba lagi." }) }); }
+  });
+  // After sign-up or log-in: the orders this phone made without an account become the member's; their points follow.
+  app.post("/api/reborn/orders/claim", requireAuth, async (req, res) => {
     try {
       const me = getUserId(req)!;
-      const guestId = String(req.body?.guestId || "");
-      const [guest] = guestId ? await db.select().from(users).where(eq(users.id, guestId)).limit(1) : [];
       const [owner] = await db.select().from(users).where(eq(users.id, me)).limit(1);
-      const expected = guestId ? await guestToken(guestId) : "";
-      if (!guest || guest.authProvider !== GUEST_PROVIDER || !owner || owner.authProvider === GUEST_PROVIDER || me === guestId || String(req.body?.token || "") !== expected)
-        return res.status(400).json({ message: tr(req, { en: "Nothing to move.", zh: "没有可转移的内容。", id: "Tidak ada yang dipindahkan." }) });
+      if (!owner) return res.status(400).json({ message: tr(req, { en: "Nothing to move.", zh: "没有可转移的内容。", id: "Tidak ada yang dipindahkan." }) });
       const name = [owner.firstName, owner.lastName].filter(Boolean).join(" ") || owner.username || null;
-      const result = await db.transaction(async (tx: any) => {
-        const tickets = await tx.update(posTickets).set({ memberId: me, memberCode: owner.referralCode || null, memberName: name }).where(eq(posTickets.memberId, guestId)).returning({ id: posTickets.id });
-        await tx.update(songRequests).set({ userId: me }).where(eq(songRequests.userId, guestId));
-        const points = Number(guest.loyaltyPoints) || 0, lifetime = Number(guest.lifetimePoints) || 0;
-        if (points || lifetime) await tx.update(users).set({ loyaltyPoints: sql`${users.loyaltyPoints} + ${points}`, lifetimePoints: sql`${users.lifetimePoints} + ${lifetime}`, updatedAt: new Date() }).where(eq(users.id, me));
-        await tx.update(users).set({ authProvider: "guest_merged", loyaltyPoints: 0, lifetimePoints: 0, updatedAt: new Date() }).where(eq(users.id, guestId));
-        return { bills: tickets.length, points };
-      });
-      res.json({ ...result, message: tr(req, { en: "Your guest orders and points are now on your account.", zh: "你的访客订单和积分已转入你的账户。", id: "Pesanan tamu dan poinmu sekarang ada di akunmu." }) });
-    } catch (e) { console.error("guest claim", e); res.status(500).json({ message: tr(req, { en: "Could not move your orders.", zh: "无法转移你的订单。", id: "Tidak bisa memindahkan pesananmu." }) }); }
+      const cid = await rebornCompanyId(req);
+      const perPoint = await pointsSpendRp();
+      let bills = 0, points = 0;
+      for (const asked of (Array.isArray(req.body?.orders) ? req.body.orders : []).slice(0, 20)) {
+        const orderNo = String(asked?.orderNo || "");
+        if (!orderNo || String(asked?.token || "") !== await orderClaimToken(orderNo)) continue;
+        const [ticket] = await db.select().from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.orderNo, orderNo))).limit(1);
+        if (!ticket || ticket.memberId) continue; // already someone's: never taken over
+        await db.update(posTickets).set({ memberId: me, memberCode: owner.referralCode || null, memberName: name }).where(and(eq(posTickets.id, ticket.id), isNull(posTickets.memberId)));
+        bills += 1;
+        const earned = ticket.status === "paid" && !Number(ticket.pointsEarned) ? Math.floor(Number(ticket.total) / perPoint) : 0; // paid before the claim: the points are given now; an open bill earns them when it is paid
+        if (earned > 0) {
+          await db.update(users).set({ loyaltyPoints: sql`${users.loyaltyPoints} + ${earned}`, lifetimePoints: sql`${users.lifetimePoints} + ${earned}`, updatedAt: new Date() }).where(eq(users.id, me));
+          await db.update(posTickets).set({ pointsEarned: earned }).where(eq(posTickets.id, ticket.id));
+          points += earned;
+        }
+      }
+      res.json({ bills, points, message: bills ? tr(req, { en: "Your orders are now on your account.", zh: "你的订单已转入你的账户。", id: "Pesananmu sekarang ada di akunmu." }) : "" });
+    } catch (e) { console.error("order claim", e); res.status(500).json({ message: tr(req, { en: "Could not move your orders.", zh: "无法转移你的订单。", id: "Tidak bisa memindahkan pesananmu." }) }); }
   });
   app.post("/api/reborn/venue/checkin", requireAuth, async (req, res) => {
     const userId = getUserId(req)!;
@@ -4485,7 +4512,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     res.json({ ok: true, order });
   }));
   // Members browse the active menu to order in-app.
-  app.get("/api/reborn/shop/products", requireAuth, async (req, res) => {
+  const shopMenu = async (req: Request) => {
     const cid = await rebornCompanyId(req);
     const rows = await db.select().from(posProducts).where(and(eq(posProducts.companyId, cid), eq(posProducts.active, true), eq(posProducts.archived, false), eq(posProducts.posVisible, true))).orderBy(posProducts.sortOrder, posProducts.name);
     const allowNegative = (await getSettings()).allowNegativeStock;
@@ -4495,12 +4522,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const wanted = Array.from(new Set(rows.flatMap(itemIdsOf)));
     const named = wanted.length ? await db.select({ id: posProducts.id, name: posProducts.name }).from(posProducts).where(inArray(posProducts.id, wanted)) : [];
     const nameOf = new Map(named.map((x) => [x.id, x.name]));
-    res.json(withHappyHour(await withBundleStock(rows)).filter((p) => Number(p.price) > 0 && !p.offHours && (p.packageKind || p.isService || allowNegative || (p.stock ?? 0) > 0)).map((p) => ({
+    return withHappyHour(await withBundleStock(rows)).filter((p) => Number(p.price) > 0 && !p.offHours && (p.packageKind || p.isService || allowNegative || (p.stock ?? 0) > 0)).map((p) => ({
       id: p.id, name: p.name, category: p.category, price: p.salePrice, regularPrice: p.happyNow ? p.price : undefined, happyNow: p.happyNow, deal: p.happyNow ? dealOf(p) : null, stock: p.stock, imageUrl: productImageLink(p), recommended: p.recommended, soldOut: false,
       packageKind: p.packageKind, packageUses: p.packageUses, packageCredit: p.packageCredit, packageValidDays: p.packageValidDays,
       packageItems: itemIdsOf(p).map((id) => nameOf.get(id)).filter(Boolean),
-    })));
-  });
+    }));
+  };
+  app.get("/api/reborn/shop/products", requireAuth, async (req, res) => { res.json(await shopMenu(req)); });
   app.post("/api/reborn/admin/pos/products", requireManager(async (req, res) => {
     const b = req.body || {};
     if (!String(b.name || "").trim()) return res.status(400).json({ message: tr(req, { en: "Name required", zh: "请输入名称", id: "Nama wajib diisi" }) });
@@ -4660,7 +4688,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [ticket] = await db.select({ companyId: posTickets.companyId }).from(posTickets).where(eq(posTickets.id, orderId));
     const real = ticket?.companyId && source !== "app" ? (await realNamesOf(ticket.companyId, [userId])).get(userId) : undefined;
     const [u] = real ? [] : await db.select({ first: users.firstName, last: users.lastName, username: users.username, email: users.email }).from(users).where(eq(users.id, userId));
-    const name = real || [u?.first, u?.last].filter(Boolean).join(" ") || u?.username || u?.email || "";
+    const name = real || [u?.first, u?.last].filter(Boolean).join(" ") || u?.username || u?.email || (userId === "open-order" ? "Guest" : "");
     return source === "app" && name ? `${name} (app)` : name;
   }
   async function appendItems(orderId: number, orderNo: string, items: any[], userId: string, status: string = "accepted", source: string = "pos", viaPhone = false) {
