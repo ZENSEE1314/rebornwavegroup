@@ -99,6 +99,7 @@ var import_node_fs = __toESM(require("fs"), 1);
 var import_node_os = __toESM(require("os"), 1);
 var import_node_path = __toESM(require("path"), 1);
 var import_node_url = require("url");
+var BRIDGE_VERSION = "2";
 var DEFAULT_POLL_MS = 1500;
 var BOX_TIMEOUT_MS = 8e3;
 var CONTROL_EVERY_MS = 700;
@@ -274,7 +275,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         const res = await fetchImpl(`${cloud}${path2}`, {
           method,
           signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
-          headers: { "content-type": "application/json", "x-karaoke-token": token, ...tenantSlug ? { "x-tenant-slug": tenantSlug } : {} },
+          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, ...tenantSlug ? { "x-tenant-slug": tenantSlug } : {} },
           body: body ? JSON.stringify(body) : void 0
         });
         if (!res.ok) {

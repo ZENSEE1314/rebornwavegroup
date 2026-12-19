@@ -13,6 +13,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Told to the app on every call: 2 = this program keeps every song ordered on the box while "Song system songs" is on (older copies cut them to "Songs per turn").
+const BRIDGE_VERSION = "2";
 const DEFAULT_POLL_MS = 1500;
 const BOX_TIMEOUT_MS = 8000;
 const CONTROL_EVERY_MS = 700;   // buttons pressed in the app are read on their own loop so a slow song round never holds them up
@@ -189,7 +191,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       try {
         const res = await fetchImpl(`${cloud}${path}`, {
           method, signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
-          headers: { "content-type": "application/json", "x-karaoke-token": token, ...(tenantSlug ? { "x-tenant-slug": tenantSlug } : {}) },
+          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, ...(tenantSlug ? { "x-tenant-slug": tenantSlug } : {}) },
           body: body ? JSON.stringify(body) : undefined,
         });
         if (!res.ok) { const failure = new Error(`${path}: ${res.status}`); failure.retry = res.status >= 500; throw failure; }

@@ -82,6 +82,7 @@ import { registerPayslipRoutes, savePayslip, runPayrollReminder, runBonusReminde
 import { bonusDueDate } from "@shared/bonusPay";
 import { cleanLateReason, lateMinutesAt } from "@shared/lateCheckIn";
 import { coveredAdvances } from "@shared/advances";
+import { BRIDGE_VERSION_HEADER, boardForBridge } from "@shared/bridgeBoard";
 import type { PayslipData } from "@shared/payslip";
 import { registerVenueScanRoutes } from "./venueScan";
 import { registerSupplierReorder, runSupplierReorderCheck } from "./supplierReorder";
@@ -3347,7 +3348,7 @@ export function registerRebornRoutes(app: Express) {
   // ── Karaoke bridge API (token, no login) ──
   app.get("/api/karaoke/queue", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
-    res.json(await songQueueBoard(await rebornCompanyId(req)));
+    res.json(boardForBridge(await songQueueBoard(await rebornCompanyId(req)), req.header(BRIDGE_VERSION_HEADER)));
   });
   // The song on now ended (or { skip: true } cut it short) → start the next one; returns it.
   app.post("/api/karaoke/next", async (req, res) => {
