@@ -1485,6 +1485,9 @@ export const staffAttendance = pgTable("staff_attendance", {
   status: varchar("status").notNull().default("present"), // present (auto) — no approval needed
   decidedBy: varchar("decided_by"),
   decisionNote: text("decision_note"),
+  lateMinutes: integer("late_minutes").default(0).notNull(), // minutes after the shift's start at check-in (0 = on time or no shift)
+  lateReason: text("late_reason"), // why, typed by the staff member after a late check-in
+  lateReasonAt: timestamp("late_reason_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

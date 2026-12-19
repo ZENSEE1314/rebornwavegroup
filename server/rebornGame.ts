@@ -46,7 +46,7 @@ import { sendRebornAllNotification, sendRebornUserNotification, sendBridgeXNotif
 import { emitLiveUpdate, onLiveUpdate } from "./liveUpdates";
 import { linkKaraokeBox, publishTvGift, registerTvRoutes } from "./tvDisplay";
 import { isTvCode } from "./tvPairing";
-import { tvPhoto } from "./tvLogic";
+import { tvPhoto, tableKey } from "./tvLogic";
 import { cleanImportRows, matchKey } from "./inventoryImport";
 import { cleanIndustries, REBORN_INDUSTRIES } from "@shared/industries";
 import { cleanPackPrice, cleanUnitsPerPack, unitPriceFromPack, exactUnitCost } from "@shared/packPricing";
@@ -80,6 +80,7 @@ import { cloudSyncStatus, enableVenueSync } from "./venueSync/cloudRoutes";
 import { syncNow, venueSyncStatus } from "./venueSync/engine";
 import { registerPayslipRoutes, savePayslip, runPayrollReminder, runBonusReminder, type PayslipDeps } from "./payslips";
 import { bonusDueDate } from "@shared/bonusPay";
+import { cleanLateReason, lateMinutesAt } from "@shared/lateCheckIn";
 import { coveredAdvances } from "@shared/advances";
 import type { PayslipData } from "@shared/payslip";
 import { registerVenueScanRoutes } from "./venueScan";
@@ -1650,6 +1651,17 @@ export async function songNeedsTableScan(userId: string): Promise<boolean> {
   return !(await activeCheckin(userId).catch(() => null))?.tableLabel;
 }
 // The member's live check-in for today (auto check-in from their booking first).
+// Everyone still checked in tonight at table `from` (the same table however it is written: "V3", "Table V3", "meja v3") is now at `to`: used when a bill's table is renamed.
+async function moveCheckinsToTable(from: string | null, to: string): Promise<number> {
+  if (!from || !to || tableKey(from) === tableKey(to)) return 0;
+  const session = await ensureVenueSession();
+  const active = await db.select({ id: venueCheckins.id, table: venueCheckins.tableLabel }).from(venueCheckins)
+    .where(and(eq(venueCheckins.venueDay, session.day), eq(venueCheckins.sessionCode, session.code), sql`${venueCheckins.checkedOutAt} IS NULL`));
+  const ids = active.filter((row) => row.table && tableKey(row.table) === tableKey(from)).map((row) => row.id);
+  if (!ids.length) return 0;
+  await db.update(venueCheckins).set({ tableLabel: to }).where(inArray(venueCheckins.id, ids));
+  return ids.length;
+}
 async function activeCheckin(userId: string) {
   const session = await ensureVenueSession();
   const find = async () => (await db.select().from(venueCheckins).where(and(eq(venueCheckins.userId, userId), eq(venueCheckins.venueDay, session.day), eq(venueCheckins.sessionCode, session.code), sql`${venueCheckins.checkedOutAt} IS NULL`)).limit(1))[0] || null;
@@ -5657,7 +5669,9 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const [o] = await db.select().from(posTickets).where(eq(posTickets.id, id));
     if (!o || o.status !== "open") return res.status(400).json({ message: tr(req, { en: "Ticket not open", zh: "该账单未开启", id: "Tagihan tidak terbuka" }) });
     await retryOnDeadlock(() => db.update(posTickets).set({ tableNumber: table }).where(eq(posTickets.id, id)));
-    await logAdmin(req, { targetType: "pos_order", targetId: id, action: "rename_table", entityType: "order", description: `Table ${o.tableNumber} → ${table}` });
+    // The guests of this bill moved with it: their check-ins say the old table, so their next app order (or song) would open / join a bill of the OLD table, where the next people to sit there order too. Move them to the new name.
+    const moved = await moveCheckinsToTable(o.tableNumber, table);
+    await logAdmin(req, { targetType: "pos_order", targetId: id, action: "rename_table", entityType: "order", description: `Table ${o.tableNumber} → ${table}${moved ? ` (${moved} check-in${moved === 1 ? "" : "s"} moved)` : ""}` });
     res.json({ message: tr(req, { en: "Table changed to {t}", zh: "桌号已改为 {t}", id: "Meja diubah menjadi {t}" }, { t: table }) });
   }));
   // Merge all items from this ticket into another open ticket, then close this one.
@@ -7056,7 +7070,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const checkInStaff = async (req: Request, uid: string, code: unknown): Promise<AttendOutcome> => {
     if (!(await attendanceCodeOk(code))) return { status: 400, body: { message: tr(req, { en: "Scan the workplace QR code to check in.", zh: "请扫描工作场所的二维码签到。", id: "Pindai QR tempat kerja untuk absen masuk." }) } };
     if (await openAttendanceOf(uid)) return { status: 400, body: { message: tr(req, { en: "You are already checked in.", zh: "你已经签到了。", id: "Kamu sudah absen masuk." }) } };
-    const [row] = await db.insert(staffAttendance).values({ userId: uid, companyId: await rebornCompanyId(req), workDate: todayStr(), status: "present", decisionNote: "QR check-in" }).returning();
+    const workDate = todayStr();
+    const [shift] = await db.select().from(workerShifts).where(and(eq(workerShifts.userId, uid), eq(workerShifts.shiftDate, workDate))).limit(1);
+    const lateMinutes = lateMinutesAt(shift ? { date: workDate, startTime: shift.startTime || "", endTime: shift.endTime || "" } : undefined, new Date(), countryOf(companyCountry()).timezone);
+    const [row] = await db.insert(staffAttendance).values({ userId: uid, companyId: await rebornCompanyId(req), workDate, status: "present", decisionNote: "QR check-in", lateMinutes }).returning();
     const staff = await storage.getUser(uid);
     await notifyStaffI18n("attendance", (lang) => ({ title: pick(lang, { en: "Staff checked in", zh: "员工已签到", id: "Staf absen masuk" }), body: pick(lang, { en: "{name} checked in", zh: "{name} 已签到", id: "{name} sudah absen masuk" }, { name: staff?.firstName || staff?.username || pick(lang, { en: "Staff", zh: "员工", id: "Staf" }) }) }), { path: "/reborn-admin", attendanceId: row.id });
     return { status: 200, body: row };
@@ -7083,6 +7100,17 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await notifyStaffI18n("attendance", (lang) => ({ title: pick(lang, { en: "Staff checked out", zh: "员工已签退", id: "Staf absen pulang" }), body: pick(lang, { en: "{name} checked out", zh: "{name} 已签退", id: "{name} sudah absen pulang" }, { name: staff?.firstName || staff?.username || pick(lang, { en: "Staff", zh: "员工", id: "Staf" }) }) }), { path: "/reborn-admin", attendanceId: row.id });
     return { status: 200, body: upd };
   };
+  // A late check-in is never refused; the staff member is asked why right after, and it is saved on the record (they cannot change another person's).
+  app.post("/api/reborn/staff/attendance/:id/late-reason", requireStaff(async (req, res) => {
+    const reason = cleanLateReason(req.body?.reason);
+    if (!reason) return res.status(400).json({ message: tr(req, { en: "Please write why you were late.", zh: "请写下迟到的原因。", id: "Tulis kenapa kamu terlambat." }) });
+    const uid = getUserId(req)!;
+    const [row] = await db.update(staffAttendance).set({ lateReason: reason, lateReasonAt: new Date() }).where(and(eq(staffAttendance.id, Number(req.params.id)), eq(staffAttendance.userId, uid), sql`${staffAttendance.lateMinutes} > 0`)).returning();
+    if (!row) return res.status(404).json({ message: tr(req, { en: "No late check-in found", zh: "找不到迟到的签到记录", id: "Absen terlambat tidak ditemukan" }) });
+    const staff = await storage.getUser(uid);
+    await notifyStaffI18n("attendance", (lang) => ({ title: pick(lang, { en: "Late check-in", zh: "迟到签到", id: "Absen terlambat" }), body: pick(lang, { en: "{name} was {m} min late: {why}", zh: "{name} 迟到 {m} 分钟：{why}", id: "{name} terlambat {m} menit: {why}" }, { name: staff?.firstName || staff?.username || pick(lang, { en: "Staff", zh: "员工", id: "Staf" }), m: row.lateMinutes, why: reason }) }), { path: "/reborn-admin", attendanceId: row.id });
+    res.json({ ok: true, record: row });
+  }));
   app.post("/api/reborn/staff/check-in", requireStaff(async (req, res) => {
     const outcome = await checkInStaff(req, getUserId(req)!, req.body?.code);
     res.status(outcome.status).json(outcome.body);

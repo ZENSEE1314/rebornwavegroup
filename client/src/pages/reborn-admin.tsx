@@ -1,4 +1,5 @@
 import { EditKeptBottle } from "@/components/EditKeptBottle";
+import { LateReasonBox } from "@/components/LateReasonBox";
 import { ServiceBonusBox, ServiceBonusCard, type BonusChange, MyServiceBonus } from "@/components/ServiceBonus";
 import { MemberSearchBox, type MemberMatch } from "@/components/MemberSearchBox";
 import { printBottleSlip } from "@/lib/receipt";
@@ -2369,9 +2370,10 @@ function MyHr() {
   const today = new Date().toISOString().slice(0, 10);
   // A shift can run past midnight: the open check-in is the latest one still open, not today's row.
   const openToday = att.find((a) => !a.checkOutAt && Date.now() - new Date(a.checkInAt).getTime() < OPEN_SHIFT_MAX_MS);
+  const [late, setLate] = useState<{ id: number; minutes: number } | null>(null);
   const doAct = useMutation({
     mutationFn: (v: { path: string; body?: any }) => apiRequest("POST", v.path, v.body || {}).then((r) => r.json().then((d) => ({ ok: r.ok, d }))),
-    onSuccess: ({ ok, d }: any) => { if (!ok) { toast({ title: t("admin.c.failed"), description: d.message, variant: "destructive" }); return; } toast({ title: d?.action === "out" ? t("admin.hr.checkedOutDone") : d?.action === "in" ? t("admin.hr.checkedInDone") : t("admin.c.done") }); qc.invalidateQueries({ queryKey: ["/api/reborn/staff/my-attendance"] }); },
+    onSuccess: ({ ok, d }: any) => { if (!ok) { toast({ title: t("admin.c.failed"), description: d.message, variant: "destructive" }); return; } if (d?.action === "in" && d?.record?.lateMinutes > 0 && !d.record.lateReason) setLate({ id: d.record.id, minutes: d.record.lateMinutes }); toast({ title: d?.action === "out" ? t("admin.hr.checkedOutDone") : d?.action === "in" ? t("admin.hr.checkedInDone") : t("admin.c.done") }); qc.invalidateQueries({ queryKey: ["/api/reborn/staff/my-attendance"] }); },
     onError: (e: any) => toast({ title: t("admin.c.failed"), description: e.message, variant: "destructive" }),
   });
   const [lv, setLv] = useState<any>({ type: "leave", startDate: today, endDate: today, reason: "", attachmentUrl: "" });
@@ -2402,6 +2404,7 @@ function MyHr() {
           </div>
         )}
       </Card>
+      {late && <LateReasonBox attendanceId={late.id} minutes={late.minutes} onDone={() => { setLate(null); qc.invalidateQueries({ queryKey: ["/api/reborn/staff/my-attendance"] }); }} />}
       {scan && <QrScanOverlay onClose={() => setScan("")} onDetect={(code) => { const intent = scan; setScan(""); doAct.mutate({ path: "/api/reborn/staff/attend-scan", body: { code, intent } }); }} />}
       <Card>
         <p className="font-bold mb-2 text-sm">{t("admin.hr.recent")}</p>
@@ -2608,6 +2611,7 @@ function ManageHr() {
             <div className="min-w-0 flex-1">
               <p className="truncate text-white/80">{a.staffName}{a.onBreak ? " ☕" : ""}</p>
               <p className="text-[11px] text-white/40">{a.workDate} · {timeStr(a.checkInAt)}–{timeStr(a.checkOutAt)}{a.overtimeSeconds > 0 ? ` · ${t("admin.hr.ot", { h: (a.overtimeSeconds / 3600).toFixed(1) })}` : ""}{a.breakSeconds > 0 ? ` · ${t("admin.hr.breakMin", { m: Math.round(a.breakSeconds / 60) })}` : ""}</p>
+              {a.lateMinutes > 0 && <p className={`text-[11px] ${a.lateReason ? "text-amber-200/80" : "text-red-300"}`}>{a.lateReason ? t("admin.hr.lateWhy", { m: a.lateMinutes, why: a.lateReason }) : t("admin.hr.lateNoWhy", { m: a.lateMinutes })}</p>}
             </div>
             {a.checkInPhoto && <button onClick={() => { if (confirm(t("admin.hr.delPhotoConfirm"))) delPhoto.mutate(a.id); }} className={btnSm + " flex-shrink-0"} title={t("admin.hr.delPhoto")}><Trash2 className="w-4 h-4" /></button>}
           </div>

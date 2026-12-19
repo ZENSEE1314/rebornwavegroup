@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation, translate, localeTag } from "@/lib/i18n";
+import { LateReasonBox } from "@/components/LateReasonBox";
 
 // Landing page when a worker scans the workplace attendance QR (/attend?c=CODE).
 export default function RebornAttend() {
   const [state, setState] = useState<"checking" | "ok" | "err">("checking");
   const [action, setAction] = useState<"in" | "out">("in");
   const [msg, setMsg] = useState("");
+  const [late, setLate] = useState<{ id: number; minutes: number } | null>(null);
   const { t, language } = useTranslation();
 
   useEffect(() => {
@@ -29,6 +31,7 @@ export default function RebornAttend() {
         try { localStorage.removeItem("rw_attend_code"); } catch {}
         if (!r.ok) { setMsg(d?.message || translate("vn.attend.failed")); setState("err"); return; }
         setAction(d?.action === "out" ? "out" : "in");
+        if (d?.action !== "out" && d?.record?.lateMinutes > 0 && !d.record.lateReason) setLate({ id: d.record.id, minutes: d.record.lateMinutes });
         setState("ok");
       })
       .catch(() => { setMsg(translate("vn.otable.networkRetry")); setState("err"); });
@@ -38,6 +41,7 @@ export default function RebornAttend() {
   return (
     <div className="min-h-screen flex items-center justify-center p-6 text-white text-center" style={{ background: "radial-gradient(120% 100% at 50% 0%, #1a1030 0%, #0a0714 60%)" }}>
       <div className="rwg-card p-8 max-w-sm w-full">
+        {late && <LateReasonBox attendanceId={late.id} minutes={late.minutes} onDone={() => setLate(null)} />}
         {state === "checking" && <p className="text-white/60">{t("vn.attend.checking")}</p>}
         {state === "ok" && (<>
           <div className="text-7xl mb-3">✅</div>

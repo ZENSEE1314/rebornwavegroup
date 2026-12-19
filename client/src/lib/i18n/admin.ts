@@ -2601,6 +2601,8 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.adv.note': { en: "Early pay taken back", zh: "扣回预支工资", id: "Gaji dimuka dipotong" },
   'admin.adv.cancel': { en: "Cancel", zh: "取消", id: "Batal" },
   'admin.adv.cancelAsk': { en: "Cancel this early pay? Use it only if it was entered by mistake.", zh: "取消这笔预支？仅在录入错误时使用。", id: "Batalkan gaji dimuka ini? Hanya jika salah input." },
+  'admin.hr.lateWhy': { en: "Late {m} min: {why}", zh: "迟到 {m} 分钟：{why}", id: "Terlambat {m} menit: {why}" },
+  'admin.hr.lateNoWhy': { en: "Late {m} min: no reason yet", zh: "迟到 {m} 分钟：尚无原因", id: "Terlambat {m} menit: belum ada alasan" },
   'admin.pr.paid': { en: "Paid", zh: "已付", id: "Sudah dibayar" },
   'admin.pr.paidHint': { en: "Press Paid after you have sent the salary.", zh: "工资发出后，请点“已付”。", id: "Tekan Sudah dibayar setelah gaji dikirim." },
   'admin.pr.paidDone': { en: "✓ Paid for {month}", zh: "✓ {month} 已付", id: "✓ Sudah dibayar untuk {month}" },
