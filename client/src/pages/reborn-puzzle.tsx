@@ -278,6 +278,8 @@ function eggSearchOf(scanned: string): string | null {
 }
 
 function MineTab({ data }: { data: Mine }) {
+  const { data: albumData } = useQuery<{ items: { id: number; prize: string; member: string; at: string }[] }>({ queryKey: ["/api/reborn/puzzle/album"], queryFn: () => apiRequest("GET", "/api/reborn/puzzle/album").then((r) => r.json()) });
+  const album = albumData?.items ?? [];
   const { t } = useTranslation();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -354,6 +356,17 @@ function MineTab({ data }: { data: Mine }) {
               <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${win.status === "pending" ? "bg-amber-300/20 text-amber-200" : "bg-emerald-400/15 text-emerald-200"}`}>{win.status === "pending" ? t("pz.winPending") : t("pz.winDone")}</span>
             </div>))}</div>}
       </section>
+
+      {album.length > 0 && (
+        <section>
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white/70 before:h-4 before:w-1 before:rounded-full before:bg-amber-300 before:content-['']">{t("pz.album")}</h2>
+          <div className="grid grid-cols-2 gap-2">{album.map((item) => (
+            <figure key={item.id} className="overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+              <img src={`/api/reborn/puzzle/album/${item.id}/photo`} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+              <figcaption className="p-2 text-[11px] leading-tight text-white/75">{t("pz.albumGot", { name: item.member, prize: item.prize })}</figcaption>
+            </figure>))}</div>
+        </section>
+      )}
 
       {data.opened.length > 0 && (
         <section>

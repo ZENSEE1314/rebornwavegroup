@@ -2699,6 +2699,7 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'pza.red.pending': { en: "Waiting", zh: "待兑换", id: "Menunggu" },
   'pza.red.done': { en: "Handed over", zh: "已兑换", id: "Sudah diserahkan" },
   'pza.red.none': { en: "Nothing here.", zh: "这里没有内容。", id: "Tidak ada." },
+  'pza.red.photo': { en: "Photo with the winner (shown in the winners album)", zh: "与得奖者的合照（显示在得奖相册）", id: "Foto bersama pemenang (tampil di album pemenang)" },
   'pza.red.hand': { en: "Hand over", zh: "兑换", id: "Serahkan" },
   'pza.red.handed': { en: "Marked as handed over", zh: "已标记为兑换", id: "Ditandai sudah diserahkan" },
   'pza.set.on': { en: "Eggs and pet EXP are on", zh: "开启蛋和宠物经验", id: "Telur dan EXP hewan aktif" },

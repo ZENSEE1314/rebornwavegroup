@@ -40,13 +40,14 @@ function Redeem() {
   const qc = useQueryClient();
   const [status, setStatus] = useState<"pending" | "redeemed">("pending");
   const key = ["/api/reborn/admin/puzzle/wins", status];
-  const { data } = useQuery<{ wins: { id: number; name: string; member: string; phone?: string | null; createdAt: string; redeemedAt?: string | null }[] }>({
+  const { data } = useQuery<{ wins: { id: number; name: string; member: string; phone?: string | null; createdAt: string; redeemedAt?: string | null; hasPhoto?: boolean }[] }>({
     queryKey: key, queryFn: () => apiRequest("GET", `/api/reborn/admin/puzzle/wins?status=${status}`).then((r) => r.json()),
   });
+  const [photos, setPhotos] = useState<Record<number, string>>({});
   const hand = useMutation({
-    mutationFn: (id: number) => apiRequest("POST", `/api/reborn/admin/puzzle/wins/${id}/redeem`).then((r) => r.json()),
+    mutationFn: (id: number) => apiRequest("POST", `/api/reborn/admin/puzzle/wins/${id}/redeem`, { photo: photos[id] || undefined }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
     onSuccess: () => { toast({ title: t("pza.red.handed") }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/puzzle/wins"] }); },
-    onError: (e: any) => toast({ title: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
   });
   return (
     <div className={panelClass}>
@@ -57,9 +58,15 @@ function Redeem() {
       </div>
       {data?.wins.length === 0 && <p className="text-sm text-white/55">{t("pza.red.none")}</p>}
       {data?.wins.map((win) => (
-        <div key={win.id} className="flex items-center justify-between gap-3 rounded-xl bg-black/25 p-3">
+        <div key={win.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/25 p-3">
           <div className="min-w-0"><p className="truncate text-sm font-bold">🏆 {win.name}</p><p className="truncate text-xs text-white/55">{win.member}{win.phone ? ` · ${win.phone}` : ""} · {new Date(win.redeemedAt || win.createdAt).toLocaleString()}</p></div>
-          {status === "pending" && <button onClick={() => hand.mutate(win.id)} disabled={hand.isPending} className={goldButton} style={goldStyle}>{t("pza.red.hand")}</button>}
+          {status === "redeemed" && win.hasPhoto && <img src={`/api/reborn/puzzle/album/${win.id}/photo`} alt="" className="h-12 w-12 rounded-lg object-cover" />}
+          {status === "pending" && (
+            <div className="flex w-full items-center justify-between gap-3">
+              <ImageUpload value={photos[win.id]} onChange={(photo) => setPhotos((all) => ({ ...all, [win.id]: photo }))} label={t("pza.red.photo")} output="jpeg" maxDim={900} quality={0.75} />
+              <button onClick={() => hand.mutate(win.id)} disabled={hand.isPending} className={goldButton} style={goldStyle}>{t("pza.red.hand")}</button>
+            </div>
+          )}
         </div>
       ))}
     </div>

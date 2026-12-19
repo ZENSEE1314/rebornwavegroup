@@ -745,6 +745,7 @@ export const puzzleWins = pgTable("puzzle_wins", {
   createdAt: timestamp("created_at").defaultNow(),
   redeemedAt: timestamp("redeemed_at"),
   adminId: varchar("admin_id"),
+  photoUrl: text("photo_url"), // the photo staff took when handing the prize over: shown in the winners album
 }, (table) => [index("idx_puzzle_wins_user").on(table.userId)]);
 
 // Email templates for admin-created campaigns

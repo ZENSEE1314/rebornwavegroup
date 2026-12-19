@@ -659,6 +659,8 @@ export const homeT: Record<string, { en: string; zh: string; id: string }> = {
   'pz.pieces': { en: "{n} of {total} pieces", zh: "{n} / {total} 块碎片", id: "{n} dari {total} kepingan" },
   'pz.setsWon': { en: "Won ×{n}", zh: "已赢 ×{n}", id: "Menang ×{n}" },
   'pz.soldOut': { en: "Sold out", zh: "已送完", id: "Habis" },
+  'pz.album': { en: "Winners album", zh: "得奖相册", id: "Album pemenang" },
+  'pz.albumGot': { en: "{name} got {prize}", zh: "{name} 获得了 {prize}", id: "{name} mendapat {prize}" },
   'pz.wins': { en: "My won prizes", zh: "我赢得的奖品", id: "Hadiah yang kumenangkan" },
   'pz.noWins': { en: "No prizes won yet.", zh: "还没有赢得奖品。", id: "Belum ada hadiah yang dimenangkan." },
   'pz.winPending': { en: "Show to staff to redeem", zh: "向员工出示以兑换", id: "Tunjukkan ke staf untuk ditukar" },

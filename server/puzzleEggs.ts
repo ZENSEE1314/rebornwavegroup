@@ -29,6 +29,9 @@ const DAY_MS = 86_400_000;
 const TEST_ORDER_NO = "TEST-EGG";
 const TEST_HATCH_MS = 2 * 60_000;
 const MAX_TICKET_ID = 2_000_000_000;
+const PHOTO_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_PHOTO_CHARS = 900_000; // the app shrinks it first; this is only the limit
+const ALBUM_SIZE = 60;
 
 type Deps = {
   requireAdmin: (handler: (req: Request, res: Response) => Promise<any>) => (req: Request, res: Response) => Promise<any>;
@@ -391,17 +394,38 @@ export function registerPuzzleRoutes(app: Express, deps: Deps) {
   app.get("/api/reborn/admin/puzzle/wins", requireStaff(async (req, res) => {
     try {
       const status = req.query.status === "redeemed" ? "redeemed" : "pending";
-      const rows = await db.select({ id: puzzleWins.id, userId: puzzleWins.userId, prizeId: puzzleWins.prizeId, name: puzzleWins.prizeName, status: puzzleWins.status, createdAt: puzzleWins.createdAt, redeemedAt: puzzleWins.redeemedAt, firstName: users.firstName, username: users.username, phone: users.phoneNumber })
+      const rows = await db.select({ id: puzzleWins.id, userId: puzzleWins.userId, prizeId: puzzleWins.prizeId, name: puzzleWins.prizeName, status: puzzleWins.status, createdAt: puzzleWins.createdAt, redeemedAt: puzzleWins.redeemedAt, hasPhoto: sql<boolean>`${puzzleWins.photoUrl} IS NOT NULL`, firstName: users.firstName, username: users.username, phone: users.phoneNumber })
         .from(puzzleWins).leftJoin(users, eq(users.id, puzzleWins.userId)).where(eq(puzzleWins.status, status)).orderBy(desc(puzzleWins.id)).limit(200);
       res.json({ wins: rows.map((r) => ({ ...r, member: r.firstName || (r.username && !r.username.includes("@") ? r.username : "") || "—" })) });
     } catch (error) { failed(req, res, "wins", error); }
   }));
 
+  // ── Members: the winners album (photos taken when a prize was handed over: "someone got this") ──
+  app.get("/api/reborn/puzzle/album", requireAuth, async (req, res) => {
+    try {
+      const rows = await db.select({ id: puzzleWins.id, name: puzzleWins.prizeName, redeemedAt: puzzleWins.redeemedAt, firstName: users.firstName, username: users.username })
+        .from(puzzleWins).leftJoin(users, eq(users.id, puzzleWins.userId))
+        .where(and(eq(puzzleWins.status, "redeemed"), sql`${puzzleWins.photoUrl} IS NOT NULL`)).orderBy(desc(puzzleWins.redeemedAt)).limit(ALBUM_SIZE);
+      res.set("Cache-Control", "no-store").json({ items: rows.map((r) => ({ id: r.id, prize: r.name || "", member: r.firstName || (r.username && !r.username.includes("@") ? r.username : "") || "—", at: r.redeemedAt })) });
+    } catch (error) { failed(req, res, "album", error); }
+  });
+  app.get("/api/reborn/puzzle/album/:id/photo", requireAuth, async (req, res) => {
+    try {
+      const [win] = await db.select({ photo: puzzleWins.photoUrl }).from(puzzleWins).where(and(eq(puzzleWins.id, Number(req.params.id)), eq(puzzleWins.status, "redeemed"))).limit(1);
+      const match = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(win?.photo || "");
+      if (!match) return res.status(404).end();
+      res.set({ "Content-Type": match[1], "Cache-Control": "private, max-age=86400" }).send(Buffer.from(match[2], "base64"));
+    } catch (error) { failed(req, res, "album", error); }
+  });
+
   app.post("/api/reborn/admin/puzzle/wins/:id/redeem", requireStaff(async (req, res) => {
     try {
       const staffId = getUserId(req)!;
       const winId = Number(req.params.id);
-      const [win] = await db.update(puzzleWins).set({ status: "redeemed", redeemedAt: new Date(), adminId: staffId })
+      const photo = String(req.body?.photo || "");
+      const hasPhoto = PHOTO_URL.test(photo) && photo.length <= MAX_PHOTO_CHARS;
+      if (photo && !hasPhoto) return res.status(400).json({ message: tr(req, { en: "That photo is too big or not a picture. Take it again.", zh: "照片太大或不是图片，请重新拍摄。", id: "Foto terlalu besar atau bukan gambar. Ambil lagi." }) });
+      const [win] = await db.update(puzzleWins).set({ status: "redeemed", redeemedAt: new Date(), adminId: staffId, ...(hasPhoto ? { photoUrl: photo } : {}) })
         .where(and(eq(puzzleWins.id, winId), eq(puzzleWins.status, "pending"))).returning();
       if (!win) return res.status(400).json({ message: tr(req, { en: "This prize was already handed over.", zh: "这个奖品已经兑换过了。", id: "Hadiah ini sudah diserahkan." }) });
       const [prize] = await db.select().from(puzzlePrizes).where(eq(puzzlePrizes.id, win.prizeId));

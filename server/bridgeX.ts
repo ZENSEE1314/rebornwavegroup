@@ -560,6 +560,7 @@ export async function ensureBridgeXSchema() {
     ALTER TABLE puzzle_pieces ADD COLUMN IF NOT EXISTS counts text;
     CREATE TABLE IF NOT EXISTS puzzle_wins (id serial PRIMARY KEY, user_id varchar NOT NULL, prize_id integer NOT NULL, prize_name varchar, status varchar NOT NULL DEFAULT 'pending', created_at timestamp DEFAULT now(), redeemed_at timestamp, admin_id varchar);
     CREATE INDEX IF NOT EXISTS idx_puzzle_wins_user ON puzzle_wins (user_id);
+    ALTER TABLE puzzle_wins ADD COLUMN IF NOT EXISTS photo_url text;
     ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account boolean NOT NULL DEFAULT false; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_at timestamp; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_by varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_by_name varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_customer varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_phone varchar; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_note text; ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS on_account_day varchar;
     ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS tax_percent numeric(5,2); ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS service_fee_percent numeric(5,2);
     ALTER TABLE pos_tickets ADD COLUMN IF NOT EXISTS app_discount_removed boolean NOT NULL DEFAULT false;
