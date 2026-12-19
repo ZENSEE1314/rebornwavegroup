@@ -6874,6 +6874,9 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const refs=await db.execute(sql`SELECT c.introducer_id,COALESCE(NULLIF(trim(concat(u.first_name,' ',u.last_name)),''),u.email) name,count(*) referrals,sum(c.transaction_amount::numeric) referred_sales,sum(c.commission_amount::numeric) commission FROM commission_history c JOIN users u ON u.id=c.introducer_id WHERE c.status='completed' AND c.created_at>=${new Date(from+"T00:00:00Z")} AND c.created_at<${new Date(to+"T00:00:00Z")} GROUP BY c.introducer_id,u.first_name,u.last_name,u.email ORDER BY commission DESC`);
     // The service fee bonus of the period: added to each person's gross pay.
     const bonus=await payrollBonus({month,from,to,companyId:reborn.id,staff:staff as any[],settings:await readBonusSettings(),payDays:leaveRules.payDays,timeZone:countryOf(companyCountry()).timezone,venueDayOf:VENUE_DAY_OF,round:roundMoney});
+    // A commission the admin typed for this person and month replaces the worked-out one (the worked-out figure stays visible beside it).
+    const commissionEdits=await readCommissionEdits();
+    for(const row of staff as any[]){const edit=commissionEdits[`${row.user_id}|${month}`];if(!edit)continue;row.commissionEdit=edit;row.total=roundMoney(row.total-row.salesCommission+edit.amount);row.salesCommission=edit.amount;row.contributions=computeContributions(rules,row.total,{birthDate:row.birth_date,residency:row.residency,statutoryOn:row.statutory_on},month,money.decimals);}
     // The bonus is NOT part of the salary: it is paid on its own day (the 5th of the month after the period, `bonusDue`) with its own button, so it never enters `total` or the contributions.
     const openAdvances=await db.select().from(staffAdvances).where(and(isNull(staffAdvances.repaidAt),isNull(staffAdvances.voidedAt)));
     for(const row of staff as any[])row.advances=openAdvances.filter((x)=>x.userId===row.user_id).map((x)=>({id:x.id,amount:Number(x.amount),note:x.note||"",at:x.givenAt}));
@@ -7013,6 +7016,59 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   app.get("/api/reborn/my-advances", requireStaff(async(req,res)=>{
     const rows=await db.select().from(staffAdvances).where(and(eq(staffAdvances.userId,getUserId(req)!),isNull(staffAdvances.voidedAt))).orderBy(desc(staffAdvances.givenAt)).limit(60);
     res.json(rows.map((x)=>({id:x.id,amount:Number(x.amount),note:x.note||"",at:x.givenAt,repaidAt:x.repaidAt,repaidMonth:x.repaidMonth})));
+  }));
+  // ── Commission of one person and pay period: the admin can type the amount, and see the invoices behind the worked-out figure ──
+  const COMMISSION_EDITS_KEY = "payrollCommissionEdit";
+  const readCommissionEdits = () => readSetting<Record<string, { amount: number; note: string }>>(COMMISSION_EDITS_KEY, {});
+  app.put("/api/reborn/admin/payroll/commission-edit", requireAdmin(async(req,res)=>{
+    const b=req.body||{};const userId=String(b.userId||"");const month=String(b.month||"");
+    const isReset=b.amount===null||b.amount===undefined||b.amount==="";const amount=roundMoney(Number(b.amount));
+    if(!userId||!/^\d{4}-\d{2}$/.test(month)||(!isReset&&!(amount>=0)))return res.status(400).json({message:tr(req, { en: "Staff, month and amount are required", zh: "请填写员工、月份和金额", id: "Staf, bulan, dan jumlah wajib diisi" })});
+    const edits={...(await readCommissionEdits())};const key=`${userId}|${month}`;const before=edits[key]?.amount;
+    if(isReset)delete edits[key];else edits[key]={amount,note:String(b.note||"").trim().slice(0,200)};
+    await writeSetting(COMMISSION_EDITS_KEY,edits);
+    await logAdmin(req,{targetType:"payroll",targetId:`${userId}:${month}`,action:"edit_commission",entityType:"accounting",description:`Commission ${month} of ${b.name||userId}: ${before??"worked out"} → ${isReset?"worked out":amount}${b.note?` (${String(b.note).slice(0,200)})`:""}`});
+    res.json({ok:true});
+  }));
+  app.get("/api/reborn/admin/payroll/commission-bills", requireAdmin(async(req,res)=>{
+    const userId=String(req.query.userId||"");const {from,to}=await payPeriodOf(String(req.query.month||""));
+    const cid=await rebornCompanyId(req);
+    const inPeriod=sql`${VENUE_DAY_OF(sql`t.paid_at`)} >= ${from}::date AND ${VENUE_DAY_OF(sql`t.paid_at`)} < ${to}::date`;
+    const rowsOfQuery=(r:any)=>(r.rows||r) as any[];
+    // Bills credited to the person ("Commission to"): `counted` = the bill after discount, without service fee, tax and no-commission items.
+    const own=rowsOfQuery(await db.execute(sql`SELECT t.id, t.table_number, t.total, t.paid_at,
+        CASE WHEN COALESCE(l.valid,0)>0 THEN (COALESCE(t.subtotal::numeric,0)-COALESCE(t.discount::numeric,0))*COALESCE(l.eligible,0)/l.valid ELSE 0 END AS counted
+      FROM pos_tickets t LEFT JOIN LATERAL (SELECT sum(i.line_total::numeric) AS valid, sum(i.line_total::numeric) FILTER (WHERE COALESCE(p.sales_commission_ok,true)) AS eligible
+        FROM pos_ticket_items i LEFT JOIN pos_products p ON p.id=i.product_id WHERE i.order_id=t.id AND i.status NOT IN ('rejected','lost','cancelled')) l ON true
+      WHERE t.status='paid' AND t.sales_staff_id=${userId} AND ${inPeriod} ORDER BY t.paid_at`));
+    // Commission on items, and as the 2nd person (PR) who accompanied the client (item 0 = the whole bill).
+    const lines=rowsOfQuery(await db.execute(sql`SELECT c.ticket_id AS id, c.item_id, c.name, c.qty, c.amount, t.table_number, t.total, t.paid_at FROM staff_item_commissions c JOIN pos_tickets t ON t.id=c.ticket_id
+      WHERE c.user_id=${userId} AND c.voided_at IS NULL AND c.created_at>=${new Date(from+"T00:00:00Z")} AND c.created_at<${new Date(to+"T00:00:00Z")} ORDER BY t.paid_at`));
+    const ids=Array.from(new Set([...own,...lines].map((r)=>Number(r.id))));
+    const numbers=ids.length?await receiptNumbers(cid,ids):new Map<number,{seq:number;day:string}>();
+    const bill=(r:any)=>({ticketId:Number(r.id),receiptSeq:numbers.get(Number(r.id))?.seq??null,day:numbers.get(Number(r.id))?.day??null,table:r.table_number||"",total:roundMoney(Number(r.total))});
+    res.set("Cache-Control","no-store").json({from,to,sales:own.map((r)=>({...bill(r),counted:roundMoney(Number(r.counted)||0)})),lines:lines.map((r)=>({...bill(r),isPr:Number(r.item_id)===0,name:r.name,qty:r.qty,amount:roundMoney(Number(r.amount))}))});
+  }));
+  // A salary recorded for the wrong month: take that record back, so the right month can be recorded. The removed lines are written into Admin › Logs first.
+  app.post("/api/reborn/admin/payroll/undo", requireAdmin(async(req,res)=>{
+    const b=req.body||{};const userId=String(b.userId||"");const month=String(b.month||"");
+    if(!userId||!/^\d{4}-\d{2}$/.test(month))return res.status(400).json({message:tr(req, { en: "Staff and month are required", zh: "请填写员工和月份", id: "Staf dan bulan wajib diisi" })});
+    const refId=`${userId}:${month}`;
+    const company=(await db.select().from(bridgeCompanies).where(eq(bridgeCompanies.slug,homeCompanySlug())).limit(1))[0];
+    const mine=and(inArray(ledgerEntries.refType,["payroll","payroll_employer"]),eq(ledgerEntries.refId,refId));
+    const lines=await db.select().from(ledgerEntries).where(mine);
+    if(!lines.length)return res.status(404).json({message:tr(req, { en: "No salary is recorded for this month", zh: "该月份没有工资记录", id: "Belum ada gaji tercatat untuk bulan ini" })});
+    const {from,to}=await payPeriodOf(month);
+    await logAdmin(req,{targetUserId:userId,targetType:"payroll",targetId:refId,action:"undo_payroll",entityType:"accounting",oldValues:lines,description:`Payroll ${b.name||userId} ${month} taken back: ${lines.map((l)=>`${l.category} ${l.amount}`).join(", ")}`});
+    await db.transaction(async(tx:any)=>{
+      await tx.delete(ledgerEntries).where(mine);
+      if(company)await tx.execute(sql`DELETE FROM payslips WHERE company_id=${company.id} AND user_id=${userId} AND month=${month}`);
+      // What that payment had marked as done is open again.
+      await tx.execute(sql`UPDATE staff_item_commissions SET settled_at=NULL WHERE user_id=${userId} AND voided_at IS NULL AND paid_ledger_id IS NULL AND settled_at IS NOT NULL AND created_at>=${new Date(from+"T00:00:00Z")} AND created_at<${new Date(to+"T00:00:00Z")}`);
+      await tx.update(staffCharges).set({settledAt:null,settledNote:null}).where(and(eq(staffCharges.userId,userId),eq(staffCharges.settledNote,`Taken from the pay of ${month}`)));
+      await tx.update(staffAdvances).set({repaidAt:null,repaidMonth:null}).where(and(eq(staffAdvances.userId,userId),eq(staffAdvances.repaidMonth,month)));
+    });
+    res.json({message:tr(req, { en: "Payment record removed. You can record the right month now.", zh: "已撤销付款记录。现在可以记录正确的月份。", id: "Catatan pembayaran dihapus. Sekarang catat bulan yang benar." })});
   }));
   // Pay the service fee bonus of a period (on the 5th of the month after it): its own expense, never mixed with the salary. One per person per period.
   app.post("/api/reborn/admin/payroll/bonus/pay", requireAdmin(async(req,res)=>{
