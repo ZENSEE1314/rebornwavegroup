@@ -3,9 +3,9 @@
 // on the payday set in Admin › Settings the admins are told how many staff are still unpaid for the month that just ended.
 import type { Express, Request, Response } from "express";
 import PDFDocument from "pdfkit";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { db } from "./db";
-import { appSettings, bridgeCompanyMembers, users } from "@shared/schema";
+import { appSettings, bridgeCompanyMembers, bridgeStaffProfiles, users } from "@shared/schema";
 import { registerCjk } from "./contractPdf";
 import { tr, asLang, type Lang } from "./i18n";
 import { sendEmailDetailed } from "./emailService";
@@ -145,11 +145,15 @@ export async function runPayrollReminder(deps: PayslipDeps, now = new Date()): P
   const clock = wibClock(now);
   const monthToPay = periodToPay(clock, await deps.payrollStartDay());
   const [marker] = await db.select().from(appSettings).where(eq(appSettings.key, REMINDED_KEY));
-  if (!isReminderDue(clock, await deps.payrollDay(), marker?.value ?? null)) return false;
+  if (!isReminderDue(clock, await deps.payrollDay(), marker?.value ?? null, monthToPay)) return false;
   const cid = await deps.companyId();
+  // Only staff who are actually paid a salary or hourly rate count. Accounts with 0 salary
+  // (owner/admin logins, test accounts) never need a payday reminder.
   const team = await db.select({ id: bridgeCompanyMembers.userId }).from(bridgeCompanyMembers)
     .innerJoin(users, eq(users.id, bridgeCompanyMembers.userId))
-    .where(and(eq(bridgeCompanyMembers.companyId, cid), inArray(bridgeCompanyMembers.role, ["owner", "admin", "manager", "staff"]), inArray(users.role, ["admin", "staff"])));
+    .innerJoin(bridgeStaffProfiles, and(eq(bridgeStaffProfiles.companyId, cid), eq(bridgeStaffProfiles.userId, bridgeCompanyMembers.userId)))
+    .where(and(eq(bridgeCompanyMembers.companyId, cid), inArray(bridgeCompanyMembers.role, ["owner", "admin", "manager", "staff"]), inArray(users.role, ["admin", "staff"]),
+      or(gt(bridgeStaffProfiles.baseSalary, "0"), gt(bridgeStaffProfiles.hourlyRate, "0"))));
   const paid = new Set(rowsOf(await db.execute(sql`SELECT user_id FROM ledger_entries WHERE ref_type='payroll' AND ref_id LIKE ${`%:${monthToPay}`}`)).map((row) => row.user_id));
   const unpaid = team.filter((member) => !paid.has(member.id)).length;
   await db.insert(appSettings).values({ key: REMINDED_KEY, value: monthToPay, updatedAt: new Date() }).onConflictDoUpdate({ target: appSettings.key, set: { value: monthToPay, updatedAt: new Date() } });
