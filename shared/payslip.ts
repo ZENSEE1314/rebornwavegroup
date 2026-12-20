@@ -53,8 +53,11 @@ export const PAYDAY_REMINDER_HOUR = 9; // WIB: the reminder comes in the morning
 export interface PayrollClock { year: number; month: number; day: number; hour: number }
 
 /** Whether the reminder is due now: payday has come (or passed in this month), it is morning, and this month's payroll hasn't been reminded yet. */
-export function isReminderDue(now: PayrollClock, payday: number, lastRemindedMonth: string | null): boolean {
-  const monthToPay = previousMonth(now.year, now.month);
+export function isReminderDue(now: PayrollClock, payday: number, lastRemindedMonth: string | null, periodToPay?: string): boolean {
+  // Compare against the pay period being reminded about. With a payroll start day other than
+  // the 1st that period is not last calendar month, and comparing to last month made the
+  // reminder repeat every hour because the saved marker never matched.
+  const monthToPay = periodToPay ?? previousMonth(now.year, now.month);
   if (lastRemindedMonth === monthToPay) return false;
   if (now.day < payday) return false;
   return now.day > payday || now.hour >= PAYDAY_REMINDER_HOUR;
