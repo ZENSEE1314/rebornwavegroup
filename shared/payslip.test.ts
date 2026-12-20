@@ -14,6 +14,8 @@ describe("the payday reminder", () => {
   it("should come late when the server missed payday", () => assert.equal(isReminderDue({ year: 2026, month: 10, day: 18, hour: 1 }, 15, null), true));
   it("should come only once for the same month", () => assert.equal(isReminderDue({ year: 2026, month: 10, day: 16, hour: 12 }, 15, "2026-09"), false));
   it("should come again the next month", () => assert.equal(isReminderDue({ year: 2026, month: 11, day: 15, hour: 9 }, 15, "2026-09"), true));
+  it("should come only once for a pay period that is not last calendar month", () =>
+    assert.equal(isReminderDue({ year: 2026, month: 12, day: 21, hour: 0 }, 15, "2026-12", "2026-12"), false));
 });
 
 describe("payslip words", () => {
