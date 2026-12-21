@@ -133,7 +133,8 @@ function QueueBoard() {
   if (!q) return null;
   const list: any[] = q.queue || [];
   // With no app song on, the first song on the system itself is the one being sung; the rest wait under "ordered on the song system".
-  const onBoxNow = !q.nowPlaying ? (q.boxQueue || [])[0] : null;
+  const playingHidden = !q.nowPlaying && !!q.boxPlayingHidden; // the system is playing a song it does not list: the first listed one is only waiting
+  const onBoxNow = !q.nowPlaying && !playingHidden ? (q.boxQueue || [])[0] : null;
   const onBox: any[] = q.boxQueue || []; // every song on the song system, the one playing first
   return (
     <div className="space-y-2">
@@ -154,7 +155,7 @@ function QueueBoard() {
           <p className="text-lg font-black mt-1">{onBoxNow.title}</p>
           <p className="text-xs text-white/60">{onBoxNow.artist || "—"}</p>
           <p className="mt-2 inline-block px-2.5 py-1 rounded-full bg-black/30 text-xs font-bold text-cyan-200">{t("vn.song.orderedOnSystem")}</p>
-        </>) : <p className="text-sm text-white/60 mt-1">{t("vn.song.nobodySinging")}</p>}
+        </>) : playingHidden ? <p className="text-lg font-black mt-1">{t("vn.song.playingOnSystem")}</p> : <p className="text-sm text-white/60 mt-1">{t("vn.song.nobodySinging")}</p>}
       </div>
       {onBox.length > 0 && (
         <div className="pt-1">
@@ -163,7 +164,7 @@ function QueueBoard() {
             <div key={`${x.title}-${i}`} className="mb-2 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
               <Music2 className="h-5 w-5 flex-shrink-0 text-cyan-300" />
               <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{x.title}{x.artist ? <span className="font-normal text-white/45"> · {x.artist}</span> : null}</span><span className="block text-xs text-white/50">{t("vn.song.orderedOnSystem")}</span></span>
-              {i === 0 && !q.nowPlaying && <span className="flex-shrink-0 text-[10px] font-bold text-fuchsia-300">{t("vn.song.onNow")}</span>}
+              {i === 0 && !q.nowPlaying && !playingHidden && <span className="flex-shrink-0 text-[10px] font-bold text-fuchsia-300">{t("vn.song.onNow")}</span>}
             </div>
           ))}
         </div>

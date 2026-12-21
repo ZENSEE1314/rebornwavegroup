@@ -331,6 +331,10 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     lastStateAt = now(); lastStateCount = count;
     try {
       const list = known ?? (count > 0 ? await boxPlaylist() : []);
+      // The box counts the song playing plus the ones waiting. When it counts more than its list holds, the playing song is not in the list,
+      // so the first song of the list is waiting, not playing: the app is told, and does not show that first song as "on now".
+      let playingHidden = false;
+      try { playingHidden = (await boxCount()) > list.length; } catch { /* no count: keep the list's own meaning */ }
       const ours = new Set(ahead.map((e) => e.xH).filter(Boolean));
       // The song the app itself ordered is in the box's list too: leave it out so it is not shown twice (the box's own number xH lets the app remove or move a song).
       const own = sent ? list.findIndex((x) => String(x.sONGBM) === String(sent.code)) : -1;
@@ -344,7 +348,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
         taken = cut.slice();
         for (const x of cut.reverse()) { await boxDelete(x, false); log(`song system off: took "${x.sONGNAME}" off the box`); }
       }
-      await cloudCall("POST", "/api/karaoke/box-state", { songs: list.map((x, i) => [x, i]).filter(([x]) => !taken.includes(x)).map(([x, i]) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...(isOurs(x, i) ? { app: true } : {}) })) });
+      await cloudCall("POST", "/api/karaoke/box-state", { playingHidden, songs: list.map((x, i) => [x, i]).filter(([x]) => !taken.includes(x)).map(([x, i]) => ({ id: String(x.xH ?? ""), title: x.sONGNAME, artist: singerNames(x.sINGER).join(", "), ...(isOurs(x, i) ? { app: true } : {}) })) });
     } catch (error) { log(`box list not sent: ${error.message}`); }
   }
   const finish = (finishedId, skip, extra = {}) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...(skip ? { skip: true } : {}), ...extra });

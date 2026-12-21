@@ -126,6 +126,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.ctlToneNormal': { en: '🎼 Normal', zh: '🎼 原调', id: '🎼 Normal' },
   'vn.song.ctlToneUp': { en: '🎼 Tone +', zh: '🎼 升调', id: '🎼 Nada +' },
   'vn.song.ctlMicUp': { en: '🎤 Mic +', zh: '🎤 麦克风 +', id: '🎤 Mic +' },
+  'vn.song.playingOnSystem': { en: "A song is playing on the song system", zh: "点歌系统正在播放一首歌", id: "Sebuah lagu sedang diputar di sistem lagu" },
   'vn.song.orderedOnSystem': { en: "ordered on the system", zh: "在系统上点的", id: "dipesan di sistem" },
   'vn.song.tabSongs': { en: "Songs", zh: "歌曲", id: "Lagu" },
   'vn.song.tabMine': { en: "My requests", zh: "我的点歌", id: "Permintaanku" },

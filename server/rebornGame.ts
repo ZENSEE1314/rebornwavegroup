@@ -3458,14 +3458,15 @@ export function registerRebornRoutes(app: Express) {
     res.set("Cache-Control", "public, max-age=86400").type(photo.type).send(photo.buf);
   });
   // The bridge reports what is on the song system itself (songs ordered there by hand are not in our queue): admin and members see it next to the queue.
-  const boxStates = new Map<string, { at: number; songs: Array<{ id: string; title: string; artist: string; app?: boolean }> }>();
+  const boxStates = new Map<string, { at: number; hidden?: boolean; songs: Array<{ id: string; title: string; artist: string; app?: boolean }> }>();
   const BOX_STATE_FRESH_MS = 30_000;
+  const boxHiddenOf = (key: string) => { const st = boxStates.get(key); return !!st && Date.now() - st.at < BOX_STATE_FRESH_MS && st.hidden === true; }; // the song playing on the system is not in its list
   const boxStateOf = (key: string) => { const st = boxStates.get(key); return st && Date.now() - st.at < BOX_STATE_FRESH_MS ? st.songs : []; };
   app.post("/api/karaoke/box-state", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
     const songsOnBox = (Array.isArray(req.body?.songs) ? req.body.songs : []).slice(0, 50).map((x: any) => ({ id: isBoxSongId(String(x?.id ?? "")) ? String(x.id) : "", title: clean(x?.title), artist: clean(x?.artist), app: x?.app === true })).filter((x: any) => x.title);
     const key = String(await rebornCompanyId(req));
-    boxStates.set(key, { at: Date.now(), songs: songsOnBox });
+    boxStates.set(key, { at: Date.now(), hidden: req.body?.playingHidden === true, songs: songsOnBox });
     // The same song chosen again (on the box's screen or a phone): the bridge takes the extra copies off.
     for (const id of extraCopies(songsOnBox)) boxControls.pushSong(key, "remove", id);
     res.json({ ok: true });
@@ -3704,7 +3705,7 @@ export function registerRebornRoutes(app: Express) {
   // Everyone sees the queue: who's singing now (table + first name) and every waiting song.
   app.get("/api/reborn/song-queue", requireAuth, async (req, res) => {
     const cid = await rebornCompanyId(req);
-    res.json({ ...(await songQueueBoard(cid, getUserId(req))), boxQueue: boxStateOf(String(cid)).filter((x) => !x.app) }); // + what was ordered on the song system by hand
+    res.json({ ...(await songQueueBoard(cid, getUserId(req))), boxQueue: boxStateOf(String(cid)).filter((x) => !x.app), boxPlayingHidden: boxHiddenOf(String(cid)) }); // + what was ordered on the song system by hand
   });
   // The singer cuts their own song short, or plays it again, while it is on (no one else's, no confirmation needed).
   const mySongOn = async (req: Request) => {
