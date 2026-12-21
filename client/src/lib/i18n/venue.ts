@@ -152,6 +152,8 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.backToMenu': { en: "Back", zh: "返回", id: "Kembali" },
   'vn.song.backToSingers': { en: "All singers", zh: "所有歌手", id: "Semua penyanyi" },
   'vn.song.songsN': { en: "{n} songs", zh: "{n} 首歌", id: "{n} lagu" },
+  'vn.song.artistsTitle': { en: "Singers", zh: "歌手", id: "Penyanyi" },
+  'vn.song.songsTitle': { en: "Songs", zh: "歌曲", id: "Lagu" },
   'vn.song.filterLang': { en: "Language", zh: "语言", id: "Bahasa" },
   'vn.song.langAll': { en: "All", zh: "全部", id: "Semua" },
   'vn.song.langZh': { en: "Chinese", zh: "中文", id: "Mandarin" },

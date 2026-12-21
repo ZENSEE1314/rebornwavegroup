@@ -59,6 +59,7 @@ import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
 import { toUnits, unitsOfPack } from "../shared/boxUnits";
 import { toBoxGender } from "../shared/singerGender";
+import { SONG_LANGS } from "../shared/songFilter";
 import { isSameSong } from "../shared/sameSong";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
@@ -3422,8 +3423,18 @@ export function registerRebornRoutes(app: Express) {
     // A typed name searches every singer: the box files many (李圣杰) under neither male nor female.
     const gender = q ? "" : toBoxGender(req.query.gender);
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
-    const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page });
+    const lang = SONG_LANGS.find((l) => l === req.query.lang) || ""; // only the singers whose songs are mostly in this language
+    const answer = isPinyinQuery(q) ? await searchSingersByPinyin(key, q, page) : await askKaraokeBox(key, { kind: "singers", q, gender, page, ...(lang ? { lang } : {}) });
     res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { singers: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
+  });
+  // Songs picked by language and / or number of words in the title: the member sets the filter first, then chooses the song.
+  app.get("/api/reborn/karaoke/browse", requireAuth, async (req, res) => {
+    const key = String(await rebornCompanyId(req));
+    const lang = SONG_LANGS.find((l) => l === req.query.lang) || "";
+    const words = Math.max(0, Math.min(9, Math.floor(Number(req.query.words) || 0)));
+    if (!lang && !words) return res.json({ songs: [], maxPage: 1, boxConnected: isBoxOnline(key) });
+    const answer = await askKaraokeBox(key, { kind: "browse", lang, words, page: Math.max(1, Math.floor(Number(req.query.page) || 1)) });
+    res.set("Cache-Control", "no-store").json(answer ? { ...answer, boxConnected: true } : { songs: [], maxPage: 1, boxConnected: isBoxOnline(key), slow: isBoxOnline(key) });
   });
   // "New songs" (the end of the box's own list) and "Top songs" (what members request most, only songs with a box number).
   app.get("/api/reborn/karaoke/new-songs", requireAuth, async (req, res) => {

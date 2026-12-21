@@ -105,10 +105,34 @@ function titleInitials(song) {
   if (parts.length > 1) return initialsOf(parts[0]);
   return hasChinese(song.sONGNAME) ? "" : initialsOf(String(song.sONGNAME || "").replace(/\([^)]*\)/g, " "));
 }
+// The language and the number of words of a title, read from the title itself. The same rules as shared/songFilter.ts (venue/songFilterParity.test.ts keeps the two equal).
+const BAHASA_WORDS = new Set([
+  "aku", "kamu", "kau", "dia", "kita", "kami", "mereka", "engkau", "anda", "saya", "awak",
+  "cinta", "hati", "rindu", "sayang", "kasih", "rasa", "mimpi", "mata", "hujan", "bintang", "malam", "pagi", "hari", "bulan", "langit", "senja",
+  "yang", "dan", "untuk", "tak", "tidak", "bukan", "dengan", "dari", "ini", "itu", "ada", "tiada", "mau", "ingin", "jangan", "dalam", "pada",
+  "selamat", "tinggal", "pergi", "pulang", "kembali", "bila", "saat", "sebuah", "seperti", "selalu", "masih", "hanya", "karena", "tanpa", "lagi", "sudah", "belum", "sampai",
+  "tolong", "maaf", "terima", "kasihku", "cintaku", "hatiku", "separuh", "bahagia", "sedih", "rindukan", "menangis", "lupakan", "pernah", "semua", "setia", "kenangan", "sahabat", "ibu", "bapak", "kampung",
+]);
+const stripTitleBrackets = (title) => String(title || "").replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|【[^】]*】/g, " ");
+const ASIAN_LETTERS = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\u1100-\u11ff]/g;
+const LATIN_WORD = /[A-Za-z0-9\u00c0-\u024f]+/g;
+export function titleWords(title) {
+  const text = stripTitleBrackets(title);
+  return (text.match(ASIAN_LETTERS) || []).length + (text.replace(ASIAN_LETTERS, " ").match(LATIN_WORD) || []).length;
+}
+export function songLanguage(title) {
+  const text = stripTitleBrackets(title);
+  if (/[\uac00-\ud7af\u1100-\u11ff]/.test(text)) return "ko";
+  if (/[\u3040-\u30ff]/.test(text)) return "ja";
+  if (/[\u3400-\u9fff]/.test(text)) return "zh";
+  const words = text.toLowerCase().match(LATIN_WORD) || [];
+  if (!words.length) return "";
+  return words.some((word) => BAHASA_WORDS.has(word)) ? "id" : "en";
+}
 function indexSong(song) {
   const names = singerNames(song.sINGER);
   const keys = names.map(singerKey);
-  return { ...song, pt: plain(song.sONGNAME), ps: plain(song.sINGER), pi: titleInitials(song), si: keys.filter((key) => !hasChinese(key)).map(initialsOf), names, keys };
+  return { ...song, lg: songLanguage(song.sONGNAME), tw: titleWords(song.sONGNAME), pt: plain(song.sONGNAME), ps: plain(song.sINGER), pi: titleInitials(song), si: keys.filter((key) => !hasChinese(key)).map(initialsOf), names, keys };
 }
 
 const SYSTEM_TURN = "system"; // songs picked on the box itself take turns like one more table
@@ -175,6 +199,10 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       for (const key of song.keys) { if (isMale) male.add(key); if (isFemale) female.add(key); }
     }
     for (const x of singers) x.gender = male.has(x.name) && !female.has(x.name) ? "m" : female.has(x.name) && !male.has(x.name) ? "f" : "";
+    // A singer's language is the language most of their songs are in.
+    const tally = new Map();
+    for (const song of catalog) { if (!song.lg) continue; for (const key of song.keys) { const t = tally.get(key) || {}; t[song.lg] = (t[song.lg] || 0) + 1; tally.set(key, t); } }
+    for (const x of singers) { const t = tally.get(x.name); x.lang = t ? Object.entries(t).sort((a, b) => b[1] - a[1])[0][0] : ""; }
     popular = singers.filter((x) => x.songs > 0 && !GROUP_SINGERS.has(x.name) && !CATEGORY_RE.test(x.name)).sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name));
   };
   buildSingerIndex();
@@ -646,13 +674,29 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   }
 
   // The gallery of singers: search by name / pinyin / English name, otherwise the ones with the most songs first.
-  const singersPage = (q, page, gender = "") => {
+  const singersPage = (q, page, gender = "", lang = "") => {
     if (!singers || !catalog) return { singers: [], maxPage: 1, loading: true };
     const want = plain(q);
-    const byGender = gender === "m" || gender === "f" ? popular.filter((x) => x.gender === gender) : popular;
+    const inGender = gender === "m" || gender === "f" ? popular.filter((x) => x.gender === gender) : popular;
+    const byGender = lang ? inGender.filter((x) => x.lang === lang) : inGender;
     const list = want ? byGender.filter((x) => x.pn.includes(want) || x.pp.includes(want) || x.pq.includes(want)) : byGender;
     const from = (Math.max(1, Number(page) || 1) - 1) * SINGERS_PAGE;
     return { singers: list.slice(from, from + SINGERS_PAGE).map((x) => ({ name: x.name, pinyin: x.pinyin, photo: x.picture === NO_PHOTO ? "" : x.picture, songs: x.songs })), maxPage: Math.max(1, Math.ceil(list.length / SINGERS_PAGE)) };
+  };
+  // Songs picked by language and / or by the number of words of the title (members choose the filter first, then the song).
+  const browseCache = new Map();
+  const browsePage = ({ lang = "", words = 0, page = 1 }) => {
+    if (!catalog) return { songs: [], maxPage: 1, loading: true };
+    const w = Number(words) || 0;
+    const cacheKey = `${lang}|${w}|${showCloud}`;
+    let list = browseCache.get(cacheKey);
+    if (!list) {
+      list = catalog.filter((x) => (showCloud || !x.cLOUD) && (!lang || x.lg === lang) && (!w || (w >= 9 ? x.tw >= 9 : x.tw === w))).sort((a, b) => (a.sONGNAME < b.sONGNAME ? -1 : a.sONGNAME > b.sONGNAME ? 1 : 0));
+      if (browseCache.size >= 6) browseCache.delete(browseCache.keys().next().value);
+      browseCache.set(cacheKey, list);
+    }
+    const from = (Math.max(1, Number(page) || 1) - 1) * SINGER_SONGS_PAGE;
+    return { songs: list.slice(from, from + SINGER_SONGS_PAGE).map(songView), maxPage: Math.max(1, Math.ceil(list.length / SINGER_SONGS_PAGE)) };
   };
   const songsOfSinger = (name, page) => {
     if (!catalog) return { songs: [], maxPage: 1, loading: true };
@@ -696,7 +740,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     // Pages and searches first, then the photos side by side: a page of singers asks for dozens of photos, and one after the other they kept the next page waiting until it timed out.
     const answerOf = async (job) => {
       const kind = job.kind || "search";
-      return kind === "singers" ? singersPage(job.q, job.page, job.gender) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
+      return kind === "singers" ? singersPage(job.q, job.page, job.gender, job.lang) : kind === "browse" ? browsePage(job) : kind === "new" ? newSongsPage(job.page) : kind === "singer" ? songsOfSinger(job.name, job.page) : kind === "photo" ? await fetchPhoto(job.file) : await searchAnswer(job);
     };
     const answerJob = async (job) => {
       await cloudCall("POST", `/api/karaoke/jobs/${job.id}`, await answerOf(job));
@@ -705,7 +749,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     // Each answer is a round trip to the app over a slow line, so the questions are answered side by side, and the same question asked by several members (or typed letter by letter) is worked out once.
     const sameQuestion = new Map();
     for (const job of jobs.filter((x) => x.kind !== "photo")) {
-      const key = JSON.stringify([job.kind || "search", job.q ?? "", job.page ?? 1, job.name ?? ""]);
+      const key = JSON.stringify([job.kind || "search", job.q ?? "", job.page ?? 1, job.name ?? "", job.gender ?? "", job.lang ?? "", job.words ?? 0]);
       sameQuestion.set(key, [...(sameQuestion.get(key) || []), job]);
     }
     await Promise.all(Array.from(sameQuestion.values(), async (group) => {
@@ -738,7 +782,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     return links.length;
   }
 
-  return { tick, pressControls, serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, songsOfSinger, searchLocal, catalogSize: () => (catalog ? catalog.length : 0) };
+  return { tick, pressControls, serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, browsePage, songsOfSinger, searchLocal, catalogSize: () => (catalog ? catalog.length : 0) };
 }
 
 const BOX_PORT = 8084;
