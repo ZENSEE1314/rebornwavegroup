@@ -126,6 +126,20 @@ const APP_FEATURES = [
   ["🏆", { en: "Ranks", zh: "段位", id: "Peringkat" }], ["💬", { en: "Chat", zh: "聊天", id: "Chat" }],
 ];
 
+// A TikTok link opens the TikTok app on an Android phone (an intent:// link, the website is the fallback); anything else opens normally.
+function openLink(url) {
+  const isTikTok = /^https:\/\/(www\.|m\.|vm\.)?tiktok\.com\//i.test(url);
+  if (isTikTok && /Android/i.test(navigator.userAgent) && !window.__REBORN_NATIVE_APP__) {
+    window.location.href = "intent://" + url.slice(8) + "#Intent;scheme=https;action=android.intent.action.VIEW;S.browser_fallback_url=" + encodeURIComponent(url) + ";end";
+    return;
+  }
+  window.open(url, "_blank", "noopener");
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a.btn-tt");
+  if (a) { e.preventDefault(); openLink(a.href); }
+});
+
 const SOCIAL = {
   instagram: { url: "https://www.instagram.com/rebornwavegroup/", handle: "@rebornwavegroup" },
   tiktok: { url: "https://www.tiktok.com/@reborn.wave.group", handle: "@reborn.wave.group" },
@@ -2863,7 +2877,7 @@ function openVideo(name) {
 }
 canvas.addEventListener("click", (ev) => {
   const hit = pick(ev);
-  if (hit?.link) window.open(hit.link, "_blank", "noopener");
+  if (hit?.link) openLink(hit.link);
   else if (hit?.screen) openVideo(hit.screen.name);
   else if (hit?.zoom) { hoveredZoom = hoveredZoom === hit.zoom ? null : hit.zoom; if (hoveredZoom) sfxPop(); } // tap to zoom on touch screens
   else hoveredZoom = null;

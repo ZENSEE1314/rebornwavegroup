@@ -1,3 +1,4 @@
+import { openInApp } from "@shared/appLink";
 import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -188,7 +189,7 @@ export default function LuxExperience() {
                 Open Google Maps <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
             </a>
-            <a href={TIKTOK_URL} target="_blank" rel="noreferrer">
+            <a href={TIKTOK_URL} target="_blank" rel="noreferrer" onClick={(e) => openInApp(e, TIKTOK_URL)}>
               <Button size="lg" variant="outline" className="border-white/20 bg-white/5 text-white hover:bg-white/10">TikTok</Button>
             </a>
             <a href={INSTAGRAM_URL} target="_blank" rel="noreferrer">

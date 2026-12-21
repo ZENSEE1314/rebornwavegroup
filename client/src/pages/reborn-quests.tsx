@@ -7,6 +7,7 @@ import { ImageUpload } from "@/components/ImageUpload";
 import { useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import type { QuestKey, QuestStatus } from "@shared/quests";
+import { openInApp } from "@shared/appLink";
 
 interface QuestData {
   quests: { key: QuestKey; claim: { status: QuestStatus; reason: string | null } | null }[];
@@ -72,7 +73,7 @@ function QuestCard({ quest, data }: { quest: QuestData["quests"][number]; data: 
           {claim?.status === "rejected" && <p className="mt-3 text-sm text-red-300" role="status">{t("qs.rejected")} {claim.reason || ""}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {links.map((link) => (
-              <a key={link.label} href={link.url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-sm font-bold">
+              <a key={link.label} href={link.url} target="_blank" rel="noopener noreferrer" onClick={(e) => openInApp(e, link.url)} className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-sm font-bold">
                 {link.label} ↗
               </a>
             ))}

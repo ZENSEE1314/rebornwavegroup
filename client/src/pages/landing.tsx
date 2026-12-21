@@ -1,3 +1,4 @@
+import { openInApp } from "@shared/appLink";
 import { useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import { WhatsAppFab } from "@/components/WhatsAppFab";
@@ -419,7 +420,7 @@ export default function Landing() {
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" /></svg>
                     @rebornwavegroup
                   </a>
-                  <a href={TIKTOK_URL} target="_blank" rel="noopener noreferrer" aria-label="TikTok">
+                  <a href={TIKTOK_URL} target="_blank" rel="noopener noreferrer" aria-label="TikTok" onClick={(e) => openInApp(e, TIKTOK_URL)}>
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 3c.3 2.2 1.7 3.9 3.9 4.2v2.6c-1.4.1-2.7-.3-3.9-1v5.6c0 3.3-2.5 5.6-5.5 5.6-3 0-5.2-2.4-5.2-5.3 0-3 2.4-5.3 5.6-5v2.7c-.4-.1-.9-.2-1.3-.1-1.3.2-2.1 1.2-2 2.6.1 1.3 1.1 2.2 2.4 2.1 1.4-.1 2.2-1.1 2.2-2.6V3h3.3z" /></svg>
                     @reborn.wave.group
                   </a>
