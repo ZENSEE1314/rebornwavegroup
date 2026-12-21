@@ -273,6 +273,7 @@ function SongSystem() {
   const [browseRows, setBrowseRows] = useState<any[]>([]);
   const [langPage, setLangPage] = useState(1);
   const [langRows, setLangRows] = useState<any[]>([]);
+  const changeSingerFilter = (next: SongFilter) => { changeFilter(next); setSingerPage(1); setSingerRows([]); setRestSingers(false); }; // the language narrows the singers; the words apply to a singer's songs
   const changeFilter = (next: SongFilter) => { setFilter(next); setBrowsePage(1); setBrowseRows([]); setLangPage(1); setLangRows([]); };
   const [restSingers, setRestSingers] = useState(false); // after the singers the song system marks male / female, the others (it marks none) follow
   const [vocal, setVocal] = useState<"karaoke" | "original">("karaoke"); // the singer's own voice off (karaoke) or on (original / analog)
@@ -300,8 +301,8 @@ function SongSystem() {
   // Singers: pages are added under each other ("Show more"); each page is one question to the song system.
   const [singerRows, setSingerRows] = useState<any[]>([]);
   const { data: singerAnswer, isFetching: isLoadingSingers } = useQuery<any>({
-    queryKey: ["/api/reborn/karaoke/singers", restSingers ? "all" : gender, artistQ.trim(), singerPage],
-    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=${restSingers ? "all" : gender}&q=${encodeURIComponent(artistQ.trim())}&page=${singerPage}`).then((r) => r.json()),
+    queryKey: ["/api/reborn/karaoke/singers", restSingers ? "all" : gender, artistQ.trim(), singerPage, filter.lang],
+    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=${restSingers ? "all" : gender}&q=${encodeURIComponent(artistQ.trim())}&page=${singerPage}${filter.lang ? `&lang=${filter.lang}` : ""}`).then((r) => r.json()),
     enabled: status?.online !== false && !search && !singer && !!gender,
     // The song system is still reading its list: ask again until it is ready, so the singers fill in by themselves.
     refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
@@ -469,6 +470,7 @@ function SongSystem() {
           {gender && (
             <>
               <button type="button" onClick={() => { setGender(""); setRestSingers(false); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "all" ? t("vn.song.allSingers") : gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
+              <SongFilterBar filter={filter} onChange={changeSingerFilter} />
               <div className="relative mb-3">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
                 <input value={artistQ} onChange={(e) => { setArtistQ(e.target.value); setRestSingers(false); setSingerPage(1); setSingerRows([]); }} placeholder={t("vn.song.searchArtistPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
