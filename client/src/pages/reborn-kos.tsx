@@ -88,7 +88,7 @@ export default function RebornKos() {
 
   const { data: wallet } = useQuery<any>({ queryKey: ["/api/reborn/kos/wallet"], queryFn: () => apiRequest("GET", "/api/reborn/kos/wallet").then((r) => r.json()), refetchInterval: 20000 });
   const [period, setPeriod] = useState<"tonight" | "month">("tonight");
-  const [kind, setKind] = useState<"sent" | "received">("sent"); // who sent the most KGOLD, or who received the most
+  const [kind, setKind] = useState<"sent" | "received">("received"); // who sent the most KGOLD, or who received the most
   const { data: boardData, isLoading: boardLoading, isError: boardFailed, refetch: refetchBoard } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/leaderboard", period, kind], queryFn: () => apiRequest("GET", `/api/reborn/kos/leaderboard?period=${period}&kind=${kind}`).then((r) => r.json()), refetchInterval: 15000 });
   const board = boardData ?? [];
   const { data: gifts = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/gifttypes"], queryFn: () => apiRequest("GET", "/api/reborn/kos/gifttypes").then((r) => r.json()) });

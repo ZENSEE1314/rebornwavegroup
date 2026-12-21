@@ -185,6 +185,7 @@ export function GifterPodium({ gifters, nameOf, title }: { gifters: any[]; nameO
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center" style={{ background: `linear-gradient(180deg,${m.c1},${m.c2})`, color: m.text, border: "1px solid rgba(0,0,0,.25)" }}>{i + 1}</span>
             </span>
             <span className="mt-2 text-[11px] font-bold leading-tight text-white/90 truncate max-w-full">{nameOf(g)}</span>
+            {g.sent > 0 && <span className="text-[10px] font-black leading-tight text-amber-300 whitespace-nowrap">🪙 {Number(g.sent).toLocaleString()}</span>}
           </div>
         );
       })}
