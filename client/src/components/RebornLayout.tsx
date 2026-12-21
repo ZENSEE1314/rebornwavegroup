@@ -196,8 +196,8 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
       <LevelUpWatcher userId={(user as any)?.id} />
       <LoginRewardWatcher userId={(user as any)?.id} />
       {/* Top bar */}
-      <header className="sticky top-0 z-40 flex items-center justify-between px-4 py-3 border-b border-white/10 backdrop-blur-md" style={{ background: "rgba(10,7,20,0.75)" }}>
-        <button onClick={() => go("/")} className="flex items-center gap-2 font-extrabold tracking-widest text-sm">
+      <header className="sticky top-0 z-40 flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-white/10 backdrop-blur-md" style={{ background: "rgba(10,7,20,0.75)" }}>
+        <button onClick={() => go("/")} className="flex min-w-0 items-center gap-2 text-left font-extrabold tracking-widest text-sm">
           {brand.logoUrl
             ? <img src={brand.logoUrl} alt="" className="w-7 h-7 rounded-xl object-cover" />
             : <span className="w-7 h-7 rounded-xl flex items-center justify-center" style={{ background: brand.primary ? `linear-gradient(135deg,${brand.primary},${brand.accent || brand.primary})` : "linear-gradient(135deg,#c9a84c,#a855f7)" }}>
@@ -205,7 +205,7 @@ export function RebornLayout({ children, title, active, wide, hideNav }: { child
               </span>}
           {title || brand.appName || "REBORN WAVE"}
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-shrink-0 items-center gap-1.5 sm:gap-2">
           {!featuresOff.has("kos") && <HeaderScan />}
           <div className="rwg-token-chip flex items-center gap-1.5 px-3 py-1.5 rounded-full border">
             <Coins className="w-4 h-4 text-amber-400" />

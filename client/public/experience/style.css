@@ -248,3 +248,16 @@ body.static .beat a { pointer-events: auto; }
 
 /* Switch to the normal website: a real button, so the phone rule that hides plain nav links does not hide it. */
 .lite-btn { background: transparent; border: 1px solid var(--c-ink-dim, rgba(255,255,255,.5)); color: var(--c-ink, #fff); cursor: pointer; font: inherit; font-size: 12px; padding: 6px 12px; border-radius: 999px; }
+
+/* Narrow phones: the top bar and the floor buttons must fit the screen, nothing may run off the edge. */
+@media (max-width: 430px) {
+  .nav { gap: 6px; padding-left: 12px; padding-right: 12px; }
+  .brand { font-size: 12px; letter-spacing: .08em; min-width: 0; }
+  .nav-links { gap: 6px; flex-shrink: 0; }
+  .nav-links .btn-sm { padding: 6px 10px; font-size: 11px; }
+  .lite-btn { padding: 5px 9px; font-size: 11px; }
+  .sound-btn { width: 30px; height: 30px; }
+  #floors { left: 6px; right: 6px; transform: none; width: auto; justify-content: center; gap: 3px; }
+  #floors button { flex: 1 1 0; min-width: 0; max-width: 32px; width: auto; padding: 0; }
+}
+@media (max-width: 360px) { .brand-name { display: none; } }

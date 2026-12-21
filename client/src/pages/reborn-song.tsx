@@ -6,6 +6,7 @@ import { RebornLayout } from "@/components/RebornLayout";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation, localeTag } from "@/lib/i18n";
 import { Search, Music2, Check, Clock, X, Plus, ExternalLink, Mic2, Loader2 } from "lucide-react";
+import { filterSongs, isFilterOn, MAX_WORDS_STEP, SONG_LANGS, type SongFilter, type SongLang } from "@shared/songFilter";
 
 const TABS = ["Songs", "Queue", "My Requests"] as const;
 const TAB_KEYS: Record<(typeof TABS)[number], string> = { "Songs": "vn.song.tabSongs", "Queue": "vn.song.tabQueue", "My Requests": "vn.song.tabMine" };
@@ -212,6 +213,31 @@ function SongRow({ s, onRequest, pending, onSinger }: any) {
   );
 }
 
+const LANG_KEYS: Record<SongLang, string> = { "": "vn.song.langAll", zh: "vn.song.langZh", en: "vn.song.langEn", id: "vn.song.langId", ja: "vn.song.langJa", ko: "vn.song.langKo" };
+const WORD_STEPS = Array.from({ length: MAX_WORDS_STEP }, (_, i) => i + 1);
+
+// Narrow the songs on screen by the language of the title and by how many words it has.
+function SongFilterBar({ filter, onChange }: { filter: SongFilter; onChange: (next: SongFilter) => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="mb-3 rounded-2xl border border-white/10 bg-white/5 p-3">
+      <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label={t("vn.song.filterLang")}>
+        {(["", ...SONG_LANGS] as SongLang[]).map((l) => (
+          <button key={l || "all"} type="button" aria-pressed={filter.lang === l} onClick={() => onChange({ ...filter, lang: l })} className={`min-h-0 rounded-full border px-3 py-1.5 text-xs font-bold ${filter.lang === l ? "border-amber-300 bg-amber-400 text-black" : "border-white/10 bg-white/5 text-white/70"}`}>{t(LANG_KEYS[l])}</button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <label htmlFor="song-words" className="text-xs font-bold text-white/60">{t("vn.song.filterWords")}</label>
+        <select id="song-words" value={filter.words} onChange={(e) => onChange({ ...filter, words: Number(e.target.value) })} className="min-h-0 rounded-full border border-white/10 bg-black/40 px-3 py-1.5 text-xs font-bold text-white">
+          <option value={0}>{t("vn.song.wordsAny")}</option>
+          {WORD_STEPS.map((n) => <option key={n} value={n}>{n === MAX_WORDS_STEP ? t("vn.song.wordsMore", { n }) : t("vn.song.wordsN", { n })}</option>)}
+        </select>
+        {isFilterOn(filter) && <button type="button" onClick={() => onChange({ lang: "", words: 0 })} className="ml-auto min-h-0 text-xs font-semibold text-white/60 underline">{t("vn.song.filterClear")}</button>}
+      </div>
+    </div>
+  );
+}
+
 // The song system as members see it: search it, or browse its singers (photo + name, most songs first) and pick a song to request.
 // Only songs the karaoke system has are offered, so what is ordered is what plays.
 function SongSystem() {
@@ -225,6 +251,8 @@ function SongSystem() {
   const [gender, setGender] = useState<"" | "all" | "m" | "f">(""); // 1) all, male or female  2) the artists of that kind, searchable  3) one artist's songs
   const [artistQ, setArtistQ] = useState("");
   const [songPage, setSongPage] = useState(1);
+  const [filter, setFilter] = useState<SongFilter>({ lang: "", words: 0 });
+  const [restSingers, setRestSingers] = useState(false); // after the singers the song system marks male / female, the others (it marks none) follow
   const [vocal, setVocal] = useState<"karaoke" | "original">("karaoke"); // the singer's own voice off (karaoke) or on (original / analog)
   const { data: status } = useQuery<{ online: boolean }>({ queryKey: ["/api/reborn/karaoke/status"], queryFn: () => apiRequest("GET", "/api/reborn/karaoke/status").then((r) => r.json()), refetchInterval: 15000 });
   const [source, setSource] = useState<"box" | "youtube">("box"); // where the search looks: the karaoke system or YouTube
@@ -250,13 +278,13 @@ function SongSystem() {
   // Singers: pages are added under each other ("Show more"); each page is one question to the song system.
   const [singerRows, setSingerRows] = useState<any[]>([]);
   const { data: singerAnswer, isFetching: isLoadingSingers } = useQuery<any>({
-    queryKey: ["/api/reborn/karaoke/singers", gender, artistQ.trim(), singerPage],
-    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=${gender}&q=${encodeURIComponent(artistQ.trim())}&page=${singerPage}`).then((r) => r.json()),
+    queryKey: ["/api/reborn/karaoke/singers", restSingers ? "all" : gender, artistQ.trim(), singerPage],
+    queryFn: () => apiRequest("GET", `/api/reborn/karaoke/singers?gender=${restSingers ? "all" : gender}&q=${encodeURIComponent(artistQ.trim())}&page=${singerPage}`).then((r) => r.json()),
     enabled: status?.online !== false && !search && !singer && !!gender,
     // The song system is still reading its list: ask again until it is ready, so the singers fill in by themselves.
     refetchInterval: (q: any) => (q?.state?.data?.loading ? 5000 : false),
   });
-  useEffect(() => { if (singerAnswer?.singers) setSingerRows((rows) => (singerPage === 1 ? singerAnswer.singers : [...rows, ...singerAnswer.singers.filter((x: any) => !rows.some((r) => r.name === x.name))])); }, [singerAnswer, singerPage]);
+  useEffect(() => { if (singerAnswer?.singers) setSingerRows((rows) => (singerPage === 1 && !restSingers ? singerAnswer.singers : [...rows, ...singerAnswer.singers.filter((x: any) => !rows.some((r) => r.name === x.name))])); }, [singerAnswer, singerPage, restSingers]);
   const [singerSongs, setSingerSongs] = useState<any[]>([]);
   const { data: songsAnswer, isFetching: isLoadingSongs } = useQuery<any>({
     queryKey: ["/api/reborn/karaoke/singer-songs", singer?.name, songPage],
@@ -293,6 +321,8 @@ function SongSystem() {
   };
   const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={sending.includes(keyOf(x))} onSinger={isYoutube ? undefined : openSinger} />;
   const singerLibrarySongs = isOffline && singer ? library.filter((x) => x.artist === singer.name) : [];
+  const showFilter = !isYoutube && (!!search || !!singer || !!listKind);
+  const foundSongs = isYoutube ? (found?.songs || []) : filterSongs(found?.songs || [], filter);
 
   return (
     <div>
@@ -316,13 +346,16 @@ function SongSystem() {
             <SingerPicture photo={singer.photo} photoUrl={singer.photoUrl} className="h-16 w-16 rounded-2xl" />
             <div><p className="text-xl font-extrabold">{singer.name}</p>{singer.songs != null && <p className="text-xs text-white/50">{t("vn.song.songsN", { n: String(singer.songs) })}</p>}</div>
           </div>
-          <div className="space-y-2">{(isOffline ? singerLibrarySongs : singerSongs).map(rowOf)}</div>
+          {showFilter && <SongFilterBar filter={filter} onChange={setFilter} />}
+          <div className="space-y-2">{filterSongs(isOffline ? singerLibrarySongs : singerSongs, filter).map(rowOf)}</div>
+          {isFilterOn(filter) && !isLoadingSongs && !filterSongs(isOffline ? singerLibrarySongs : singerSongs, filter).length && <p className="py-4 text-center text-sm text-white/40">{t("vn.song.noMatchFilter")}</p>}
           {isLoadingSongs && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
           {songsAnswer && songPage < songsAnswer.maxPage && <button onClick={() => setSongPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
         </>
       ) : search ? (
         <>
           <p className="mb-3 flex items-center gap-2 text-xs text-white/40">{isSearching && <Loader2 className="w-4 h-4 animate-spin text-amber-300" />}{isSearching ? t("vn.song.searchingAll") : t("vn.song.resultsBox")}</p>
+          {showFilter && <SongFilterBar filter={filter} onChange={setFilter} />}
           {singersInResults.length > 0 && (
             <div className="mb-3 flex gap-3 overflow-x-auto pb-1">
               {singersInResults.map((x) => (
@@ -333,9 +366,9 @@ function SongSystem() {
               ))}
             </div>
           )}
-          {isSearching && !(found?.songs || []).length && <div className="flex justify-center py-10"><Loader2 className="w-8 h-8 animate-spin text-amber-300" /></div>}
-          {!isSearching && !(found?.songs || []).length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{isYoutube ? (found?.youtubeOn === false ? t("vn.song.youtubeOff") : t("vn.song.noYoutube")) : found?.slow ? t("vn.song.searchSlow") : t("vn.song.noSongsSystem")}</p></div>}
-          <div className="space-y-2">{(found?.songs || []).map(rowOf)}</div>
+          {isSearching && !foundSongs.length && <div className="flex justify-center py-10"><Loader2 className="w-8 h-8 animate-spin text-amber-300" /></div>}
+          {!isSearching && !foundSongs.length && <div className="text-center py-10 text-white/40"><Music2 className="w-10 h-10 mx-auto mb-3 opacity-30" /><p>{isYoutube ? (found?.youtubeOn === false ? t("vn.song.youtubeOff") : t("vn.song.noYoutube")) : found?.slow ? t("vn.song.searchSlow") : (found?.songs || []).length && isFilterOn(filter) ? t("vn.song.noMatchFilter") : t("vn.song.noSongsSystem")}</p></div>}
+          <div className="space-y-2">{foundSongs.map(rowOf)}</div>
           {!isYoutube && !isSearching && (
             <button type="button" onClick={() => { setSource("youtube"); setSinger(null); }} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-semibold text-white/80">▶ {t("vn.song.tryYoutube")}</button>
           )}
@@ -351,7 +384,8 @@ function SongSystem() {
             <>
               <button type="button" onClick={() => { setListKind(""); setListRows([]); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {listKind === "top" ? t("vn.song.topSongs") : t("vn.song.newSongs")}</button>
               {listAnswer?.loading && <p className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-100">{t("vn.song.loadingList")}</p>}
-              <div className="space-y-2">{listRows.map(rowOf)}</div>
+              {showFilter && <SongFilterBar filter={filter} onChange={setFilter} />}
+              <div className="space-y-2">{filterSongs(listRows, filter).map(rowOf)}</div>
               {isLoadingList && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
               {listAnswer && listPage < listAnswer.maxPage && <button onClick={() => setListPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSongs")}</button>}
             </>
@@ -359,9 +393,9 @@ function SongSystem() {
           {!gender && !listKind && (
             <div className="mb-3 grid grid-cols-2 gap-2.5">
               {/* The song system files most big stars under neither male nor female, so "All singers" is where everyone is. */}
-              <button type="button" onClick={() => { setGender("all"); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="col-span-2 rounded-2xl border border-amber-400/30 bg-amber-400/10 py-6 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">🎤</span>{t("vn.song.allSingers")}</button>
+              <button type="button" onClick={() => { setGender("all"); setRestSingers(false); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="col-span-2 rounded-2xl border border-amber-400/30 bg-amber-400/10 py-6 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">🎤</span>{t("vn.song.allSingers")}</button>
               {[{ g: "m" as const, label: t("vn.song.maleSingers"), icon: "👨‍🎤" }, { g: "f" as const, label: t("vn.song.femaleSingers"), icon: "👩‍🎤" }].map((x) => (
-                <button key={x.g} type="button" onClick={() => { setGender(x.g); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-8 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
+                <button key={x.g} type="button" onClick={() => { setGender(x.g); setRestSingers(false); setSingerPage(1); setSingerRows([]); setArtistQ(""); }} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 py-8 text-base font-bold text-amber-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
               ))}
               {[{ k: "top" as const, label: t("vn.song.topSongs"), icon: "🔥" }, { k: "new" as const, label: t("vn.song.newSongs"), icon: "🆕" }].map((x) => (
                 <button key={x.k} type="button" onClick={() => { setListKind(x.k); setListPage(1); setListRows([]); }} className="rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/10 py-8 text-base font-bold text-fuchsia-100"><span className="block text-3xl mb-1">{x.icon}</span>{x.label}</button>
@@ -370,10 +404,10 @@ function SongSystem() {
           )}
           {gender && (
             <>
-              <button type="button" onClick={() => { setGender(""); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "all" ? t("vn.song.allSingers") : gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
+              <button type="button" onClick={() => { setGender(""); setRestSingers(false); setSingerRows([]); setArtistQ(""); }} className="mb-3 inline-flex items-center gap-1 text-sm text-white/60">← {gender === "all" ? t("vn.song.allSingers") : gender === "m" ? t("vn.song.maleSingers") : t("vn.song.femaleSingers")}</button>
               <div className="relative mb-3">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-                <input value={artistQ} onChange={(e) => { setArtistQ(e.target.value); setSingerPage(1); setSingerRows([]); }} placeholder={t("vn.song.searchArtistPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
+                <input value={artistQ} onChange={(e) => { setArtistQ(e.target.value); setRestSingers(false); setSingerPage(1); setSingerRows([]); }} placeholder={t("vn.song.searchArtistPh")} className="w-full pl-9 pr-4 py-3 rounded-full bg-black/30 border border-white/10 text-white placeholder-white/30 focus:outline-none focus:border-amber-400/60" />
               </div>
             </>
           )}
@@ -390,6 +424,9 @@ function SongSystem() {
           </div>
           {isLoadingSingers && <div className="flex justify-center py-4"><Loader2 className="w-6 h-6 animate-spin text-amber-300" /></div>}
           {singerAnswer && singerPage < singerAnswer.maxPage && <button onClick={() => setSingerPage((n) => n + 1)} className="mt-3 w-full rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-semibold text-white/80">{t("vn.song.showMoreSingers")}</button>}
+          {/* The song system marks only some singers male or female; the rest follow here so every singer can be found. */}
+          {(gender === "m" || gender === "f") && !artistQ.trim() && !restSingers && singerAnswer && singerPage >= singerAnswer.maxPage && !isLoadingSingers && <button onClick={() => { setRestSingers(true); setSingerPage(1); }} className="mt-3 w-full rounded-2xl border border-amber-400/30 bg-amber-400/10 py-3 text-sm font-semibold text-amber-100">{t("vn.song.moreSingersOther")}</button>}
+          {restSingers && <p className="mt-3 text-center text-xs text-white/40">{t("vn.song.otherSingersNote")}</p>}
         </>
       )}
     </div>

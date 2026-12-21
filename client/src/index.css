@@ -2196,6 +2196,8 @@ button, .interactive {
   box-shadow: 0 3px 0 rgba(0,0,0,.5), 0 0 12px rgba(239,68,68,.22), inset 0 1px 0 rgba(255,255,255,.12); }
 .rwg-logout:hover { color:#fff; box-shadow: 0 3px 0 rgba(0,0,0,.5), 0 0 18px rgba(239,68,68,.45), inset 0 1px 0 rgba(255,255,255,.15); }
 .rwg-logout svg { width:16px; height:16px; }
+/* On a narrow phone the header would run off the screen: the Logout button keeps only its icon (it has an aria-label). */
+@media (max-width: 399px) { .rwg-logout span { display:none; } .rwg-logout { padding:7px 9px !important; } }
 /* the phone-wide "svg max-width:100%" rule squashes icons inside padded buttons (e.g. the tier delete buttons) */
 .rwg-app button svg { max-width:none !important; }
 /* top bar token chip */
