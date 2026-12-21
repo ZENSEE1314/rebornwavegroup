@@ -121,6 +121,7 @@ export const venueT: Record<string, { en: string; zh: string; id: string }> = {
   'vn.song.ctlMute': { en: '🔇 Mute', zh: '🔇 静音', id: '🔇 Bisu' },
   'vn.song.ctlMusicDown': { en: '🔉 Music −', zh: '🔉 音乐 −', id: '🔉 Musik −' },
   'vn.song.ctlMusicUp': { en: '🔊 Music +', zh: '🔊 音乐 +', id: '🔊 Musik +' },
+  'vn.song.ctlOwnOnly': { en: "Room controls work only while the song you chose in the app is playing.", zh: "只有在你在应用里点的歌播放时才能使用房间控制。", id: "Kontrol ruangan hanya berfungsi saat lagu yang kamu pilih di aplikasi sedang diputar." },
   'vn.song.ctlMicDown': { en: '🎤 Mic −', zh: '🎤 麦克风 −', id: '🎤 Mic −' },
   'vn.song.ctlToneDown': { en: '🎼 Tone −', zh: '🎼 降调', id: '🎼 Nada −' },
   'vn.song.ctlToneNormal': { en: '🎼 Normal', zh: '🎼 原调', id: '🎼 Normal' },

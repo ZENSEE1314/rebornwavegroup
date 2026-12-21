@@ -97,10 +97,13 @@ const MEMBER_CONTROLS = [["voice", "vn.song.ctlAnalog"], ["pause", "vn.song.ctlP
 function MemberControls() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const queue = useSongQueue();
+  const isMine = !!queue?.nowPlaying?.mine; // the controls are for the song you chose in the app, while it plays; the rest is for staff
   const press = useMutation({
     mutationFn: (action: string) => apiRequest("POST", "/api/reborn/songs/box-control", { action }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
     onError: (e: any) => toast({ title: t("vn.common.failed"), description: errText(e), variant: "destructive" }),
   });
+  if (!isMine) return <p className="rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/50">🎚️ {t("vn.song.ctlOwnOnly")}</p>;
   return (
     <div className="rounded-3xl border border-white/10 bg-white/5 p-3">
       <p className="mb-2 text-xs font-bold text-white/60">🎚️ {t("vn.song.ctlTitle")}</p>

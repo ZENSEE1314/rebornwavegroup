@@ -3500,7 +3500,7 @@ export function registerRebornRoutes(app: Express) {
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
     res.json({ ok: true });
   }));
-  // Buttons for everyone at the venue (checked in): pause / play, mute, volume of the music and the microphone, tone and analog (the singer's own voice). Skip and repeat stay with the person whose song it is (and staff).
+  // Buttons for the member whose own app song is playing: pause / play, mute, volume of the music and the microphone, tone and analog (the singer's own voice). Skip and repeat stay with the person whose song it is (and staff).
   const MEMBER_BOX_CONTROLS = new Set(["voice", "pause", "mute", "musicUp", "musicDown", "micUp", "micDown", "toneDown", "toneNormal", "toneUp"]);
   const MEMBER_PRESS_GAP_MS = 1200;
   const lastMemberPress = new Map<string, number>();
@@ -3511,11 +3511,14 @@ export function registerRebornRoutes(app: Express) {
     if (!(await activeCheckin(userId).catch(() => null))) return res.status(403).json({ needTable: true, message: tr(req, { en: "Scan the QR code on your table first to use the controls.", zh: "请先扫描桌上的二维码再使用控制。", id: "Pindai kode QR di mejamu dulu untuk memakai kontrol." }) });
     const key = String(await rebornCompanyId(req));
     if (!isBoxOnline(key)) return res.status(503).json({ message: tr(req, { en: "The song system is offline.", zh: "点歌系统离线。", id: "Sistem lagu offline." }) });
+    // A member controls only the song they chose in the app, while it is playing; songs ordered on the song system itself and other people's songs are for staff and admins (Admin › Requests).
+    const playingNow = await songNowPlaying(await rebornCompanyId(req));
+    if (!playingNow || playingNow.userId !== userId) return res.status(403).json({ message: tr(req, { en: "The controls work only while the song you chose in the app is playing.", zh: "只有在你在应用里点的歌正在播放时才能使用控制。", id: "Kontrol hanya berfungsi saat lagu yang kamu pilih di aplikasi sedang diputar." }) });
     const last = lastMemberPress.get(userId) || 0;
     if (Date.now() - last < MEMBER_PRESS_GAP_MS) return res.status(429).json({ message: tr(req, { en: "One moment, then press again.", zh: "请稍等片刻再按。", id: "Tunggu sebentar lalu tekan lagi." }) });
     lastMemberPress.set(userId, Date.now());
     // Analog on an app song is kept with the song (the bridge follows it); otherwise the box button is pressed directly.
-    const current = control === "voice" ? await songNowPlaying(await rebornCompanyId(req)) : null;
+    const current = control === "voice" ? playingNow : null;
     if (current) await db.update(songRequests).set({ vocal: current.vocal === "original" ? "karaoke" : "original" }).where(eq(songRequests.id, current.id));
     else if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting.", zh: "等待的按键过多。", id: "Terlalu banyak tombol menunggu." }) });
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
