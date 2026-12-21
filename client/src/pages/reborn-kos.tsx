@@ -88,7 +88,8 @@ export default function RebornKos() {
 
   const { data: wallet } = useQuery<any>({ queryKey: ["/api/reborn/kos/wallet"], queryFn: () => apiRequest("GET", "/api/reborn/kos/wallet").then((r) => r.json()), refetchInterval: 20000 });
   const [period, setPeriod] = useState<"tonight" | "month">("tonight");
-  const { data: boardData, isLoading: boardLoading, isError: boardFailed, refetch: refetchBoard } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/leaderboard", period], queryFn: () => apiRequest("GET", `/api/reborn/kos/leaderboard?period=${period}`).then((r) => r.json()), refetchInterval: 15000 });
+  const [kind, setKind] = useState<"sent" | "received">("sent"); // who sent the most KGOLD, or who received the most
+  const { data: boardData, isLoading: boardLoading, isError: boardFailed, refetch: refetchBoard } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/leaderboard", period, kind], queryFn: () => apiRequest("GET", `/api/reborn/kos/leaderboard?period=${period}&kind=${kind}`).then((r) => r.json()), refetchInterval: 15000 });
   const board = boardData ?? [];
   const { data: gifts = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/gifttypes"], queryFn: () => apiRequest("GET", "/api/reborn/kos/gifttypes").then((r) => r.json()) });
   const { data: notifs = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/kos/notifications"], queryFn: () => apiRequest("GET", "/api/reborn/kos/notifications").then((r) => r.json()), refetchInterval: 12000 });
@@ -180,6 +181,11 @@ export default function RebornKos() {
       {/* Leaderboard */}
       <div className="arc-panel" style={{ ["--c1" as any]: "#ec4899" }}>
       <h2 className="arc-head"><Crown className="w-4 h-4 text-amber-400" /> {t("vn.kos.ranking")}</h2>
+      <div className="flex gap-1 p-1 mb-2 rounded-full bg-black/30 border border-white/10" role="tablist">
+        {(["sent", "received"] as const).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => setKind(k)} className={`flex-1 py-1.5 rounded-full text-xs font-black ${kind === k ? "text-black" : "text-white/60"}`} style={kind === k ? { background: "linear-gradient(90deg,#fbbf24,#f472b6)" } : undefined}>{k === "sent" ? t("vn.kos.kindSent") : t("vn.kos.kindReceived")}</button>
+        ))}
+      </div>
       <div className="flex gap-1 p-1 mb-3 rounded-full bg-black/30 border border-white/10">
         {(["tonight", "month"] as const).map((p) => (
           <button key={p} onClick={() => setPeriod(p)} className={`flex-1 py-1.5 rounded-full text-xs font-black ${period === p ? "text-black" : "text-white/60"}`} style={period === p ? { background: "linear-gradient(90deg,#f472b6,#fbbf24)" } : undefined}>{p === "tonight" ? t("vn.kos.tabTonight") : t("vn.kos.tabMonth")}</button>
@@ -203,10 +209,10 @@ export default function RebornKos() {
             <div className="flex-1 min-w-0">
               <p className="font-bold truncate">{nameOf(u)}</p>
               <p className="flex items-center gap-1.5"><LevelChips sender={u.senderLevel} receiver={u.receiverLevel} small /></p>
-              <p className="text-xs font-black text-amber-300 mt-0.5" style={{ textShadow: "0 0 8px rgba(247,215,116,.5)" }}>🪙 {fmt(u.stars)}</p>
+              <p className="text-xs font-black text-amber-300 mt-0.5" style={{ textShadow: "0 0 8px rgba(247,215,116,.5)" }}>🪙 {kind === "sent" ? t("vn.kos.sentAmount", { n: fmt(u.amount ?? 0) }) : t("vn.kos.receivedAmount", { n: fmt(u.stars) })}</p>
             </div>
             {u.id === (user as any)?.id ? <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white/60">{t("vn.kos.you")}</span> : <>{!friendIds.has(u.id) && !pendingIds.has(u.id) && <button onClick={() => addFriend.mutate(u.id)} title={t("vn.kos.addFriend")} aria-label={t("vn.kos.addAsFriend", { name: nameOf(u) })} className="kos-add"><UserPlus className="w-5 h-5" /></button>}{pendingIds.has(u.id) && <span className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white/60">{t("vn.kos.pending")}</span>}{u.checkedIn !== false && <button onClick={() => setTarget(u)} className="kos-gift">🎁 {t("vn.kos.gift")}</button>}</>}
-            <GifterPodium gifters={u.topGifters || []} nameOf={nameOf} title={t("vn.kos.topGifters")} />
+            {kind === "received" && <GifterPodium gifters={u.topGifters || []} nameOf={nameOf} title={t("vn.kos.topGifters")} />}
           </div>
           );
         })}

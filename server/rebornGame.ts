@@ -2332,6 +2332,17 @@ export function registerRebornRoutes(app: Express) {
       const periodStart = period === "month" ? monthStart : venueDayStart(session.day);
       const resetAt = await kosRankingSince();
       const since = resetAt && resetAt > periodStart ? resetAt : periodStart; // a reset starts the ranking again: earlier gifts no longer count
+      // kind=sent: the ranking of who SENT the most KGOLD in the period (everyone who gifted, most first); otherwise who received the most.
+      if (req.query.kind === "sent") {
+        const sentResult: any = await db.execute(sql`SELECT u.id,u.first_name AS "firstName",(CASE WHEN u.username LIKE '%@%' THEN NULL ELSE u.username END) AS username,u.profile_image_url AS photo,SUM(g.kgold_cost)::bigint AS amount,COUNT(*)::int AS gifts,
+              EXISTS(SELECT 1 FROM venue_checkins v WHERE v.user_id=u.id AND v.venue_day=${session.day} AND v.session_code=${session.code} AND v.checked_out_at IS NULL) AS "checkedIn"
+            FROM kos_gifts g JOIN users u ON u.id=g.from_user_id
+            WHERE g.company_id=${cid} AND g.created_at>=${since}
+            GROUP BY u.id,u.first_name,u.username,u.profile_image_url ORDER BY amount DESC, MIN(g.created_at) ASC LIMIT 100`);
+        const sentRows = ((sentResult.rows || sentResult) as any[]).map((r) => ({ ...r, amount: Number(r.amount || 0), gifts: Number(r.gifts || 0), stars: 0 }));
+        const sentLevels = await giftLevels(cid, sentRows.map((r) => r.id), await getSettings());
+        return res.json(sentRows.map((r) => ({ ...r, senderLevel: sentLevels.get(r.id)?.sender.level || 1, receiverLevel: sentLevels.get(r.id)?.receiver.level || 1, topGifters: [] })));
+      }
       const result = period === "month"
         ? await db.execute(sql`SELECT u.id,u.first_name AS "firstName",(CASE WHEN u.username LIKE '%@%' THEN NULL ELSE u.username END) AS username,u.profile_image_url AS photo,SUM(g.recipient_kgold)::bigint AS stars,
               EXISTS(SELECT 1 FROM venue_checkins v WHERE v.user_id=u.id AND v.venue_day=${session.day} AND v.session_code=${session.code} AND v.checked_out_at IS NULL) AS "checkedIn"
