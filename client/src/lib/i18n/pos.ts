@@ -405,7 +405,7 @@ export const posT: Record<string, { en: string; zh: string; id: string }> = {
   'pos.receiptUpload': { en: 'Upload a receipt (supplier or expense)', zh: '上传单据（供应商或支出）', id: 'Unggah nota (pemasok atau pengeluaran)' },
   'pos.receiptUploadHint': { en: 'Take a photo of the supplier bill or the expense receipt. Stock and the expense are recorded for the accounts; you do not see the accounts.', zh: '拍下供应商账单或支出单据。库存和支出会记入账目；你看不到账目。', id: 'Foto tagihan pemasok atau nota pengeluaran. Stok dan pengeluaran dicatat ke pembukuan; kamu tidak melihat pembukuan.' },
   'pos.song.title': { en: 'Song system on this PC', zh: '本电脑上的点歌系统', id: 'Sistem lagu di PC ini' },
-  'pos.song.help': { en: 'This PC must be on the same Wi-Fi or cable as the karaoke box. Turn it on at one PC only.', zh: '本电脑须与点歌机在同一 Wi-Fi 或网线上。只在一台电脑上开启。', id: 'PC ini harus di Wi-Fi atau kabel yang sama dengan mesin karaoke. Nyalakan di satu PC saja.' },
+  'pos.song.help': { en: 'It turns itself on when the POS opens. This PC must be on the same Wi-Fi or cable as the karaoke box.', zh: '打开收银系统时会自动开启。本电脑须与点歌机在同一 Wi-Fi 或网线上。', id: 'Menyala sendiri saat POS dibuka. PC ini harus di Wi-Fi atau kabel yang sama dengan mesin karaoke.' },
   'pos.song.on': { en: 'Turn on', zh: '开启', id: 'Nyalakan' },
   'pos.song.off': { en: 'Turn off', zh: '关闭', id: 'Matikan' },
   'pos.song.connected': { en: 'Connected to the app', zh: '已连接到应用', id: 'Terhubung ke aplikasi' },

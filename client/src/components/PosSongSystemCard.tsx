@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Disc3 } from "lucide-react";
 
@@ -14,7 +15,8 @@ const LINK = "mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border borde
 
 interface SongStatus { isOn: boolean; isRunning: boolean; lines: string[] }
 
-// Admin: switches the song system connector on inside the Reborn POS Windows app, so the POS PC is the venue PC.
+// Admin: the song system connector inside the Reborn POS Windows app switches itself on when the POS opens, so opening
+// the POS is all staff do. The button still turns it off for this session; reopening the POS turns it back on.
 // A browser cannot run it, so there the setup file is offered instead.
 export function PosSongSystemCard() {
   const desktop = typeof window !== "undefined" ? (window as any).rebornDesktop : undefined;
@@ -31,6 +33,19 @@ function SongSwitch({ desktop }: { desktop: any }) {
   const { data: status } = useQuery<SongStatus | null>({ queryKey: [APP_STATUS], queryFn: () => desktop.songStatus(), refetchInterval: POLL_MS });
   const { data: cloud } = useQuery<{ online: boolean }>({ queryKey: [CLOUD_STATUS], queryFn: () => apiRequest("GET", CLOUD_STATUS).then((r) => r.json()), refetchInterval: CLOUD_POLL_MS });
   const isOn = !!status?.isOn;
+  // Open POS = song system runs: link this PC once per POS opening when it is not linked yet.
+  // A manual "Turn off" afterwards is respected until the POS is reopened (the ref is not reset).
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!status || status.isOn || autoStarted.current) return;
+    autoStarted.current = true;
+    void (async () => {
+      try {
+        await desktop.setSongLink(await apiRequest("POST", `${CLOUD_STATUS}/pos-link`, {}).then((r) => r.json()));
+        qc.invalidateQueries({ queryKey: [APP_STATUS] });
+      } catch { /* POS keeps working; the button below can still turn it on */ }
+    })();
+  }, [status, desktop, qc]);
   const toggle = useMutation({
     mutationFn: async () => desktop.setSongLink(isOn ? null : await apiRequest("POST", `${CLOUD_STATUS}/pos-link`, {}).then((r) => r.json())),
     onSuccess: () => { qc.invalidateQueries({ queryKey: [APP_STATUS] }); },

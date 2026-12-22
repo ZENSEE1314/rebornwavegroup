@@ -51,7 +51,6 @@
 })();
 
 const __importMetaUrl = require("url").pathToFileURL(__filename).href;
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -83,6 +82,8 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // venue/karaoke-bridge.mjs
 var karaoke_bridge_exports = {};
 __export(karaoke_bridge_exports, {
+  LOCK_FILE: () => LOCK_FILE,
+  claimBridgeLock: () => claimBridgeLock,
   createBridge: () => createBridge,
   exactSong: () => exactSong,
   findBox: () => findBox,
@@ -110,6 +111,7 @@ var CLOUD_TRIES = 3;
 var CLOUD_RETRY_WAIT_MS = 400;
 var STATE_EVERY_MS = 1e4;
 var NOT_STARTED_MS = 25e3;
+var GONE_CONFIRM_ROUNDS = 3;
 var PLAYER_CALLBACK = "cb";
 var MIN_LOOKAHEAD = 2;
 var MAX_MOVE_TRIES = 3;
@@ -589,7 +591,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
   }
   const finish = (finishedId, skip, extra = {}) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...skip ? { skip: true } : {}, ...extra });
-  async function pressControls() {
+  async function pressControlsOnce() {
     try {
       const { commands } = await cloudCall("GET", "/api/karaoke/controls");
       for (const press of commands || []) {
@@ -717,8 +719,8 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       return "cut";
     }
     if (board.paused) {
-      for (const entry of ahead) if (entry.xH) await boxDelete(entry, isOnAir(list, entry));
-      ahead = ahead.filter((e) => !e.xH);
+      for (const entry of ahead) if (entry.xH && !isOnAir(list, entry)) await boxDelete(entry, false);
+      ahead = ahead.filter((e) => !e.xH || isOnAir(list, e));
       return "idle";
     }
     const onAir = ahead.find((e) => isOnAir(list, e));
@@ -760,6 +762,15 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
     }
     const onBox = new Set(list.map((x) => String(x.xH)));
+    for (const entry of ahead) {
+      if (!entry.xH || onBox.has(entry.xH)) continue;
+      const hit = list.find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
+      if (hit) {
+        taken.delete(entry.xH);
+        entry.xH = String(hit.xH);
+        taken.add(entry.xH);
+      }
+    }
     staffOrder = staffOrder.filter((id) => onBox.has(id));
     if (current) {
       for (const entry of ahead) if (entry.id === current.id) entry.isLive = true;
@@ -767,12 +778,13 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     countTurn(list);
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
-    const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) || !e.xH && now() - e.at > NOT_STARTED_MS);
+    for (const entry of ahead) entry.missingRounds = entry.xH && !onBox.has(entry.xH) ? (entry.missingRounds || 0) + 1 : 0;
+    const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) && e.missingRounds >= GONE_CONFIRM_ROUNDS || !e.xH && now() - e.at > NOT_STARTED_MS);
     ahead = ahead.filter((e) => !gone.includes(e));
     if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
       const next = ahead.find((e) => isOnAir(list, e));
       await finish(first.id, !!lostFirst, isTakingTurns() ? next ? { startId: next.id } : { hold: true } : {});
-      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
+      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box (missing ${first.missingRounds || 0} rounds, ordered ${Math.round((now() - first.at) / 1e3)}s ago, box list: ${list.map((x) => x.xH).join(",") || "empty"})`);
       return lostFirst ? "lost" : "finished";
     }
     if (!current && isTakingTurns()) return waitForOurTurn(board, list);
@@ -844,7 +856,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
   }
   async function tick({ controls = true } = {}) {
     var _a;
-    if (controls) await pressControls();
+    if (controls) await pressControlsOnce();
     const board = await cloudCall("GET", "/api/karaoke/queue");
     systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
     if (isTakingTurns() || Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
@@ -874,8 +886,10 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
       if (count > 0) {
         sent.seenBusy = true;
+        sent.idleRounds = 0;
         return "playing";
       }
+      if (sent.seenBusy && (sent.idleRounds = (sent.idleRounds || 0) + 1) < GONE_CONFIRM_ROUNDS) return "playing";
       if (sent.seenBusy) {
         const done = sent.id;
         sent = null;
@@ -1027,13 +1041,56 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     log(`library: ${links.length - unlinked} linked, ${unlinked} wrong links taken off (of ${library.length} songs)`);
     return links.length;
   }
-  return { tick, pressControls, serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, browsePage, songsOfSinger, searchLocal, catalogSize: () => catalog ? catalog.length : 0 };
+  let roundChain = Promise.resolve();
+  const oneAtATime = (fn) => (...args) => {
+    const run = roundChain.then(() => fn(...args));
+    roundChain = run.catch(() => {
+    });
+    return run;
+  };
+  return { tick: oneAtATime(tick), pressControls: oneAtATime(pressControlsOnce), serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, browsePage, songsOfSinger, searchLocal, catalogSize: () => catalog ? catalog.length : 0 };
 }
 var BOX_PORT = 8084;
 var BOX_PATH = "demo";
 var FIND_TIMEOUT_MS = 900;
 var FIND_BATCH = 64;
 var BOX_FILE = import_node_path.default.join(import_node_path.default.dirname((0, import_node_url.fileURLToPath)(__importMetaUrl)), "karaoke-box.json");
+var LOCK_FILE = import_node_path.default.join(import_node_os.default.tmpdir(), "reborn-karaoke-bridge.lock");
+function claimBridgeLock(lockFile = LOCK_FILE, pid = process.pid, isAlive = (other) => {
+  try {
+    process.kill(other, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = import_node_fs.default.openSync(lockFile, "wx");
+      import_node_fs.default.writeFileSync(fd, String(pid));
+      import_node_fs.default.closeSync(fd);
+      return () => {
+        try {
+          if (Number(import_node_fs.default.readFileSync(lockFile, "utf8")) === pid) import_node_fs.default.unlinkSync(lockFile);
+        } catch {
+        }
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let holder = NaN;
+      try {
+        holder = Number(import_node_fs.default.readFileSync(lockFile, "utf8"));
+      } catch {
+      }
+      if (holder && holder !== pid && isAlive(holder)) return null;
+      try {
+        import_node_fs.default.unlinkSync(lockFile);
+      } catch {
+      }
+    }
+  }
+  return null;
+}
 async function isBox(boxUrl, fetchImpl = fetch) {
   try {
     const query = new URLSearchParams({ songName: "a", page: "1", jsonpCallback: PLAYER_CALLBACK });
@@ -1133,6 +1190,22 @@ async function main() {
     console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you).");
     process.exit(1);
   }
+  let releaseLock;
+  try {
+    releaseLock = claimBridgeLock();
+  } catch {
+    releaseLock = () => {
+    };
+  }
+  if (!releaseLock) {
+    console.error("Another karaoke bridge is already running on this PC, so this copy stops. (Two copies would order every song twice.)");
+    return;
+  }
+  process.on("exit", releaseLock);
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
+    releaseLock();
+    process.exit(0);
+  });
   const boxUrl = await boxAddress(BOX_URL);
   if (!boxUrl) {
     console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo).");
@@ -1143,6 +1216,8 @@ async function main() {
 if (process.argv[1] === (0, import_node_url.fileURLToPath)(__importMetaUrl)) main();
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  LOCK_FILE,
+  claimBridgeLock,
   createBridge,
   exactSong,
   findBox,
