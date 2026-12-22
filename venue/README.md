@@ -37,6 +37,9 @@ The rest of this guide (router, limits) applies the same way.
    Without it, the QR code on `/venue` already holds the IP address.
 5. Test: a phone on the guest Wi-Fi opens `http://192.168.1.50:3000/venue`.
 
+## 2b. Songs run with the POS (nothing extra to start)
+Opening the **Reborn POS Windows app** turns the song system on by itself on that PC (Admin sees the "Song system on this PC" card switch on; the button there turns it off until the POS is reopened). No bridge file to replace and no second window to keep open. Only one copy can run on a PC: if the old setup file or autostart already runs it, the POS copy waits instead of doubling songs — so the old start file can simply be left closed. The POS keeps working normally if the karaoke box is off or unreachable; the card shows the state.
+
 ## 3. Good to know
 - **Guests log in with their email + password.** A member who only ever used Google / Facebook has no password: they set one in Profile while online first.
 - Guests open a plain `http://` address: the phone's camera app scans the table QR as usual, but in-page camera / Bluetooth / install-as-app / push

@@ -805,9 +805,12 @@ const BOX_PATH = "demo";
 const FIND_TIMEOUT_MS = 900;
 const FIND_BATCH = 64;
 const BOX_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-box.json"); // the box found last time, kept next to the program
-const LOCK_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-bridge.lock"); // one bridge only: two copies order every song twice and press the voice button twice (off turns back on)
+// One bridge only, wherever it was started from (POS app, setup file, autostart): the lock lives in the PC's temp folder,
+// not next to the program, so copies in different folders still see each other. Two copies order every song twice and
+// press the voice button twice (off turns back on).
+export const LOCK_FILE = path.join(os.tmpdir(), "reborn-karaoke-bridge.lock");
 
-// Claims the single-instance lock next to the program. Returns a release function, or null when another live copy
+// Claims the single-instance lock for this PC. Returns a release function, or null when another live copy
 // already holds it. A lock left by a copy that is no longer running is taken over. Only main() claims it, so the
 // Android app embedding runBridge is untouched.
 export function claimBridgeLock(lockFile = LOCK_FILE, pid = process.pid, isAlive = (other) => { try { process.kill(other, 0); return true; } catch (error) { return error.code === "EPERM"; } }) {
@@ -880,14 +883,14 @@ export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", poll
 }
 
 async function main() {
-  // One bridge only: the start file and autostart can each launch a copy, and two copies double every order and button press.
+  const { CLOUD_URL, KARAOKE_TOKEN, BOX_URL, TENANT_SLUG, POLL_MS } = process.env;
+  if (!CLOUD_URL || !KARAOKE_TOKEN) { console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you)."); process.exit(1); }
+  // One bridge only: opening the POS, the start file and autostart can each launch a copy, and two copies double every order and button press.
   let releaseLock;
-  try { releaseLock = claimBridgeLock(); } catch { releaseLock = () => {}; } // read-only folder: run anyway rather than not at all
+  try { releaseLock = claimBridgeLock(); } catch { releaseLock = () => {}; } // cannot write the lock: run anyway rather than not at all
   if (!releaseLock) { console.error("Another karaoke bridge is already running on this PC, so this copy stops. (Two copies would order every song twice.)"); return; }
   process.on("exit", releaseLock);
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { releaseLock(); process.exit(0); });
-  const { CLOUD_URL, KARAOKE_TOKEN, BOX_URL, TENANT_SLUG, POLL_MS } = process.env;
-  if (!CLOUD_URL || !KARAOKE_TOKEN) { console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you)."); process.exit(1); }
   const boxUrl = await boxAddress(BOX_URL);
   if (!boxUrl) { console.error("Could not find the karaoke box on this network. Check that this PC is on the same Wi-Fi / cable as the box, or set BOX_URL (for example http://192.168.1.20:8084/demo)."); process.exit(1); }
   await runBridge({ cloudUrl: CLOUD_URL, token: KARAOKE_TOKEN, boxUrl, tenantSlug: TENANT_SLUG || "", pollMs: Number(POLL_MS) || DEFAULT_POLL_MS, showCloud: process.env.SHOW_CLOUD_SONGS !== "0" });

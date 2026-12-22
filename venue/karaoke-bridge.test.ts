@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain .mjs program
-import { createBridge, turnOrder, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames, claimBridgeLock } from "./karaoke-bridge.mjs";
+import { createBridge, turnOrder, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames, claimBridgeLock, LOCK_FILE } from "./karaoke-bridge.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -742,6 +742,11 @@ describe("single-instance lock (two bridges would double every order and button 
     fs.writeFileSync(file, "999");
     assert.ok(claimBridgeLock(file, 222, () => false));
     assert.equal(fs.readFileSync(file, "utf8"), "222");
+  });
+  it("should keep the one-copy lock in the PC temp folder, so the POS app and the setup file see the same lock", async () => {
+    const os = await import("node:os");
+    const path = await import("node:path");
+    assert.equal(LOCK_FILE, path.join(os.tmpdir(), "reborn-karaoke-bridge.lock"));
   });
 });
 

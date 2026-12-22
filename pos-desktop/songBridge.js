@@ -9,6 +9,7 @@ const path = require("path");
 const BRIDGE_PATH = "/api/karaoke/bridge-legacy.cjs"; // written for old Node.js, so it also runs on the Node.js inside Electron 22 (Windows 7)
 const BRIDGE_FILE = "karaoke-bridge-legacy.cjs";
 const RESTART_MS = 15000;
+const ALREADY_RUNNING_MS = 60000; // another copy (setup file / autostart) holds the one-copy lock: check back later, do not spin
 const DOWNLOAD_TIMEOUT_MS = 20000;
 const KEPT_LINES = 20;
 
@@ -50,9 +51,9 @@ function createSongBridge({ folder, execPath = process.execPath, restartMs = RES
     return file;
   }
 
-  function retryLater() {
+  function retryLater(delayMs = restartMs) {
     clearTimeout(restartTimer);
-    if (wanted) restartTimer = setTimeout(() => void run(wanted), restartMs);
+    if (wanted) restartTimer = setTimeout(() => void run(wanted), delayMs);
   }
 
   async function run(link) {
@@ -71,6 +72,13 @@ function createSongBridge({ folder, execPath = process.execPath, restartMs = RES
     const ended = (reason) => {
       if (child !== started) return;
       child = null;
+      // The one-copy lock stopped this copy because the song system already runs on this PC (setup file / autostart).
+      // That is fine — songs still work — so wait longer before checking again instead of restarting every few seconds.
+      if (lines.some((line) => line.includes("already running on this PC"))) {
+        note("The song system is already running on this PC, so the POS copy waits.");
+        retryLater(ALREADY_RUNNING_MS);
+        return;
+      }
       note(`The song program stopped (${reason}).`);
       retryLater();
     };
