@@ -23,7 +23,7 @@ const CLOUD_TRIES = 3;            // a call to the app that fails on the venue l
 const CLOUD_RETRY_WAIT_MS = 400;
 const STATE_EVERY_MS = 10000;
 const NOT_STARTED_MS = 25000; // the box took a song but never showed it as busy: give up on it
-const GONE_CONFIRM_ROUNDS = 3; // an empty box list / idle count must repeat this many rounds in a row before a song counts as finished: one stale empty read must never skip a song that is playing
+const GONE_CONFIRM_ROUNDS = 3; // a song missing from the box list / an idle count must repeat this many rounds in a row before it counts as finished: one stale read (empty, truncated, or without the playing song) must never skip a song that is playing
 const PLAYER_CALLBACK = "cb";
 const MIN_LOOKAHEAD = 2;   // from this many songs on the box the bridge loads songs ahead (the app's setting; 0 / 1 = one song at a time)
 const MAX_MOVE_TRIES = 3; // the box did not take a "play next" this many times for the same songs: leave its order alone
@@ -383,7 +383,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   const finish = (finishedId, skip, extra = {}) => cloudCall("POST", "/api/karaoke/next", { finishedId, ...(skip ? { skip: true } : {}), ...extra });
 
   // Buttons the admin or a singer pressed in the app (volume, mute, pause, voice): press them on the box.
-  async function pressControls() {
+  async function pressControlsOnce() {
     try {
       const { commands } = await cloudCall("GET", "/api/karaoke/controls");
       for (const press of commands || []) {
@@ -492,8 +492,9 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       return "cut";
     }
     if (board.paused) {
-      for (const entry of ahead) if (entry.xH) await boxDelete(entry, isOnAir(list, entry));
-      ahead = ahead.filter((e) => !e.xH);
+      // Paused takes our waiting songs off, never the one playing: a stale paused board must not skip a song halfway.
+      for (const entry of ahead) if (entry.xH && !isOnAir(list, entry)) await boxDelete(entry, false);
+      ahead = ahead.filter((e) => !e.xH || isOnAir(list, e));
       return "idle";
     }
     const onAir = ahead.find((e) => isOnAir(list, e));
@@ -543,15 +544,15 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     countTurn(list);
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
-    // An empty list once is not finished: it can come back stale for a round, and finishing here makes the app move on and the next round cut the song that is still playing. A list with other songs on it is the box really having moved on.
+    // Missing once is not finished: a list can come back stale, truncated, or without the song playing (the box counts more songs than it lists), and finishing here makes the app move on and the next round cut the song that is still playing. It must be missing GONE_CONFIRM_ROUNDS rounds in a row.
     for (const entry of ahead) entry.missingRounds = entry.xH && !onBox.has(entry.xH) ? (entry.missingRounds || 0) + 1 : 0;
-    const gone = ahead.filter((e) => (e.xH && !onBox.has(e.xH) && (list.length > 0 || e.missingRounds >= GONE_CONFIRM_ROUNDS)) || (!e.xH && now() - e.at > NOT_STARTED_MS)); // played to the end, or taken off by hand, or never showed up
+    const gone = ahead.filter((e) => (e.xH && !onBox.has(e.xH) && e.missingRounds >= GONE_CONFIRM_ROUNDS) || (!e.xH && now() - e.at > NOT_STARTED_MS)); // played to the end, or taken off by hand, or never showed up
     ahead = ahead.filter((e) => !gone.includes(e));
     if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
       // The box moved on. Taking turns, the app only starts our next song if that is what the box plays now.
       const next = ahead.find((e) => isOnAir(list, e));
       await finish(first.id, !!lostFirst, isTakingTurns() ? (next ? { startId: next.id } : { hold: true }) : {});
-      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box`);
+      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box (missing ${first.missingRounds || 0} rounds, ordered ${Math.round((now() - first.at) / 1000)}s ago, box list: ${list.map((x) => x.xH).join(",") || "empty"})`);
       return lostFirst ? "lost" : "finished";
     }
     if (!current && isTakingTurns()) return waitForOurTurn(board, list);
@@ -608,7 +609,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
 
   // One round: look at the app's queue and the box, and move whichever side is behind. `controls: false` when pressControls runs on its own loop.
   async function tick({ controls = true } = {}) {
-    if (controls) await pressControls();
+    if (controls) await pressControlsOnce();
     const board = await cloudCall("GET", "/api/karaoke/queue");
     systemRule = typeof board.systemOn === "boolean" ? { on: board.systemOn, perTurn: board.perTurn } : null;
     if (isTakingTurns() || Number(board.lookahead) >= MIN_LOOKAHEAD) return tickAhead(board);
@@ -793,7 +794,10 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     return links.length;
   }
 
-  return { tick, pressControls, serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, browsePage, songsOfSinger, searchLocal, catalogSize: () => (catalog ? catalog.length : 0) };
+  // The song loop and the buttons loop share ahead/sent/boxVocal: run them one at a time, so a button press can never land in the middle of a song round (and cut/delete against a half-updated list).
+  let roundChain = Promise.resolve();
+  const oneAtATime = (fn) => (...args) => { const run = roundChain.then(() => fn(...args)); roundChain = run.catch(() => {}); return run; };
+  return { tick: oneAtATime(tick), pressControls: oneAtATime(pressControlsOnce), serveSearches, loadCatalog, loadAll, linkLibrary, singersPage, browsePage, songsOfSinger, searchLocal, catalogSize: () => (catalog ? catalog.length : 0) };
 }
 
 const BOX_PORT = 8084;

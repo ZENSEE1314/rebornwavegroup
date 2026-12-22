@@ -533,7 +533,7 @@ describe("loading songs ahead on the box", () => {
     await bridge.tick(); await bridge.tick();
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["c1", "c2", "c9"]);
     state.playlist.shift(); // song 1 ended on the box
-    await bridge.tick(); // finished: the app moves on to song 2
+    await bridge.tick(); await bridge.tick(); await bridge.tick(); // missing 3 rounds: finished, the app moves on to song 2
     assert.deepEqual(state.nextCalls, [{ finishedId: 1 }]);
     await bridge.tick(); await bridge.tick();
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["c2", "c9", "c3"]);
@@ -543,6 +543,7 @@ describe("loading songs ahead on the box", () => {
     const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
     await bridge.tick(); await bridge.tick();
     state.playlist.shift();
+    await bridge.tick(); await bridge.tick();
     assert.equal(await bridge.tick(), "finished");
     assert.equal(state.board.nowPlaying.id, 2);
   });
@@ -662,7 +663,7 @@ describe("taking turns with the songs picked on the box", () => {
   const playAll = async (world: ReturnType<typeof turnsWorld>, songs: number) => {
     const played: string[] = [];
     for (let i = 0; i < songs; i++) {
-      for (let r = 0; r < 4; r++) await world.bridge.tick();
+      for (let r = 0; r < 7; r++) await world.bridge.tick(); // includes the 3 missing rounds that confirm a song ended
       played.push(world.state.playlist[0]?.sONGBM);
       world.state.playlist.shift();
     }
@@ -682,7 +683,7 @@ describe("taking turns with the songs picked on the box", () => {
   it("should finish a table's song without starting another when a box song is next", async () => {
     const world = turnsWorld();
     await playAll(world, 6);
-    await world.bridge.tick();
+    for (let r = 0; r < 4; r++) await world.bridge.tick();
     assert.deepEqual(world.state.nextCalls.at(-1), { finishedId: 4, hold: true });
   });
 
@@ -766,6 +767,28 @@ describe("a song must never auto-skip mid-play", () => {
     assert.deepEqual(state.nextCalls, [], "the song still plays under the other number: not finished");
     assert.ok(!state.commands.includes("Skip:"));
     assert.equal(state.board.nowPlaying.id, 1);
+  });
+  it("should not finish the playing song on one stale list that still shows other songs", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
+    await bridge.tick(); await bridge.tick(); // ordered and known by number, playing
+    const playing = state.playlist.slice();
+    state.playlist = playing.slice(1); // one stale/truncated read: song 1 missing, song 2 still listed, song 1 still plays
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, []);
+    assert.ok(!state.commands.includes("Skip:"));
+    state.playlist = playing; // the list is back: nothing was finished or cut
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, []);
+    assert.equal(state.board.nowPlaying.id, 1);
+  });
+  it("should finish only after the playing song is missing 3 rounds in a row", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
+    await bridge.tick(); await bridge.tick();
+    state.playlist.shift(); // song 1 really ended
+    await bridge.tick(); assert.deepEqual(state.nextCalls, []);
+    await bridge.tick(); assert.deepEqual(state.nextCalls, []);
+    assert.equal(await bridge.tick(), "finished");
+    assert.equal(state.board.nowPlaying.id, 2);
   });
   it("should not finish on one idle count flicker in one-song-at-a-time mode", async () => {
     const { bridge, state } = world({ nowPlaying: song() });

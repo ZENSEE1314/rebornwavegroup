@@ -3369,6 +3369,8 @@ export function registerRebornRoutes(app: Express) {
     // Optional guard: only finish the song the bridge thinks is playing.
     const cur = await songNowPlaying(cid);
     if (req.body?.finishedId && cur && Number(req.body.finishedId) !== cur.id) return res.json({ nowPlaying: (await songQueueBoard(cid)).nowPlaying, stale: true });
+    // A bare "next" (start the first waiting song) must never finish a song that is playing: the bridge only sends it when nothing is on, so one arriving while a song plays is a retry or a stale board, and advancing would skip that song.
+    if (!req.body?.finishedId && !req.body?.startId && req.body?.hold !== true && req.body?.defer !== true && req.body?.skip !== true && cur) return res.json({ nowPlaying: (await songQueueBoard(cid)).nowPlaying, stale: true });
     // { defer: true }: the song on now is not stored on the box (it would have to be downloaded), so it goes to the back of tonight's queue and a song that can play starts first.
     if (req.body?.defer === true && cur) await db.update(songRequests).set({ status: "pending", createdAt: new Date(), confirmedAt: null }).where(eq(songRequests.id, cur.id));
     await advanceSongQueue(cid, req.body?.skip === true ? "skip" : "done", null, { hold: req.body?.hold === true, startId: Number(req.body?.startId) || undefined });
