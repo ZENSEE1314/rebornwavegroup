@@ -70,7 +70,10 @@ describe("karaoke bridge", () => {
     const { bridge, state } = world({ nowPlaying: song() });
     await bridge.tick();
     state.boxCount = 1; assert.equal(await bridge.tick(), "playing");
-    state.boxCount = 0; assert.equal(await bridge.tick(), "finished");
+    state.boxCount = 0;
+    assert.equal(await bridge.tick(), "playing"); // one idle read can be a flicker mid-song
+    assert.equal(await bridge.tick(), "playing");
+    assert.equal(await bridge.tick(), "finished");
     assert.deepEqual(state.nextCalls, [{ finishedId: 7 }]);
   });
 
@@ -353,7 +356,7 @@ describe("the singer's choices: original voice, repeat, and the box's own list",
     const w = make(state);
     await w.bridge.tick();                       // voice on
     state.count = 1; await w.bridge.tick();      // playing
-    state.count = 0; await w.bridge.tick();      // finished
+    state.count = 0; await w.bridge.tick(); await w.bridge.tick(); await w.bridge.tick(); // idle confirmed: finished
     state.board = board({ id: 2, vocal: "karaoke" });
     await w.bridge.tick();
     assert.deepEqual(w.commands, ["MuOr", "Add1", "MuOr", "Add1"]);
@@ -738,5 +741,38 @@ describe("single-instance lock (two bridges would double every order and button 
     fs.writeFileSync(file, "999");
     assert.ok(claimBridgeLock(file, 222, () => false));
     assert.equal(fs.readFileSync(file, "utf8"), "222");
+  });
+});
+
+describe("a song must never auto-skip mid-play", () => {
+  it("should not finish the playing song on one empty box list read", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
+    await bridge.tick(); await bridge.tick(); // ordered and known by number, playing
+    const playing = state.playlist.slice();
+    state.playlist = []; // one stale empty read while song 1 still plays
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, []);
+    assert.ok(!state.commands.includes("Skip:"));
+    state.playlist = playing; // the list is back: nothing was finished or cut
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, []);
+    assert.equal(state.board.nowPlaying.id, 1);
+  });
+  it("should follow the song when its duplicate copy is taken off the box", async () => {
+    const { bridge, state } = playlistWorld({ nowPlaying: req(1, "A"), queue: [], lookahead: 2 });
+    state.playlist.push({ xH: "1", sONGBM: "c1", sONGNAME: "song c1", sINGER: "x" }, { xH: "2", sONGBM: "c1", sONGNAME: "song c1", sINGER: "x" });
+    await bridge.tick(); await bridge.tick(); // bridge adopts a copy; the extra copy is taken off
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, [], "the song still plays under the other number: not finished");
+    assert.ok(!state.commands.includes("Skip:"));
+    assert.equal(state.board.nowPlaying.id, 1);
+  });
+  it("should not finish on one idle count flicker in one-song-at-a-time mode", async () => {
+    const { bridge, state } = world({ nowPlaying: song() });
+    await bridge.tick();
+    state.boxCount = 1; await bridge.tick(); // playing
+    state.boxCount = 0; assert.equal(await bridge.tick(), "playing"); // flicker
+    state.boxCount = 1; assert.equal(await bridge.tick(), "playing"); // still playing
+    assert.deepEqual(state.nextCalls, []);
   });
 });
