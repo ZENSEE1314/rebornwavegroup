@@ -23,6 +23,7 @@ const CLOUD_TRIES = 3;            // a call to the app that fails on the venue l
 const CLOUD_RETRY_WAIT_MS = 400;
 const STATE_EVERY_MS = 10000;
 const NOT_STARTED_MS = 25000; // the box took a song but never showed it as busy: give up on it
+const GONE_CONFIRM_ROUNDS = 3; // an empty box list / idle count must repeat this many rounds in a row before a song counts as finished: one stale empty read must never skip a song that is playing
 const PLAYER_CALLBACK = "cb";
 const MIN_LOOKAHEAD = 2;   // from this many songs on the box the bridge loads songs ahead (the app's setting; 0 / 1 = one song at a time)
 const MAX_MOVE_TRIES = 3; // the box did not take a "play next" this many times for the same songs: leave its order alone
@@ -531,12 +532,20 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       if (hit) { entry.xH = String(hit.xH); taken.add(entry.xH); }
     }
     const onBox = new Set(list.map((x) => String(x.xH)));
+    // Our copy of a song can be the one taken off when the box held it twice, while the same song still plays under another number: follow the song, not the number.
+    for (const entry of ahead) {
+      if (!entry.xH || onBox.has(entry.xH)) continue;
+      const hit = list.find((x) => String(x.sONGBM) === String(entry.code) && !taken.has(String(x.xH)));
+      if (hit) { taken.delete(entry.xH); entry.xH = String(hit.xH); taken.add(entry.xH); }
+    }
     staffOrder = staffOrder.filter((id) => onBox.has(id));
     if (current) for (const entry of ahead) if (entry.id === current.id) entry.isLive = true;
     countTurn(list);
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
-    const gone = ahead.filter((e) => (e.xH && !onBox.has(e.xH)) || (!e.xH && now() - e.at > NOT_STARTED_MS)); // played to the end, or taken off by hand, or never showed up
+    // An empty list once is not finished: it can come back stale for a round, and finishing here makes the app move on and the next round cut the song that is still playing. A list with other songs on it is the box really having moved on.
+    for (const entry of ahead) entry.missingRounds = entry.xH && !onBox.has(entry.xH) ? (entry.missingRounds || 0) + 1 : 0;
+    const gone = ahead.filter((e) => (e.xH && !onBox.has(e.xH) && (list.length > 0 || e.missingRounds >= GONE_CONFIRM_ROUNDS)) || (!e.xH && now() - e.at > NOT_STARTED_MS)); // played to the end, or taken off by hand, or never showed up
     ahead = ahead.filter((e) => !gone.includes(e));
     if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
       // The box moved on. Taking turns, the app only starts our next song if that is what the box plays now.
@@ -628,7 +637,9 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
         boxVocal = wantVoice;
         log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`);
       }
-      if (count > 0) { sent.seenBusy = true; return "playing"; }
+      if (count > 0) { sent.seenBusy = true; sent.idleRounds = 0; return "playing"; }
+      // One idle read is not the end either: the box count can flicker to 0 mid-song, and finishing here skips the song that is playing.
+      if (sent.seenBusy && (sent.idleRounds = (sent.idleRounds || 0) + 1) < GONE_CONFIRM_ROUNDS) return "playing";
       if (sent.seenBusy) { // the box played it and is idle again
         const done = sent.id;
         sent = null;
