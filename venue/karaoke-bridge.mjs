@@ -790,6 +790,28 @@ const BOX_PATH = "demo";
 const FIND_TIMEOUT_MS = 900;
 const FIND_BATCH = 64;
 const BOX_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-box.json"); // the box found last time, kept next to the program
+const LOCK_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "karaoke-bridge.lock"); // one bridge only: two copies order every song twice and press the voice button twice (off turns back on)
+
+// Claims the single-instance lock next to the program. Returns a release function, or null when another live copy
+// already holds it. A lock left by a copy that is no longer running is taken over. Only main() claims it, so the
+// Android app embedding runBridge is untouched.
+export function claimBridgeLock(lockFile = LOCK_FILE, pid = process.pid, isAlive = (other) => { try { process.kill(other, 0); return true; } catch (error) { return error.code === "EPERM"; } }) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockFile, "wx");
+      fs.writeFileSync(fd, String(pid));
+      fs.closeSync(fd);
+      return () => { try { if (Number(fs.readFileSync(lockFile, "utf8")) === pid) fs.unlinkSync(lockFile); } catch { /* already gone */ } };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let holder = NaN;
+      try { holder = Number(fs.readFileSync(lockFile, "utf8")); } catch { /* unreadable: treat as stale */ }
+      if (holder && holder !== pid && isAlive(holder)) return null;
+      try { fs.unlinkSync(lockFile); } catch { /* another copy took it first: the retry sees its lock */ }
+    }
+  }
+  return null;
+}
 
 /** Does a karaoke box answer at this address? (its song search replies with a song list) */
 export async function isBox(boxUrl, fetchImpl = fetch) {
@@ -843,6 +865,12 @@ export async function runBridge({ cloudUrl, token, boxUrl, tenantSlug = "", poll
 }
 
 async function main() {
+  // One bridge only: the start file and autostart can each launch a copy, and two copies double every order and button press.
+  let releaseLock;
+  try { releaseLock = claimBridgeLock(); } catch { releaseLock = () => {}; } // read-only folder: run anyway rather than not at all
+  if (!releaseLock) { console.error("Another karaoke bridge is already running on this PC, so this copy stops. (Two copies would order every song twice.)"); return; }
+  process.on("exit", releaseLock);
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { releaseLock(); process.exit(0); });
   const { CLOUD_URL, KARAOKE_TOKEN, BOX_URL, TENANT_SLUG, POLL_MS } = process.env;
   if (!CLOUD_URL || !KARAOKE_TOKEN) { console.error("Set CLOUD_URL and KARAOKE_TOKEN (the setup file from Admin > Requests > Karaoke system does it for you)."); process.exit(1); }
   const boxUrl = await boxAddress(BOX_URL);
