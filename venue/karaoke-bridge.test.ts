@@ -1,7 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain .mjs program
-import { createBridge, turnOrder, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames } from "./karaoke-bridge.mjs";
+import { createBridge, turnOrder, exactSong, findBox, isBox, parseJsonp, pickSong, singerNames, claimBridgeLock } from "./karaoke-bridge.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // Answers shaped like the real box: JSONP, and the song list is a JSON string inside.
 const songList = JSON.stringify([
@@ -717,5 +720,23 @@ describe("song system songs switch (the system is one more table)", () => {
     const { bridge, commands } = boxWorld({ paused: false, nowPlaying: null, queue: [] });
     await bridge.tick();
     assert.deepEqual(commands, []);
+  });
+});
+
+describe("single-instance lock (two bridges would double every order and button press)", () => {
+  const lockIn = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-lock-")), "karaoke-bridge.lock");
+  it("should let the first copy run and stop a second live copy", () => {
+    const file = lockIn();
+    const release = claimBridgeLock(file, 111, () => true);
+    assert.ok(release);
+    assert.equal(claimBridgeLock(file, 222, () => true), null);
+    release();
+    assert.ok(claimBridgeLock(file, 222, () => true)); // after the first copy stops, the next may run
+  });
+  it("should take over a lock left by a copy that is no longer running", () => {
+    const file = lockIn();
+    fs.writeFileSync(file, "999");
+    assert.ok(claimBridgeLock(file, 222, () => false));
+    assert.equal(fs.readFileSync(file, "utf8"), "222");
   });
 });
