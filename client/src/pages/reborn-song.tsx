@@ -1,5 +1,5 @@
 import { ScanFirstCard, VenueScanner, useVenueCheckIn } from "@/components/VenueScan";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { RebornLayout } from "@/components/RebornLayout";
@@ -132,7 +132,12 @@ function QueueBoard() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/songs/my-requests"] }); },
     onError: (e: any) => toast({ title: t("vn.common.failed"), description: errText(e), variant: "destructive" }),
   });
-  const flip = (song: any) => voice.mutate({ id: song.id, vocal: song.vocal === "original" ? "karaoke" : "original" });
+  const flipping = useRef(false); // a fast double-tap must not send the voice change twice (off would turn back on)
+  const flip = (song: any) => {
+    if (flipping.current) return;
+    flipping.current = true;
+    voice.mutate({ id: song.id, vocal: song.vocal === "original" ? "karaoke" : "original" }, { onSettled: () => { flipping.current = false; } });
+  };
   if (!q) return null;
   const list: any[] = q.queue || [];
   // With no app song on, the first song on the system itself is the one being sung; the rest wait under "ordered on the song system".
@@ -340,11 +345,14 @@ function SongSystem() {
   // The server decides whether the table was scanned: a copy of "not checked in" kept on the phone must never stop a request from being sent.
   // Only the song being sent is locked (not every button), so a member can pick the next song while the first is still going through on a slow line.
   const [sending, setSending] = useState<string[]>([]);
+  const sendingNow = useRef(new Set<string>()); // checked at once, before the button re-renders disabled: a double-tap orders once
   const keyOf = (x: any) => String(x.karaokeCode || x.code || x.id || `${x.title}-${x.artist}`);
   const ask = (x: any) => {
     const k = keyOf(x);
+    if (sendingNow.current.has(k)) return;
+    sendingNow.current.add(k);
     setSending((l) => (l.includes(k) ? l : [...l, k]));
-    req.mutate(x, { onSettled: () => setSending((l) => l.filter((v) => v !== k)) });
+    req.mutate(x, { onSettled: () => { sendingNow.current.delete(k); setSending((l) => l.filter((v) => v !== k)); } });
   };
   const rowOf = (x: any) => <SongRow key={x.code || x.karaokeCode || `${x.title}-${x.artist}`} s={isOffline ? x : { ...x, source: "karaoke", karaokeCode: x.karaokeCode || x.code }} onRequest={ask} pending={sending.includes(keyOf(x))} onSinger={isYoutube ? undefined : openSinger} />;
   // Filter first, then choose: with a language and / or a number of words chosen on the main screen, the songs (and the singers of that language) are listed.
