@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { printClaimedOrders, printRetryDelayMs, stockDayRows, type ClaimedOrder } from "./orderTicket.ts";
+import { groupByKind, printClaimedOrders, printRetryDelayMs, receiptKind, stockDayRows, stockDaySections, type ClaimedOrder } from "./orderTicket.ts";
 
 const order = (orderId: number, itemIds: number[]): ClaimedOrder => ({
   orderId, orderNo: `RW-${orderId}`, tableNumber: "5",
@@ -36,9 +36,10 @@ test("retry wait grows then caps at a minute", () => {
 test("stock slip: in today, net out today, left — only items that moved", () => {
   const rows = stockDayRows(
     [
-      { id: 1, name: "Bintang Beer", stock: 40 },
-      { id: 2, name: "Heineken Beer", stock: 7 },
-      { id: 3, name: "Cola", stock: 24 },
+      { id: 1, name: "Bintang Beer", stock: 40, category: "Beer" },
+      { id: 2, name: "Heineken Beer", stock: 7, category: "Beer" },
+      { id: 3, name: "Cola", stock: 24, category: "Drinks" },
+      { id: 4, name: "Fried Rice", stock: 9, category: "Food" },
     ],
     [
       { productId: 1, delta: 24, reason: "stock_in" },
@@ -47,11 +48,45 @@ test("stock slip: in today, net out today, left — only items that moved", () =
       { productId: 2, delta: -5, reason: "sale" },
       { productId: 2, delta: -3, reason: "adjustment" }, // count correction: not an order out
       { productId: 3, delta: 12, reason: "stock_in" },
+      { productId: 4, delta: -6, reason: "sale" },
     ],
   );
+  // FOOD section first, then DRINK, A-Z inside each section.
   assert.deepEqual(rows, [
-    { name: "Bintang Beer", left: 40, inToday: 24, outToday: 8 },
-    { name: "Cola", left: 24, inToday: 12, outToday: 0 },
-    { name: "Heineken Beer", left: 7, inToday: 0, outToday: 5 },
+    { name: "Fried Rice", kind: "food", left: 9, inToday: 0, outToday: 6 },
+    { name: "Bintang Beer", kind: "drink", left: 40, inToday: 24, outToday: 8 },
+    { name: "Cola", kind: "drink", left: 24, inToday: 12, outToday: 0 },
+    { name: "Heineken Beer", kind: "drink", left: 7, inToday: 0, outToday: 5 },
   ]);
+  assert.deepEqual(stockDaySections(rows).map((s) => [s.kind, s.totalIn, s.totalOut]), [["food", 0, 6], ["drink", 36, 13]]);
+});
+
+test("receipt kind: bar is drink, kitchen/dessert is food, service/package/no product is other", () => {
+  assert.equal(receiptKind({ productId: 1, category: "Beer", station: "bar" }), "drink");
+  assert.equal(receiptKind({ productId: 2, category: "Food", station: "kitchen" }), "food");
+  assert.equal(receiptKind({ productId: 3, category: "Dessert", station: "dessert" }), "food");
+  assert.equal(receiptKind({ productId: 4, category: "Beer", station: "bar", isService: true }), "other");
+  assert.equal(receiptKind({ productId: 5, category: "Packages", isPackage: true }), "other");
+  assert.equal(receiptKind({ productId: null, station: "kitchen" }), "other"); // custom line, no product
+  // A bundle ("6 beers") is classified by its own category/station, not the base item.
+  assert.equal(receiptKind({ productId: 6, category: "Beer Bucket", station: "bar" }), "drink");
+  assert.equal(receiptKind({ productId: 7, category: "Food Platter", station: "kitchen" }), "food");
+  // Category alone (no station override) and station-only older payloads still split.
+  assert.equal(receiptKind({ productId: 8, category: "Cocktails" }), "drink");
+  assert.equal(receiptKind({ station: "bar" }), "drink");
+  assert.equal(receiptKind({}), "other");
+});
+
+test("grouping: food only, drink only, mixed with other — empty sections hidden, nothing dropped", () => {
+  const line = (name: string, kind: "food" | "drink" | "other") => ({ name, kind });
+  assert.deepEqual(groupByKind([line("Rice", "food")], (i) => i.kind).map((s) => s.kind), ["food"]);
+  assert.deepEqual(groupByKind([line("Beer", "drink")], (i) => i.kind).map((s) => s.kind), ["drink"]);
+  const mixed = [line("Beer", "drink"), line("Rice", "food"), line("Corkage", "other"), line("Cola", "drink")];
+  const sections = groupByKind(mixed, (i) => i.kind);
+  assert.deepEqual(sections.map((s) => [s.kind, s.items.map((i) => i.name)]), [
+    ["food", ["Rice"]],
+    ["drink", ["Beer", "Cola"]],
+    ["other", ["Corkage"]],
+  ]);
+  assert.equal(sections.flatMap((s) => s.items).length, mixed.length);
 });
