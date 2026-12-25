@@ -202,7 +202,7 @@ function AppFeatures() {
 function Broadcast() {
   const { toast } = useToast();
   const { t } = useTranslation();
-  const blank = { subject: "", body: "", channels: { inapp: true, email: true, whatsapp: false } };
+  const blank = { subject: "", body: "", image: "", channels: { inapp: true, email: true, whatsapp: false } };
   const [f, setF] = useState(blank);
   const send = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reborn/admin/broadcast", f).then((r) => r.json().then((d) => ({ ok: r.ok, d }))),
@@ -216,6 +216,10 @@ function Broadcast() {
       <p className="text-xs text-white/50 mb-3">{t("admin.bc.hint")}</p>
       <input value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} placeholder={t("admin.bc.subject")} className={inp + " w-full mb-2"} />
       <textarea value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder={t("admin.bc.message")} rows={5} className={inp + " w-full mb-3"} />
+      <div className="mb-3">
+        <p className="text-[11px] text-white/45 mb-1.5">{t("admin.bc.image")}</p>
+        <ImageUpload value={f.image} onChange={(image) => setF({ ...f, image })} output="jpeg" maxDim={1080} quality={0.85} label={t("admin.bc.addImage")} />
+      </div>
       <p className="text-[11px] text-white/45 mb-1.5">{t("admin.bc.via")}</p>
       <div className="mb-2" style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 96px), 1fr))" }}>
         {([["inapp", "💬", t("admin.bc.chChat")], ["email", "✉️", t("admin.bc.chEmail")], ["whatsapp", "🟢", t("admin.bc.chWa")]] as const).map(([v, ic, l]) => {
