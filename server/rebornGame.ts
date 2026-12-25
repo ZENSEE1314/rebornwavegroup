@@ -76,7 +76,7 @@ import { registerQuestRoutes } from "./quests";
 import { registerStaffContractRoutes } from "./staffContracts";
 import { cleanBankDetails, type BankCheck } from "@shared/staffBank";
 import { stationFor, STATIONS } from "@shared/station";
-import { stockDayRows } from "@shared/orderTicket";
+import { receiptKind, stockDayRows } from "@shared/orderTicket";
 import { isFoodItem } from "@shared/foodItems";
 import { VENUE_MODE, BACKGROUND_JOBS_OFF, CLOUD_URL } from "./venueMode";
 import { cloudSyncStatus, enableVenueSync } from "./venueSync/cloudRoutes";
@@ -5587,29 +5587,29 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   // Counter accepts / rejects / serves an app order item.
   // ── Kitchen / bar screen (pages/reborn-kitchen.tsx): what still has to be served, and the dockets still to print ──
   const stationOf = (value: unknown): string => (STATIONS as string[]).includes(String(value)) ? String(value) : "all";
-  const KITCHEN_ITEMS = (cid: number, station: string, onlyUnprinted: boolean) => sql`FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id
+  const KITCHEN_ITEMS = (cid: number, station: string, onlyUnprinted: boolean) => sql`FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id LEFT JOIN pos_products p ON p.id = i.product_id
     WHERE t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND (${station} = 'all' OR i.station = ${station}) ${onlyUnprinted ? sql`AND i.printed_at IS NULL` : sql``}`;
   const groupByOrder = (rows: any[]) => {
     const orders = new Map<number, any>();
     for (const r of rows) {
       const order = orders.get(r.order_id) || orders.set(r.order_id, { orderId: r.order_id, orderNo: r.order_no, tableNumber: r.table_number, orderMode: r.order_mode, memberName: r.member_name, createdAt: r.order_created, addedAt: r.added_at || r.order_created, orderedByName: r.added_by_name || "", items: [] }).get(r.order_id);
       if (r.added_at && (!order.addedAt || new Date(r.added_at) > new Date(order.addedAt))) order.addedAt = r.added_at;
-      order.items.push({ id: r.id, name: r.name, qty: r.qty, station: r.station });
+      order.items.push({ id: r.id, name: r.name, qty: r.qty, station: r.station, kind: receiptKind({ productId: r.product_id ?? null, category: r.category, station: r.station, isService: !!r.is_service, isPackage: !!r.package_kind }) });
     }
     return Array.from(orders.values());
   };
   app.get("/api/reborn/kitchen/orders", requireStaff(async (req, res) => {
     const cid = await rebornCompanyId(req);
-    const result = await db.execute(sql`SELECT i.id, i.order_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
+    const result = await db.execute(sql`SELECT i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
     res.json(groupByOrder((result.rows || result) as any[]));
   }));
   // Takes the dockets still to print (each item is handed out once, so two screens never print the same one) and marks them printed.
   app.post("/api/reborn/kitchen/claim", requireStaff(async (req, res) => {
     const cid = await rebornCompanyId(req);
     const station = stationOf(req.body?.station);
-    const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t
+    const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t LEFT JOIN pos_products p ON p.id = i.product_id
       WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
-      RETURNING i.id, i.order_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
+      RETURNING i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
     res.json({ orders: groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id)) });
   }));
   // The printer failed: hand those dockets back so they print on the next try instead of being lost.
@@ -5630,14 +5630,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const day = shifted.toISOString().slice(0, 10);
     const from = new Date(`${day}T08:00:00+07:00`);
     const to = new Date(from.getTime() + 24 * 3_600_000);
-    const products = await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock }).from(posProducts)
+    const products = await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock, category: posProducts.category, station: posProducts.station, isService: posProducts.isService, packageKind: posProducts.packageKind }).from(posProducts)
       .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), isNull(posProducts.packageKind), eq(posProducts.isService, false)));
     const ids = products.map((p) => p.id);
     const movements = ids.length
       ? await db.select({ productId: stockMovements.productId, delta: stockMovements.delta, reason: stockMovements.reason }).from(stockMovements)
           .where(and(inArray(stockMovements.productId, ids), gte(stockMovements.createdAt, from), lt(stockMovements.createdAt, to)))
       : [];
-    res.set("Cache-Control", "no-store").json({ day, rows: stockDayRows(products.map((p) => ({ ...p, stock: p.stock ?? 0 })), movements) });
+    res.set("Cache-Control", "no-store").json({ day, rows: stockDayRows(products.map((p) => ({ ...p, stock: p.stock ?? 0, isPackage: !!p.packageKind })), movements) });
   }));
 
   // A member's order items nobody has accepted yet: every staff phone rings until each is accepted or rejected (components/NewOrderAlert.tsx).
@@ -8174,7 +8174,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     }
     const taken = new Map<number, number>();
     for (const move of mine) taken.set(move.productId, (taken.get(move.productId) || 0) + move.delta);
-    const products = await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock }).from(posProducts).where(inArray(posProducts.id, Array.from(taken.keys())));
+    const products = await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock, category: posProducts.category, station: posProducts.station, isService: posProducts.isService, packageKind: posProducts.packageKind }).from(posProducts).where(inArray(posProducts.id, Array.from(taken.keys())));
     const used = products.filter((p) => Number(p.stock) < (taken.get(p.id) || 0)).map((p) => p.name);
     if (used.length) return res.status(400).json({ message: tr(req, { en: "Some of this stock is already sold or used: {items}. Take it back after fixing the stock count.", zh: "部分库存已售出或使用：{items}。请先更正库存数量再撤回。", id: "Sebagian stok ini sudah terjual atau terpakai: {items}. Tarik kembali setelah jumlah stok dibetulkan." }, { items: used.slice(0, 5).join(", ") }) });
     await db.transaction(async (tx) => {

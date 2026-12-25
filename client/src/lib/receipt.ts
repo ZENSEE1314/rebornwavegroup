@@ -6,9 +6,10 @@ import { apiRequest } from "@/lib/queryClient";
 import { qrSvgNow } from "@/lib/qr-download";
 import { itemsOfKind, kindTotals } from "@shared/closingKind";
 import { readSplit } from "@shared/payments";
+import { groupByKind, receiptKind, stockDaySections, type MenuKind } from "@shared/orderTicket";
 import { percentOf } from "@shared/taxFees";
 
-interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; commissionStaffName?: string | null; commissionPercent?: string | number | null; }
+interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; commissionStaffName?: string | null; commissionPercent?: string | number | null; station?: string | null; kind?: MenuKind; productId?: number | null; category?: string | null; }
 // Lines that left the bill (rejected, lost) are not on the receipt: they are not in its total either.
 const OFF_RECEIPT = ["rejected", "lost", "cancelled"];
 interface Order {
@@ -110,6 +111,7 @@ const buildCss = (fullWidth = false) => {
   .mode { border:2px solid #000; display:inline-block; padding:2px 8px; font-weight:bold; margin:4px 0; font-size:13px; }
   h1.k { font-size:20px; text-align:center; margin:4px 0; }
   .kitem { font-size:16px; font-weight:bold; line-height:1.7; border-bottom:2px dotted #000; }
+  .ksec { font-size:15px; font-weight:bold; letter-spacing:2px; margin-top:8px; border-bottom:3px solid #000; }
   @media print { @page { margin:0; } }
 `;
 };
@@ -188,10 +190,13 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
   `;
 }
 
-// The item receipt staff serve from: big table, time, who ordered, then each item big. No prices.
+// The item receipt staff serve from: big table, time, who ordered, then items big, split FOOD / DRINK / OTHER. No prices.
+const kindLabel = (kind: MenuKind) => tr(kind === "food" ? "pos.rc.food" : kind === "drink" ? "pos.rc.drink" : "pos.rc.otherKind");
 function kitchenHtml(o: Order, title?: string, reprint = false) {
   const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
-  const items = (o.items || []).map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}</div>`).join("");
+  const items = groupByKind(o.items || [], (it) => receiptKind(it))
+    .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}</div>`).join(""))
+    .join("");
   return `
     <h1 class="k">${esc(title || tr("pos.rc.kitchen"))}</h1>
     ${reprint ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.reprint"))}</div>` : ""}
@@ -301,10 +306,14 @@ export function printKitchen(order: Order, title?: string, opts: { reprint?: boo
   return printDoc(kitchenHtml(order, title, !!opts.reprint));
 }
 
-// End-of-day stock slip: per item ONLY in today, out today, left. No prices, no revenue, nothing else.
-export interface StockDayPrintRow { name: string; inToday: number; outToday: number; left: number }
+// End-of-day stock slip: FOOD then DRINK (then OTHER), per item ONLY in today, out today, left, subtotal per section. No prices, no revenue.
+export interface StockDayPrintRow { name: string; kind?: MenuKind; inToday: number; outToday: number; left: number }
 export function printStockDay(day: string, rows: StockDayPrintRow[]) {
-  const lines = rows.map((r) => `<div class="row" style="font-size:14px;line-height:1.7;"><span>${esc(r.name)}</span><span class="b">${r.inToday} / ${r.outToday} / ${r.left}</span></div>`).join("");
+  const lines = stockDaySections(rows.map((r) => ({ ...r, kind: r.kind ?? "other" }))).map((section) =>
+    `<div class="ksec">${esc(kindLabel(section.kind))}</div>`
+    + section.rows.map((r) => `<div class="row" style="font-size:14px;line-height:1.7;"><span>${esc(r.name)}</span><span class="b">${r.inToday} / ${r.outToday} / ${r.left}</span></div>`).join("")
+    + `<div class="row b" style="font-size:14px;line-height:1.7;border-top:2px dotted #000;"><span>${esc(kindLabel(section.kind))} ${esc(tr("pos.rc.stockTotal"))}</span><span>${section.totalIn} / ${section.totalOut}</span></div>`,
+  ).join("");
   return printDoc(`
     <h1 class="k">${esc(tr("pos.rc.stockDay"))}</h1>
     <div class="c muted b">${esc(day)}</div>

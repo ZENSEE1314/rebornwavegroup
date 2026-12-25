@@ -1,4 +1,7 @@
 // Counter item receipts + end-of-day stock slip: the pure logic shared by the POS page, the kitchen screen and the server.
+import { kindOf, MENU_KINDS, type MenuKind } from "./itemProfit";
+
+export type { MenuKind };
 
 // One claimed docket: an order and the new items on it that still have to be served.
 export interface ClaimedOrder {
@@ -10,7 +13,31 @@ export interface ClaimedOrder {
   createdAt?: string;
   addedAt?: string | null;
   orderedByName?: string | null;
-  items: Array<{ id: number; name: string; qty: number; station?: string }>;
+  items: Array<{ id: number; name: string; qty: number; station?: string; kind?: MenuKind }>;
+}
+
+/**
+ * Food / drink / other for a receipt line, the same split the reports use (kindOf):
+ * bar station = drink, kitchen/dessert = food, service/package/no product = other.
+ * A bundle is classified by its own category/station (its stock moves on the base item).
+ * Lines that only carry a station (older payloads) fall back to that station.
+ */
+export function receiptKind(line: { productId?: number | null; category?: string | null; station?: string | null; isService?: boolean; isPackage?: boolean; kind?: MenuKind | null }): MenuKind {
+  if (line.kind === "food" || line.kind === "drink" || line.kind === "other") return line.kind;
+  if (line.productId === null) return "other"; // a custom line with no product behind it
+  if (line.productId || line.category || line.isService || line.isPackage) return kindOf(line);
+  if (line.station === "bar") return "drink";
+  if (line.station === "kitchen" || line.station === "dessert") return "food";
+  return "other";
+}
+
+export interface KindSection<T> { kind: MenuKind; items: T[] }
+
+/** Groups lines FOOD, then DRINK, then OTHER — a section only appears when it has lines. Nothing is dropped. */
+export function groupByKind<T>(items: T[], kindOfItem: (item: T) => MenuKind): KindSection<T>[] {
+  return MENU_KINDS
+    .map((kind) => ({ kind, items: items.filter((item) => kindOfItem(item) === kind) }))
+    .filter((section) => section.items.length > 0);
 }
 
 export interface PrintRun {
@@ -46,8 +73,8 @@ export function printRetryDelayMs(consecutiveFailures: number): number {
 
 // ── End-of-day stock slip: per item only IN today, OUT today, LEFT. No prices, no revenue. ──
 export interface StockMovementLike { productId: number; delta: number; reason: string }
-export interface StockProductLike { id: number; name: string; stock: number }
-export interface StockDayRow { name: string; inToday: number; outToday: number; left: number }
+export interface StockProductLike { id: number; name: string; stock: number; category?: string | null; station?: string | null; isService?: boolean; isPackage?: boolean }
+export interface StockDayRow { name: string; kind: MenuKind; inToday: number; outToday: number; left: number }
 
 // Reasons that mean stock physically left for a sale, net of the ones that put it back (rejected / cancelled / refunded).
 const OUT_REASONS = new Set(["sale", "order_reject", "order_cancel", "refund", "refund_undo"]);
@@ -55,7 +82,7 @@ const OUT_REASONS = new Set(["sale", "order_reject", "order_cancel", "refund", "
 /**
  * IN = stock received today (reason "stock_in"). OUT = net units that left for orders today
  * (a rejected/cancelled/refunded item comes back, so it does not count as out). LEFT = on hand now.
- * Only items that moved today are listed, A-Z.
+ * Only items that moved today are listed, A-Z within their FOOD / DRINK / OTHER section.
  */
 export function stockDayRows(products: StockProductLike[], movements: StockMovementLike[]): StockDayRow[] {
   const byId = new Map<number, { inToday: number; outToday: number }>();
@@ -64,8 +91,21 @@ export function stockDayRows(products: StockProductLike[], movements: StockMovem
     if (m.reason === "stock_in" && m.delta > 0) row.inToday += m.delta;
     else if (OUT_REASONS.has(m.reason)) row.outToday -= m.delta; // sale delta is negative, returns positive
   }
-  return products
-    .map((p) => ({ name: p.name, left: p.stock ?? 0, ...(byId.get(p.id) || { inToday: 0, outToday: 0 }) }))
+  const rows = products
+    .map((p) => ({ name: p.name, kind: receiptKind({ productId: p.id, category: p.category, station: p.station, isService: p.isService, isPackage: p.isPackage }), left: p.stock ?? 0, ...(byId.get(p.id) || { inToday: 0, outToday: 0 }) }))
     .filter((r) => r.inToday > 0 || r.outToday > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
+  return groupByKind(rows, (r) => r.kind).flatMap((section) => section.items);
+}
+
+export interface StockDaySection { kind: MenuKind; rows: StockDayRow[]; totalIn: number; totalOut: number }
+
+/** The stock slip split FOOD / DRINK / OTHER, each section with its total in and total out. */
+export function stockDaySections(rows: StockDayRow[]): StockDaySection[] {
+  return groupByKind(rows, (r) => r.kind ?? "other").map((section) => ({
+    kind: section.kind,
+    rows: section.items,
+    totalIn: section.items.reduce((sum, r) => sum + r.inToday, 0),
+    totalOut: section.items.reduce((sum, r) => sum + r.outToday, 0),
+  }));
 }
