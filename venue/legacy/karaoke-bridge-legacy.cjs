@@ -79,7 +79,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// venue/karaoke-bridge.mjs
+// karaoke-bridge.mjs
 var karaoke_bridge_exports = {};
 __export(karaoke_bridge_exports, {
   LOCK_FILE: () => LOCK_FILE,
@@ -112,6 +112,8 @@ var CLOUD_RETRY_WAIT_MS = 400;
 var STATE_EVERY_MS = 1e4;
 var NOT_STARTED_MS = 25e3;
 var GONE_CONFIRM_ROUNDS = 3;
+var GONE_CONFIRM_MS = 12e3;
+var GONE_HIDDEN_MS = 6e4;
 var PLAYER_CALLBACK = "cb";
 var MIN_LOOKAHEAD = 2;
 var MAX_MOVE_TRIES = 3;
@@ -778,13 +780,26 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     countTurn(list);
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
-    for (const entry of ahead) entry.missingRounds = entry.xH && !onBox.has(entry.xH) ? (entry.missingRounds || 0) + 1 : 0;
-    const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) && e.missingRounds >= GONE_CONFIRM_ROUNDS || !e.xH && now() - e.at > NOT_STARTED_MS);
+    let playingHidden = false;
+    try {
+      playingHidden = await boxCount() > list.length;
+    } catch {
+    }
+    for (const entry of ahead) {
+      if (entry.xH && !onBox.has(entry.xH)) {
+        entry.missingRounds = (entry.missingRounds || 0) + 1;
+        if (!entry.missingSince) entry.missingSince = now();
+      } else {
+        entry.missingRounds = 0;
+        entry.missingSince = 0;
+      }
+    }
+    const gone = ahead.filter((e) => e.xH && !onBox.has(e.xH) && e.missingRounds >= GONE_CONFIRM_ROUNDS && (!playingHidden && list.length > 0 || now() - (e.missingSince || now()) >= (playingHidden && e.isLive ? GONE_HIDDEN_MS : GONE_CONFIRM_MS)) || !e.xH && now() - e.at > NOT_STARTED_MS);
     ahead = ahead.filter((e) => !gone.includes(e));
     if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
       const next = ahead.find((e) => isOnAir(list, e));
       await finish(first.id, !!lostFirst, isTakingTurns() ? next ? { startId: next.id } : { hold: true } : {});
-      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box (missing ${first.missingRounds || 0} rounds, ordered ${Math.round((now() - first.at) / 1e3)}s ago, box list: ${list.map((x) => x.xH).join(",") || "empty"})`);
+      log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box (missing ${first.missingRounds || 0} rounds / ${Math.round((now() - (first.missingSince || now())) / 1e3)}s, playingHidden=${playingHidden}, ordered ${Math.round((now() - first.at) / 1e3)}s ago, box list: ${list.map((x) => x.xH).join(",") || "empty"})`);
       return lostFirst ? "lost" : "finished";
     }
     if (!current && isTakingTurns()) return waitForOurTurn(board, list);
