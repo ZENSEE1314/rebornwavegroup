@@ -97,19 +97,35 @@ const MEMBER_CONTROLS = [["voice", "vn.song.ctlAnalog"], ["pause", "vn.song.ctlP
 function MemberControls() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const qc = useQueryClient();
   const queue = useSongQueue();
   const isMine = !!queue?.nowPlaying?.mine; // the controls are for the song you chose in the app, while it plays; the rest is for staff
+  const voiceOn = queue?.nowPlaying?.vocal === "original";
+  // Analog is a set-state, not a blind toggle: one tap asks for the opposite of what is shown, carries a command id
+  // (a retry/double-send is deduped on the server), and the button stays locked until the queue shows the new state
+  // — before, it re-enabled the instant the server answered, so a second tap flipped the voice straight back.
+  const voiceLock = useRef(0);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const press = useMutation({
-    mutationFn: (action: string) => apiRequest("POST", "/api/reborn/songs/box-control", { action }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    mutationFn: (v: { action: string; vocal?: string; commandId?: string }) => apiRequest("POST", "/api/reborn/songs/box-control", v).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: (_d: any, v: any) => { if (v.action === "voice") qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); },
     onError: (e: any) => toast({ title: t("vn.common.failed"), description: errText(e), variant: "destructive" }),
   });
+  const tap = (action: string) => {
+    if (action !== "voice") { press.mutate({ action }); return; }
+    if (voiceBusy || Date.now() - voiceLock.current < 3000) return;
+    voiceLock.current = Date.now();
+    setVoiceBusy(true);
+    window.setTimeout(() => setVoiceBusy(false), 3000);
+    press.mutate({ action, vocal: voiceOn ? "karaoke" : "original", commandId: Math.random().toString(36).slice(2) + Date.now().toString(36) });
+  };
   if (!isMine) return <p className="rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/50">🎚️ {t("vn.song.ctlOwnOnly")}</p>;
   return (
     <div className="rounded-3xl border border-white/10 bg-white/5 p-3">
       <p className="mb-2 text-xs font-bold text-white/60">🎚️ {t("vn.song.ctlTitle")}</p>
       <div className="grid grid-cols-3 gap-2">
         {MEMBER_CONTROLS.map(([action, label]) => (
-          <button key={action} type="button" onClick={() => press.mutate(action)} disabled={press.isPending} className={`rounded-xl bg-white/10 px-2 py-2.5 text-xs font-bold ${action === "voice" ? "col-span-3" : ""}`}>{t(label)}</button>
+          <button key={action} type="button" onClick={() => tap(action)} disabled={press.isPending || (action === "voice" && voiceBusy)} aria-pressed={action === "voice" ? voiceOn : undefined} className={`rounded-xl px-2 py-2.5 text-xs font-bold disabled:opacity-50 ${action === "voice" ? `col-span-3 ${voiceOn ? "bg-amber-400 text-black" : "bg-white/10"}` : "bg-white/10"}`}>{t(label)}{action === "voice" ? ` · ${voiceOn ? t("vn.song.voiceOn") : t("vn.song.voiceOff")}` : ""}</button>
         ))}
       </div>
     </div>

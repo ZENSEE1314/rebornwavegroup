@@ -19,6 +19,7 @@ export const BOX_CONTROL_COMMANDS = {
 export type BoxControl = keyof typeof BOX_CONTROL_COMMANDS;
 
 const MAX_PENDING = 20;
+const TOGGLE_CONTROLS = new Set<BoxControl>(["voice", "mute", "pause"]); // plain presses that flip a state: pressing twice = not pressing
 const PRESS_EXPIRES_MS = 60_000; // a press nobody collected in a minute is dropped, so it never fires late
 
 export const isBoxControl = (value: unknown): value is BoxControl => typeof value === "string" && Object.prototype.hasOwnProperty.call(BOX_CONTROL_COMMANDS, value);
@@ -49,9 +50,12 @@ export function extraCopies(songs: Array<{ id: string; title: string; artist: st
 export class BoxControlQueue {
   private readonly pending = new Map<string, Array<{ command: string; at: number }>>();
 
-  /** Adds the box command of a control; false when too many are already waiting (the bridge is not collecting them). */
+  /** Adds the box command of a control; false when too many are already waiting (the bridge is not collecting them).
+      A toggle button (voice / mute / pause) already waiting is not added again: two queued toggles cancel each other
+      out, which is exactly the "I pressed Analog and it double-clicked" bug. Volume/tone steps still stack. */
   push(company: string, control: BoxControl, now = Date.now()): boolean {
     const list = (this.pending.get(company) ?? []).filter((press) => now - press.at <= PRESS_EXPIRES_MS);
+    if (TOGGLE_CONTROLS.has(control) && list.some((press) => press.command === BOX_CONTROL_COMMANDS[control])) { this.pending.set(company, list); return true; }
     if (list.length >= MAX_PENDING) return false;
     list.push({ command: BOX_CONTROL_COMMANDS[control], at: now });
     this.pending.set(company, list);
@@ -83,5 +87,45 @@ export class BoxControlQueue {
     const list = this.pending.get(company) ?? [];
     this.pending.delete(company);
     return list.filter((press) => now - press.at <= PRESS_EXPIRES_MS).map((press) => press.command);
+  }
+}
+
+/** The singer's voice a press asks for: an explicit desired state wins (idempotent — asking twice changes nothing);
+    no desired state (old clients / admin blind press) flips the current one. */
+export function desiredVocal(current: unknown, requested: unknown): "original" | "karaoke" {
+  if (requested === "original" || requested === "karaoke") return requested;
+  return current === "original" ? "karaoke" : "original";
+}
+
+const DEDUPE_TTL_MS = 60_000;
+const DEDUPE_MAX = 500;
+/** One tap = one press, even if the request is retried or double-sent: the first claim of a command id wins. */
+export class PressDedupe {
+  private readonly seen = new Map<string, number>();
+  claim(key: string, commandId: unknown, now = Date.now()): boolean {
+    if (typeof commandId !== "string" || !commandId || commandId.length > 80) return true; // no id: nothing to dedupe on
+    for (const [k, at] of this.seen) if (now - at > DEDUPE_TTL_MS) this.seen.delete(k);
+    const id = `${key}:${commandId}`;
+    if (this.seen.has(id)) return false;
+    if (this.seen.size >= DEDUPE_MAX) this.seen.delete(this.seen.keys().next().value!);
+    this.seen.set(id, now);
+    return true;
+  }
+}
+
+const VOCAL_CLAIM_MS = 15_000;
+/** Only one bridge presses the voice button for one change: if two bridges run (POS PC + box app), both see the
+    desired voice differ from theirs and both would press MuOr — the voice flips twice and lands back where it was.
+    The first bridge to claim (song, desired voice) presses; the other stands down. A later flip back is a new claim. */
+export class VocalPressClaim {
+  private readonly claims = new Map<string, { at: number; claimId: string }>();
+  claim(company: string, songId: unknown, vocal: unknown, claimId: unknown = "", now = Date.now()): boolean {
+    if (vocal !== "original" && vocal !== "karaoke") return false;
+    for (const [k, c] of this.claims) if (now - c.at > VOCAL_CLAIM_MS) this.claims.delete(k);
+    const id = `${company}:${String(songId)}:${vocal}`;
+    const held = this.claims.get(id);
+    if (held) return !!claimId && held.claimId === String(claimId); // the same bridge re-asking after a retry is still the presser
+    this.claims.set(id, { at: now, claimId: String(claimId || "") });
+    return true;
   }
 }

@@ -236,6 +236,21 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   };
 
   const boxCount = async () => Number((await boxCall("PlaylistServlet", { onSelectPage: "false", click: "false", type: "1" })).number) || 0;
+  // Press the box's voice toggle toward `want` — once per change. Two bridges can run at once (POS PC + the box's
+  // own app; the PC lock cannot see the box app), and both would see the desired voice differ from theirs and both
+  // press MuOr: the voice flips twice and lands back where it was ("Analog double-clicks"). So the change is claimed
+  // on the server first; the bridge that loses stands down and trusts the winner pressed it. If the claim cannot be
+  // read (old server / line down), press as before rather than never.
+  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const pressVoice = async (want, song) => {
+    if (want === boxVocal) return false;
+    let granted = true;
+    try { granted = (await cloudCall("POST", "/api/karaoke/vocal-claim", { songId: song?.id, vocal: want, claimId: bridgeClaimId })).granted !== false; } catch { granted = true; }
+    if (granted) await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
+    else log(`singer's voice ${want === "original" ? "on" : "off"} already pressed by another bridge: standing down`);
+    boxVocal = want;
+    return granted;
+  };
   // One search text on the box, page after page (the box returns 15 songs a page); stops at the end of the list or when `enough` says so.
   const searchBox = async (text, pages, enough = () => false) => {
     const all = [];
@@ -593,14 +608,14 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       if (!code) { await finish(current.id, true); log(`"${current.title}" is not in the box's song list: skipped`); return "not found"; }
       const wantVocal = current.vocal === "original" ? "original" : "karaoke";
       // the voice button works on the song playing: never on someone else's
-      if (count === 0 && wantVocal !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVocal; log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`); }
+      if (count === 0 && wantVocal !== boxVocal) { await pressVoice(wantVocal, current); log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`); }
       await addToBox(code);
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0, group: groupOf(current), isLive: true });
       log(`ordered "${current.title}" (${code}) on the box`);
     } else if (isOnAir(list, ahead[0])) { // repeat and voice act on the song playing: only when that is ours
       if ((current.repeat || 0) > ahead[0].repeatDone) { await boxCall("CommandServlet", { cmd: "Reset", cmdValue: "" }); ahead[0].repeatDone = current.repeat; log(`song ${current.id} played again`); return "repeated"; }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
-      if (wantVoice !== boxVocal) { await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" }); boxVocal = wantVoice; log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`); }
+      if (wantVoice !== boxVocal) { await pressVoice(wantVoice, current); log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`); }
     }
     if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)));
     return ahead.length > 1 ? "loaded ahead" : "playing";
@@ -641,8 +656,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
       if (wantVoice !== boxVocal) { // the singer switched the original voice on / off while the song plays
-        await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-        boxVocal = wantVoice;
+        await pressVoice(wantVoice, current);
         log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`);
       }
       if (count > 0) { sent.seenBusy = true; sent.idleRounds = 0; return "playing"; }
@@ -682,8 +696,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     }
     const wantVocal = current.vocal === "original" ? "original" : "karaoke";
     if (wantVocal !== boxVocal) { // the singer wants the original voice on (or off): the box's own toggle
-      await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-      boxVocal = wantVocal;
+      await pressVoice(wantVocal, current);
       log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
     }
     await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });
