@@ -21,6 +21,7 @@ import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
 import { printClaimedOrders, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
+import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { ImageUpload } from "@/components/ImageUpload";
 import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
 import { printClaimQrs, type ClaimQrOutcome } from "@/lib/claim-qr";
@@ -562,10 +563,24 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
     else setCart({});
   };
   const [industry, setIndustry] = useState("");
+  const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const clearFilters = () => { setQuery(""); setCatFilter(""); setInStockOnly(false); };
+  const menuFilter = { query, category: catFilter, inStockOnly };
   const industries = useMemo(() => Array.from(new Set(products.flatMap((p) => deptList(p.department)))).sort() as string[], [products]);
+  const sellable = useMemo(() => products.filter((p) => Number(p.price) > 0 && !p.soldOut && !(industry && !deptHas(p.department, industry))), [products, industry]); // an item with no price isn't offered for sale
+  const chips = useMemo(() => [
+    { key: "", label: t("pos.all") },
+    ...(sellable.some((p) => p.happyNow && !p.packageKind) ? [{ key: HAPPY_GROUP, label: `🍹 ${t("pos.happyGroup")}` }] : []),
+    ...(sellable.some((p) => p.recommended) ? [{ key: RECOMMENDED_GROUP, label: `⭐ ${t("pos.recommended")}` }] : []),
+    ...(sellable.some((p) => p.packageKind) ? [{ key: PACKAGES_GROUP, label: `📦 ${t("pos.packagesGroup")}` }] : []),
+    ...menuCategories(sellable).map((c) => ({ key: c, label: c })),
+  ], [sellable, t]);
+  const shownCount = useMemo(() => filterMenuItems(sellable, menuFilter).length, [sellable, query, catFilter, inStockOnly]);
   const groups = useMemo(() => {
     const g: Record<string, Product[]> = {};
-    const shown = products.filter((p) => Number(p.price) > 0 && !p.soldOut && !(industry && !deptHas(p.department, industry))); // an item with no price isn't offered for sale
+    const shown = filterMenuItems(sellable, menuFilter);
     const happy = shown.filter((p) => p.happyNow && !p.packageKind);
     if (happy.length) g[HAPPY_GROUP] = happy;
     const picks = shown.filter((p) => p.recommended);
@@ -573,11 +588,29 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
     const bundles = shown.filter((p) => p.packageKind);
     if (bundles.length) g[PACKAGES_GROUP] = bundles;
     for (const p of shown) if (!p.packageKind) (g[p.category || ""] ||= []).push(p);
+    // A picked chip shows only its own group, not the item again under its category.
+    if (catFilter) return (g[catFilter]?.length ? [[catFilter, g[catFilter]]] : []) as [string, Product[]][];
     return Object.entries(g);
-  }, [products, industry]);
+  }, [sellable, query, catFilter, inStockOnly]);
   return (
     <div>
       {industries.length > 0 && <div className="flex items-center gap-2 flex-wrap mb-3"><span className="text-xs text-white/50">{t("pos.industry")}</span>{["", ...industries].map((d) => <button key={d || "all"} onClick={() => setIndustry(d)} className={`rounded-full px-3 py-1 text-xs ${industry === d ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{d || t("pos.all")}</button>)}</div>}
+      <div className="sticky top-2 z-20 mb-3 rounded-2xl border border-white/10 bg-[#160f2a]/95 p-2 backdrop-blur">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-white/40" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("pos.searchItemsPh")} aria-label={t("pos.searchItemsPh")}
+            className="w-full rounded-xl border border-white/10 bg-black/30 py-3 pl-10 pr-11 text-base text-white placeholder:text-white/35" />
+          {query && <button type="button" onClick={() => setQuery("")} aria-label={t("pos.clearSearch")} className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white"><X className="h-5 w-5" /></button>}
+        </div>
+        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+          {chips.map((chip) => (
+            <button key={chip.key || "all"} type="button" onClick={() => setCatFilter(chip.key)}
+              className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${catFilter === chip.key ? "bg-amber-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>{chip.label}</button>
+          ))}
+          <button type="button" onClick={() => setInStockOnly((v) => !v)} aria-pressed={inStockOnly}
+            className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${inStockOnly ? "bg-emerald-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>{inStockOnly ? "✓ " : ""}{t("pos.inStockOnly")}</button>
+        </div>
+      </div>
       {groups.map(([cat, items]) => (
         <div key={cat} className="mb-4">
           <p className="text-xs font-semibold text-white/50 uppercase tracking-wider mb-2 px-1">{cat === HAPPY_GROUP ? `🍹 ${t("pos.happyGroup")}` : cat === RECOMMENDED_GROUP ? `⭐ ${t("pos.recommended")}` : cat === PACKAGES_GROUP ? `📦 ${t("pos.packagesGroup")}` : cat || t("pos.other")}</p>
@@ -607,6 +640,12 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
         </div>
       ))}
       {products.length === 0 && <p className="text-center text-white/40 py-6 text-sm">{t("pos.noProductsPicker")}</p>}
+      {sellable.length > 0 && shownCount === 0 && menuFilterActive(menuFilter) && (
+        <div className="py-8 text-center">
+          <p className="text-sm text-white/50">{t("pos.noMatch")}</p>
+          <button type="button" onClick={clearFilters} className="mt-3 min-h-[44px] rounded-xl bg-amber-400 px-5 font-bold text-black">{t("pos.clearFilters")}</button>
+        </div>
+      )}
       {zoomed && <PhotoLightbox src={zoomed.src} name={zoomed.name} onClose={() => setZoomed(null)} />}
       {lines.length > 0 && (
         <div className="sticky bottom-20 z-30 mb-3 rounded-2xl border border-amber-400/30 bg-[#160f2a] p-3 shadow-2xl lg:bottom-2">

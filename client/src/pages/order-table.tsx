@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useRoute } from "wouter";
 import { useTranslation, getCurrentLanguage, localeTag } from "@/lib/i18n";
 import { ZoomableImage } from "@/components/ZoomableImage";
+import { Search, X } from "lucide-react";
+import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 
 type MenuItem = { id: number; name: string; price: string; category: string; imageUrl?: string };
 type Info = { table: { id: number; name: string }; company: { appName: string; logoUrl?: string; theme?: any }; menu: MenuItem[] };
@@ -15,6 +17,9 @@ export default function OrderTable() {
   const [cart, setCart] = useState<Record<number, number>>({});
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const clearFilters = () => { setQuery(""); setCatFilter(""); };
   const { t, language } = useTranslation();
 
   useEffect(() => {
@@ -44,7 +49,10 @@ export default function OrderTable() {
   if (error && !info) return <Center><p className="text-amber-300">{error}</p></Center>;
   if (!info) return <Center><p className="text-white/50">{t("vn.otable.loadingMenu")}</p></Center>;
 
-  const cats = Array.from(new Set(info.menu.map((m) => m.category || t("vn.otable.menu"))));
+  const menuFilter = { query, category: catFilter };
+  const shown = filterMenuItems(info.menu, menuFilter);
+  const cats = catFilter ? (shown.length ? [catFilter] : []) : Array.from(new Set(shown.map((m) => m.category || t("vn.otable.menu"))));
+  const chips = [{ key: "", label: t("vn.order.all") }, ...menuCategories(info.menu).map((c) => ({ key: c, label: c }))];
   return (
     <div className="min-h-screen pb-32 text-white" style={{ background: "radial-gradient(120% 100% at 50% 0%, #141024 0%, #0a0714 60%)" }}>
       <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-white/10 px-4 py-3 backdrop-blur" style={{ background: "rgba(10,7,20,.8)" }}>
@@ -56,10 +64,26 @@ export default function OrderTable() {
         <Center><div className="text-center"><div className="text-6xl mb-3">✅</div><h1 className="text-2xl font-extrabold text-emerald-300">{t("vn.otable.orderSent")}</h1><p className="mt-2 text-white/60">{t("vn.otable.onItsWay", { n: sent })}</p><button className="mt-6 rounded-xl px-5 py-3 font-bold text-black" style={{ background: primary }} onClick={() => setSent(null)}>{t("vn.otable.orderMore")}</button></div></Center>
       ) : (
         <main className="mx-auto max-w-lg px-4 py-4">
+          {info.menu.length > 0 && (
+            <div className="sticky top-[68px] z-20 mb-4 rounded-2xl border border-white/10 bg-[#160f2a]/95 p-2 backdrop-blur">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-white/40" />
+                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} aria-label={t("vn.order.searchPh")}
+                  className="w-full rounded-xl border border-white/10 bg-black/30 py-3 pl-10 pr-11 text-base text-white placeholder:text-white/35" />
+                {query && <button type="button" onClick={() => setQuery("")} aria-label={t("vn.order.clearSearch")} className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white"><X className="h-5 w-5" /></button>}
+              </div>
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                {chips.map((chip) => (
+                  <button key={chip.key || "all"} type="button" onClick={() => setCatFilter(chip.key)}
+                    className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${catFilter === chip.key ? "font-bold text-black" : "bg-white/5 text-white/70"}`} style={catFilter === chip.key ? { background: primary } : undefined}>{chip.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
           {cats.map((cat) => (
             <section key={cat} className="mb-5">
               <h2 className="mb-2 text-sm font-black uppercase tracking-wider text-white/50">{cat}</h2>
-              <div className="space-y-2">{info.menu.filter((m) => (m.category || t("vn.otable.menu")) === cat).map((m) => (
+              <div className="space-y-2">{shown.filter((m) => (m.category || t("vn.otable.menu")) === cat).map((m) => (
                 <div key={m.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[.03] p-3">
                   {m.imageUrl && <ZoomableImage src={m.imageUrl} name={m.name} className="h-12 w-12 rounded-lg object-cover" />}
                   <div className="min-w-0 flex-1"><b className="block truncate">{m.name}</b><span className="text-sm text-white/60">{Number(m.price).toLocaleString(localeTag(language))}</span></div>
@@ -73,6 +97,12 @@ export default function OrderTable() {
             </section>
           ))}
           {info.menu.length === 0 && <p className="text-white/50">{t("vn.otable.menuEmpty")}</p>}
+          {info.menu.length > 0 && shown.length === 0 && menuFilterActive(menuFilter) && (
+            <div className="py-10 text-center">
+              <p className="text-white/50">{t("vn.order.noMatch")}</p>
+              <button type="button" onClick={clearFilters} className="mt-3 min-h-[44px] rounded-xl px-5 font-bold text-black" style={{ background: primary }}>{t("vn.order.clearFilters")}</button>
+            </div>
+          )}
         </main>
       )}
 
