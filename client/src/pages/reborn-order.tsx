@@ -6,7 +6,8 @@ import { useToast } from "@/hooks/use-toast";
 import { RebornLayout } from "@/components/RebornLayout";
 import { ZoomableImage } from "@/components/ZoomableImage";
 import { useTranslation, localeTag } from "@/lib/i18n";
-import { Plus, Minus, ShoppingCart, Utensils, Clock } from "lucide-react";
+import { Plus, Minus, ShoppingCart, Utensils, Clock, Search, X } from "lucide-react";
+import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { money } from "@/lib/money";
 
 const RECOMMENDED_GROUP = "__recommended__";
@@ -22,6 +23,10 @@ export default function RebornOrder() {
   const qc = useQueryClient();
   const [cart, setCart] = useState<Record<number, number>>({});
   const [table, setTable] = useState("");
+  const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const clearFilters = () => { setQuery(""); setCatFilter(""); setInStockOnly(false); };
   const { t } = useTranslation();
   // Checked in at a table (table QR or confirmed booking) → that's the order table.
   const { data: venue } = useQuery<any>({ queryKey: ["/api/reborn/venue/status"], queryFn: () => apiRequest("GET", "/api/reborn/venue/status").then((r) => r.json()) });
@@ -38,17 +43,28 @@ export default function RebornOrder() {
     refetchInterval: 15000,
   });
 
+  const menuFilter = { query, category: catFilter, inStockOnly };
+  const shown = useMemo(() => filterMenuItems(products, menuFilter), [products, query, catFilter, inStockOnly]);
+  const chips = useMemo(() => [
+    { key: "", label: t("vn.order.all") },
+    ...(products.some((p) => (p as any).happyNow && !p.packageKind) ? [{ key: HAPPY_GROUP, label: `🍹 ${t("vn.happy.now")}` }] : []),
+    ...(products.some((p) => p.recommended) ? [{ key: RECOMMENDED_GROUP, label: `⭐ ${t("vn.order.recommended")}` }] : []),
+    ...(products.some((p) => p.packageKind) ? [{ key: PACKAGES_GROUP, label: `📦 ${t("vn.order.packages")}` }] : []),
+    ...menuCategories(products).map((c) => ({ key: c, label: c })),
+  ], [products, t]);
   const categories = useMemo(() => {
     const groups: Record<string, Product[]> = {};
-    const happy = products.filter((p) => (p as any).happyNow && !p.packageKind);
+    const happy = shown.filter((p) => (p as any).happyNow && !p.packageKind);
     if (happy.length) groups[HAPPY_GROUP] = happy;
-    const picks = products.filter((p) => p.recommended);
+    const picks = shown.filter((p) => p.recommended);
     if (picks.length) groups[RECOMMENDED_GROUP] = picks;
-    const bundles = products.filter((p) => p.packageKind);
+    const bundles = shown.filter((p) => p.packageKind);
     if (bundles.length) groups[PACKAGES_GROUP] = bundles;
-    for (const p of products) if (!p.packageKind) (groups[p.category] ||= []).push(p);
+    for (const p of shown) if (!p.packageKind) (groups[p.category] ||= []).push(p);
+    // A picked chip shows only its own group, not the item again under its category.
+    if (catFilter) return groups[catFilter]?.length ? { [catFilter]: groups[catFilter] } : {};
     return groups;
-  }, [products]);
+  }, [shown, catFilter]);
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const lines = Object.entries(cart).filter(([, q]) => q > 0);
@@ -109,6 +125,25 @@ export default function RebornOrder() {
         </div>
       )}
 
+      {products.length > 0 && (
+        <div className="sticky top-2 z-20 mb-4 rounded-2xl border border-white/10 bg-[#160f2a]/95 p-2 backdrop-blur">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-white/40" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} aria-label={t("vn.order.searchPh")}
+              className="w-full rounded-xl border border-white/10 bg-black/30 py-3 pl-10 pr-11 text-base text-white placeholder:text-white/35" />
+            {query && <button type="button" onClick={() => setQuery("")} aria-label={t("vn.order.clearSearch")} className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white"><X className="h-5 w-5" /></button>}
+          </div>
+          <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+            {chips.map((chip) => (
+              <button key={chip.key || "all"} type="button" onClick={() => setCatFilter(chip.key)}
+                className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${catFilter === chip.key ? "bg-amber-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>{chip.label}</button>
+            ))}
+            <button type="button" onClick={() => setInStockOnly((v) => !v)} aria-pressed={inStockOnly}
+              className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${inStockOnly ? "bg-emerald-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>{inStockOnly ? "✓ " : ""}{t("vn.order.inStockOnly")}</button>
+          </div>
+        </div>
+      )}
+
       {Object.entries(categories).map(([cat, items]) => (
         <div key={cat} className="mb-5">
           <h2 className="text-sm font-semibold text-white/50 uppercase tracking-wider mb-2 px-1">{cat === HAPPY_GROUP ? `🍹 ${t("vn.happy.now")}` : cat === RECOMMENDED_GROUP ? `⭐ ${t("vn.order.recommended")}` : cat === PACKAGES_GROUP ? `📦 ${t("vn.order.packages")}` : cat}</h2>
@@ -139,6 +174,12 @@ export default function RebornOrder() {
         </div>
       ))}
       {products.length === 0 && <p className="text-center text-white/40 py-10">{t("vn.order.menuSoon")}</p>}
+      {products.length > 0 && shown.length === 0 && menuFilterActive(menuFilter) && (
+        <div className="py-10 text-center">
+          <p className="text-white/50">{t("vn.order.noMatch")}</p>
+          <button type="button" onClick={clearFilters} className="mt-3 min-h-[44px] rounded-xl bg-amber-400 px-5 font-bold text-black">{t("vn.order.clearFilters")}</button>
+        </div>
+      )}
 
       {/* The cart bar is fixed above the bottom menu: this room lets the last items scroll up clear of it, so their − and + can be tapped. */}
       {lines.length > 0 && <div aria-hidden className="h-72" />}

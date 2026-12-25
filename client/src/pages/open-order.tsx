@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Minus, Plus, ShoppingCart } from "lucide-react";
+import { Minus, Plus, ShoppingCart, Search, X } from "lucide-react";
+import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
@@ -20,6 +21,9 @@ export default function OpenOrder() {
   const k = params.get("k") || "";
   const [cart, setCart] = useState<Record<number, number>>({});
   const [sent, setSent] = useState<{ orderNo: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const clearFilters = () => { setQuery(""); setCatFilter(""); };
 
   const { data, isError, error } = useQuery<{ table: string; products: Product[] }>({
     queryKey: ["/api/open/menu", table, k],
@@ -29,13 +33,21 @@ export default function OpenOrder() {
   });
   const products = data?.products ?? [];
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const menuFilter = { query, category: catFilter };
+  const shown = useMemo(() => filterMenuItems(products, menuFilter), [products, query, catFilter]);
+  const chips = useMemo(() => [
+    { key: "", label: t("vn.order.all") },
+    ...(products.some((p) => p.recommended && !p.packageKind) ? [{ key: RECOMMENDED, label: `⭐ ${t("vn.order.recommended")}` }] : []),
+    ...menuCategories(products).map((c) => ({ key: c, label: c })),
+  ], [products, t]);
   const groups = useMemo(() => {
     const all: Record<string, Product[]> = {};
-    const picks = products.filter((p) => p.recommended && !p.packageKind);
+    const picks = shown.filter((p) => p.recommended && !p.packageKind);
     if (picks.length) all[RECOMMENDED] = picks;
-    for (const p of products) if (!p.packageKind) (all[p.category] ||= []).push(p);
+    for (const p of shown) if (!p.packageKind) (all[p.category] ||= []).push(p);
+    if (catFilter) return all[catFilter]?.length ? { [catFilter]: all[catFilter] } : {};
     return all;
-  }, [products]);
+  }, [shown, catFilter]);
   const lines = Object.entries(cart).filter(([, q]) => q > 0);
   const total = lines.reduce((sum, [id, q]) => sum + Number(byId.get(Number(id))?.price || 0) * q, 0);
   const add = (id: number) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + 1 }));
@@ -85,6 +97,22 @@ export default function OpenOrder() {
           <h1 className="text-xl font-extrabold">{t("vn.order.heading")}</h1>
           <p className="text-sm text-white/55">{t("ac.open.table", { t: table })} · {t("ac.open.noSignup")}</p>
         </header>
+        {products.length > 0 && (
+          <div className="sticky top-2 z-20 mb-4 rounded-2xl border border-white/10 bg-[#160f2a]/95 p-2 backdrop-blur">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-white/40" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} aria-label={t("vn.order.searchPh")}
+                className="w-full rounded-xl border border-white/10 bg-black/30 py-3 pl-10 pr-11 text-base text-white placeholder:text-white/35" />
+              {query && <button type="button" onClick={() => setQuery("")} aria-label={t("vn.order.clearSearch")} className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white"><X className="h-5 w-5" /></button>}
+            </div>
+            <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              {chips.map((chip) => (
+                <button key={chip.key || "all"} type="button" onClick={() => setCatFilter(chip.key)}
+                  className={`min-h-[40px] flex-shrink-0 rounded-full px-4 text-sm ${catFilter === chip.key ? "bg-amber-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>{chip.label}</button>
+              ))}
+            </div>
+          </div>
+        )}
         {Object.entries(groups).map(([name, items]) => (
           <section key={name} className="mb-5">
             <h2 className="mb-2 px-1 text-sm font-semibold uppercase tracking-wider text-white/50">{name === RECOMMENDED ? `⭐ ${t("vn.order.recommended")}` : name}</h2>
@@ -106,6 +134,12 @@ export default function OpenOrder() {
           </section>
         ))}
         {data && products.length === 0 && <p className="py-10 text-center text-white/40">{t("vn.order.menuSoon")}</p>}
+        {products.length > 0 && shown.length === 0 && menuFilterActive(menuFilter) && (
+          <div className="py-10 text-center">
+            <p className="text-white/50">{t("vn.order.noMatch")}</p>
+            <button type="button" onClick={clearFilters} className="mt-3 min-h-[44px] rounded-xl bg-amber-400 px-5 font-bold text-black">{t("vn.order.clearFilters")}</button>
+          </div>
+        )}
         {lines.length > 0 && <div aria-hidden className="h-40" />}
       </div>
       {lines.length > 0 && (
