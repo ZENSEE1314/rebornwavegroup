@@ -79,7 +79,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// karaoke-bridge.mjs
+// venue/karaoke-bridge.mjs
 var karaoke_bridge_exports = {};
 __export(karaoke_bridge_exports, {
   LOCK_FILE: () => LOCK_FILE,
@@ -411,6 +411,20 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
   };
   const boxCount = async () => Number((await boxCall("PlaylistServlet", { onSelectPage: "false", click: "false", type: "1" })).number) || 0;
+  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const pressVoice = async (want, song) => {
+    if (want === boxVocal) return false;
+    let granted = true;
+    try {
+      granted = (await cloudCall("POST", "/api/karaoke/vocal-claim", { songId: song == null ? void 0 : song.id, vocal: want, claimId: bridgeClaimId })).granted !== false;
+    } catch {
+      granted = true;
+    }
+    if (granted) await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
+    else log(`singer's voice ${want === "original" ? "on" : "off"} already pressed by another bridge: standing down`);
+    boxVocal = want;
+    return granted;
+  };
   const searchBox = async (text, pages, enough = () => false) => {
     const all = [];
     for (let page = 1; page <= pages; page++) {
@@ -837,8 +851,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
       const wantVocal = current.vocal === "original" ? "original" : "karaoke";
       if (count === 0 && wantVocal !== boxVocal) {
-        await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-        boxVocal = wantVocal;
+        await pressVoice(wantVocal, current);
         log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
       }
       await addToBox(code);
@@ -853,8 +866,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
       if (wantVoice !== boxVocal) {
-        await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-        boxVocal = wantVoice;
+        await pressVoice(wantVoice, current);
         log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`);
       }
     }
@@ -895,8 +907,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
       }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
       if (wantVoice !== boxVocal) {
-        await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-        boxVocal = wantVoice;
+        await pressVoice(wantVoice, current);
         log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`);
       }
       if (count > 0) {
@@ -937,8 +948,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
     const wantVocal = current.vocal === "original" ? "original" : "karaoke";
     if (wantVocal !== boxVocal) {
-      await boxCall("CommandServlet", { cmd: "MuOr", cmdValue: "" });
-      boxVocal = wantVocal;
+      await pressVoice(wantVocal, current);
       log(`singer's voice ${wantVocal === "original" ? "on" : "off"} for "${current.title}"`);
     }
     await boxCall("CommandServlet", { cmd: "Add1", cmdValue: code });

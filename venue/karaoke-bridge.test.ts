@@ -324,7 +324,7 @@ describe("exact songs and singers", () => {
 
 describe("the singer's choices: original voice, repeat, and the box's own list", () => {
   const catalog = [{ sONGBM: "10", sONGNAME: "Love", sINGER: "Love  Beyond", cLOUD: 0 }];
-  const make = (state: { board: any; count: number; queued?: any[]; controls?: string[] }) => {
+  const make = (state: { board: any; count: number; queued?: any[]; controls?: string[]; vocalGranted?: boolean }) => {
     const commands: string[] = []; const posted: any[] = [];
     const fetchImpl = async (url: string, init?: any) => {
       const u = new URL(url);
@@ -333,6 +333,7 @@ describe("the singer's choices: original voice, repeat, and the box's own list",
       if (u.pathname.endsWith("/api/karaoke/box-state")) { posted.push(JSON.parse(init.body)); return reply({}); }
       if (u.pathname.endsWith("/api/karaoke/next")) return reply({});
       if (u.pathname.endsWith("/api/karaoke/controls")) { const commands = state.controls || []; state.controls = []; return reply({ commands }); }
+      if (u.pathname.endsWith("/api/karaoke/vocal-claim")) return reply({ granted: state.vocalGranted !== false });
       if (u.pathname.endsWith("PlaylistServlet")) return reply({ number: String(state.count), songList: JSON.stringify(state.queued || []) });
       if (u.pathname.endsWith("CommandServlet")) { commands.push(u.searchParams.get("cmd")!); return reply({}); }
       throw new Error("unexpected " + url);
@@ -393,6 +394,16 @@ describe("the singer's choices: original voice, repeat, and the box's own list",
     state.board = board({ vocal: "original" });
     await w.bridge.tick(); await w.bridge.tick();
     assert.deepEqual(w.commands, ["Add1", "MuOr"]);
+  });
+  it("should not press the voice button when another bridge already claimed the change", async () => {
+    // Two bridges (POS PC + the box's own app) both see the desired voice: only the claim winner presses MuOr,
+    // otherwise the voice flips twice and Analog looks like it double-clicked.
+    const state = { board: board(), count: 0, vocalGranted: false };
+    const w = make(state);
+    await w.bridge.tick(); state.count = 1; await w.bridge.tick();
+    state.board = board({ vocal: "original" });
+    await w.bridge.tick(); await w.bridge.tick();
+    assert.deepEqual(w.commands, ["Add1"]); // no MuOr from this bridge
   });
   it("should play the song again when the singer presses Repeat", async () => {
     const state = { board: board(), count: 0 };

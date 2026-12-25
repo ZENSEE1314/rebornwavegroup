@@ -105,7 +105,7 @@ import { deliverySource, purchaseEntryFromDelivery } from "./accountingReset";
 import { readReceiptPhoto, receiptAiReady, ReceiptReadError } from "./receiptAi";
 import { karaokeSetupBat, karaokeSetupLegacyBat } from "./karaokeSetup";
 import { cameraSetupBat, cleanSetupCameras } from "./cameraSetup";
-import { BoxControlQueue, isBoxControl, isBoxSongAction, isBoxSongId, extraCopies } from "./boxControls";
+import { BoxControlQueue, PressDedupe, VocalPressClaim, desiredVocal, isBoxControl, isBoxSongAction, isBoxSongId, extraCopies } from "./boxControls";
 import { isYoutubeConfigured, searchYoutubeKaraoke } from "./youtubeSearch";
 import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, splitPaidSuffix, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
 const RECEIPT_TIME_SUFFIX = "T05:00:00Z"; // noon in Jakarta / Singapore: a receipt has a day, not a time
@@ -3505,6 +3505,8 @@ export function registerRebornRoutes(app: Express) {
   });
   // Remote buttons for the box: staff press one, the bridge takes it on its next round and presses the same button on the box.
   const boxControls = new BoxControlQueue();
+  const pressDedupe = new PressDedupe(); // one tap = one press, even when the request is retried / double-sent
+  const vocalPressClaim = new VocalPressClaim(); // two bridges must not both press the voice button for one change
   app.post("/api/reborn/admin/karaoke/control", requireStaff(async (req, res) => {
     const control = req.body?.action;
     if (!isBoxControl(control)) return res.status(400).json({ message: tr(req, { en: "Unknown button", zh: "未知按钮", id: "Tombol tidak dikenal" }) });
@@ -3515,6 +3517,7 @@ export function registerRebornRoutes(app: Express) {
     const current = control === "voice" || control === "repeat" || control === "skip" ? await songNowPlaying(cid) : null;
     if (current && control === "skip") await advanceSongQueue(cid, "skip", getUserId(req)); // an app song is on: skip it in the queue (the bridge then cuts it on the box)
     else if (current && control === "repeat") await db.update(songRequests).set({ repeatCount: sql`${songRequests.repeatCount} + 1` }).where(eq(songRequests.id, current.id)); // the bridge replays it on the box
+    else if (current && control === "voice") { if (pressDedupe.claim(`${key}:admin`, req.body?.commandId)) await db.update(songRequests).set({ vocal: desiredVocal(current.vocal, req.body?.vocal) }).where(eq(songRequests.id, current.id)); }
     else if (current) await db.update(songRequests).set({ vocal: current.vocal === "original" ? "karaoke" : "original" }).where(eq(songRequests.id, current.id));
     else if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting: the venue program is not taking them.", zh: "等待的按键过多：场地程序没有在处理。", id: "Terlalu banyak tekanan menunggu: program venue tidak mengambilnya." }) });
     await logAdmin(req, { targetType: "system", action: "karaoke_control", entityType: "settings", description: `Song system button: ${control}` });
@@ -3535,12 +3538,16 @@ export function registerRebornRoutes(app: Express) {
     // A member controls only the song they chose in the app, while it is playing; songs ordered on the song system itself and other people's songs are for staff and admins (Admin › Requests).
     const playingNow = await songNowPlaying(await rebornCompanyId(req));
     if (!playingNow || playingNow.userId !== userId) return res.status(403).json({ message: tr(req, { en: "The controls work only while the song you chose in the app is playing.", zh: "只有在你在应用里点的歌正在播放时才能使用控制。", id: "Kontrol hanya berfungsi saat lagu yang kamu pilih di aplikasi sedang diputar." }) });
+    // A retried / double-sent tap carries the same command id: it already happened, answer ok and press nothing again.
+    if (!pressDedupe.claim(`${key}:${userId}`, req.body?.commandId)) return res.json({ ok: true, deduped: true });
     const last = lastMemberPress.get(userId) || 0;
     if (Date.now() - last < MEMBER_PRESS_GAP_MS) return res.status(429).json({ message: tr(req, { en: "One moment, then press again.", zh: "请稍等片刻再按。", id: "Tunggu sebentar lalu tekan lagi." }) });
     lastMemberPress.set(userId, Date.now());
     // Analog on an app song is kept with the song (the bridge follows it); otherwise the box button is pressed directly.
+    // The client sends the voice it wants (set-state), so a second tap that arrives late asks for the same state
+    // instead of flipping it back — that flip-back was the "double click".
     const current = control === "voice" ? playingNow : null;
-    if (current) await db.update(songRequests).set({ vocal: current.vocal === "original" ? "karaoke" : "original" }).where(eq(songRequests.id, current.id));
+    if (current) await db.update(songRequests).set({ vocal: desiredVocal(current.vocal, req.body?.vocal) }).where(eq(songRequests.id, current.id));
     else if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting.", zh: "等待的按键过多。", id: "Terlalu banyak tombol menunggu." }) });
     emitLiveUpdate("/api/reborn/song-queue", { action: "CONTROL" });
     res.json({ ok: true });
@@ -3598,6 +3605,12 @@ export function registerRebornRoutes(app: Express) {
     emitLiveUpdate("/api/reborn/song-queue", { action: "QUEUED" });
     emitLiveUpdate("/api/reborn/admin/song-requests", { action: "QUEUED" });
     res.json({ id: request.id, position: await songQueuePosition(cid, request.id) });
+  });
+  // Before a bridge presses the box's voice button it claims the change: if a second bridge is also running
+  // (POS PC + the box's own app), only the first presses — two presses flip the voice twice, back to where it was.
+  app.post("/api/karaoke/vocal-claim", async (req, res) => {
+    if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
+    res.set("Cache-Control", "no-store").json({ granted: vocalPressClaim.claim(String(await rebornCompanyId(req)), req.body?.songId, req.body?.vocal, req.body?.claimId) });
   });
   app.get("/api/karaoke/controls", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
