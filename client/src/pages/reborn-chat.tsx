@@ -250,6 +250,7 @@ function Announcements() {
           {data.map((a) => (
             <div key={a.id} className="p-3 rounded-2xl bg-white/5 border border-white/10">
               <p className="font-bold text-white">{a.title}</p>
+              {a.image && <img src={a.image} alt="" className="w-full rounded-xl mt-2 border border-white/10" loading="lazy" />}
               {a.body && <p className="text-sm text-white/75 whitespace-pre-line mt-1 break-words">{a.body}</p>}
               <p className="text-[11px] text-white/35 mt-2">{when(a.createdAt)}</p>
             </div>

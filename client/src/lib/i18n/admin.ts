@@ -572,6 +572,8 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'admin.bc.email': { en: "Email only", zh: "仅电邮", id: "Hanya email" },
   'admin.bc.confirm': { en: "Send this to ALL members?", zh: "确定发送给所有会员吗？", id: "Kirim ini ke SEMUA anggota?" },
   'admin.bc.send': { en: "Send to all members", zh: "发送给所有会员", id: "Kirim ke semua anggota" },
+  'admin.bc.image': { en: "Poster / image (optional — goes with the message on every channel)", zh: "海报 / 图片（可选——随消息一起发送到所有渠道）", id: "Poster / gambar (opsional — ikut terkirim di semua saluran)" },
+  'admin.bc.addImage': { en: "Add image", zh: "添加图片", id: "Tambah gambar" },
   'admin.ov.songRequests': { en: "Song requests", zh: "点歌请求", id: "Permintaan lagu" },
   'admin.ov.redemptions': { en: "Prize redemptions", zh: "奖品兑换", id: "Penukaran hadiah" },
   'admin.ov.topups': { en: "RP top-ups", zh: "RP 充值", id: "Isi ulang RP" },

@@ -36,11 +36,12 @@ import { isReferralHeld, referralReleaseAt } from "@shared/referral";
 import { capOf, cleanStaffPriceCaps, emptyStaffPriceCaps, staffPriceModeFor, type StaffPriceCaps, type StaffPriceMode } from "@shared/staffPriceCap";
 import bcrypt from "bcryptjs";
 import { sendEmail } from "./emailService";
+import { parseBroadcastImage, broadcastImageMarker, splitBroadcastImage, BROADCAST_IMAGE_KEY_PREFIX } from "@shared/broadcastImage";
 import { getMetaSettings, saveMetaSettings, testMeta, connectTelegram, telegramStatus } from "./socialChat";
 import { metaAppStatus, saveMetaApp, metaConnectStatus, metaConnectUrl, metaOAuthAvailable, metaPick, registerMetaConnect } from "./metaConnect";
 import { crmRecordVisit, whatsappConfigured, whatsappAvailable, chatAvailable, waDigits, runReminders, runPackageReminders, getWhatsAppCloudSettings, saveWhatsAppCloudSettings, testWhatsAppCloud, AUTO_REPLY_OFF_KEY } from "./whatsappBot";
 import { getWaWebStatus, startWhatsAppWeb, logoutWhatsAppWeb } from "./whatsappWeb";
-import { sendAdminMessage, sendReviewRequest, notifyAdmins, sendWhatsApp, sendToMember, notifyBookingCancelledByMember, locationReply, langForPhone, waText, fmtDMY, timeText, fmtBookingWhen, localizeBookingText, memberWaPhone } from "./whatsappBot";
+import { sendAdminMessage, sendReviewRequest, notifyAdmins, sendWhatsApp, sendWhatsAppImage, sendToMember, notifyBookingCancelledByMember, locationReply, langForPhone, waText, fmtDMY, timeText, fmtBookingWhen, localizeBookingText, memberWaPhone } from "./whatsappBot";
 import { generateLayaSupportReply } from "./layaAgent";
 import { sendRebornAllNotification, sendRebornUserNotification, sendBridgeXNotifications, emitCompanyChange, BRIDGEX_INDUSTRIES } from "./bridgeX";
 import { emitLiveUpdate, onLiveUpdate } from "./liveUpdates";
@@ -2178,9 +2179,25 @@ export function registerRebornRoutes(app: Express) {
       const userId = getUserId(req)!;
       const ticket = await getOrCreateTicket(userId);
       const msgs = await db.select().from(supportMessages).where(eq(supportMessages.ticketId, ticket.id)).orderBy(supportMessages.createdAt);
-      res.json({ ticketId: ticket.id, messages: msgs });
+      res.json({ ticketId: ticket.id, messages: await withBroadcastImages(msgs) });
     } catch (e) { console.error("support msgs", e); res.status(500).json({ message: tr(req, { en: "Failed to load chat", zh: "聊天加载失败", id: "Gagal memuat obrolan" }) }); }
   });
+
+
+  // Broadcast images are stored once in app_settings; in-app messages carry a
+  // marker naming the key (shared/broadcastImage.ts). Resolve + strip it.
+  const withBroadcastImages = async <T extends { content: string }>(rows: T[]) => {
+    const keys = Array.from(new Set(rows.map((r) => splitBroadcastImage(r.content).imageKey).filter(Boolean))) as string[];
+    const images = new Map<string, string>();
+    if (keys.length) {
+      const stored = await db.select().from(appSettings).where(inArray(appSettings.key, keys)).catch(() => []);
+      for (const row of stored) if (row.value) images.set(row.key, row.value);
+    }
+    return rows.map((r) => {
+      const { text, imageKey } = splitBroadcastImage(r.content);
+      return { ...r, content: text, image: imageKey ? images.get(imageKey) || null : null };
+    });
+  };
 
   // Admin broadcasts this member received (shown pinned in the Chat tab).
   app.get("/api/reborn/announcements", requireAuth, async (req, res) => {
@@ -2190,10 +2207,11 @@ export function registerRebornRoutes(app: Express) {
         .from(supportMessages).innerJoin(supportTickets, eq(supportTickets.id, supportMessages.ticketId))
         .where(and(eq(supportTickets.userId, userId), eq(supportMessages.senderType, "staff"), sql`${supportMessages.content} LIKE '📢 %'`))
         .orderBy(desc(supportMessages.createdAt)).limit(30);
-      res.json(rows.map((r) => {
+      const resolved = await withBroadcastImages(rows);
+      res.json(resolved.map((r) => {
         const text = String(r.content || "").replace(/^📢\s*/, "");
         const cut = text.indexOf("\n\n");
-        return { id: r.id, title: cut >= 0 ? text.slice(0, cut) : text, body: cut >= 0 ? text.slice(cut + 2) : "", createdAt: r.createdAt };
+        return { id: r.id, title: cut >= 0 ? text.slice(0, cut) : text, body: cut >= 0 ? text.slice(cut + 2) : "", image: r.image, createdAt: r.createdAt };
       }));
     } catch (e) { console.error("announcements", e); res.status(500).json({ message: tr(req, { en: "Failed to load announcements", zh: "公告加载失败", id: "Gagal memuat pengumuman" }) }); }
   });
@@ -4305,27 +4323,43 @@ export function registerRebornRoutes(app: Express) {
       ? { inapp: !!req.body.channels.inapp, email: !!req.body.channels.email, whatsapp: !!req.body.channels.whatsapp }
       : { inapp: legacy !== "email", email: legacy !== "inapp", whatsapp: false };
     if (!subject || !body) return res.status(400).json({ message: tr(req, { en: "Subject and message are required", zh: "请填写主题和内容", id: "Subjek dan pesan wajib diisi" }) });
+    const parsedImage = parseBroadcastImage(req.body?.image);
+    if (!parsedImage.ok) return res.status(400).json({ message: parsedImage.reason === "size"
+      ? tr(req, { en: "That image is too big — please pick a smaller one.", zh: "图片太大了——请选一张小一点的。", id: "Gambar terlalu besar — pilih yang lebih kecil." })
+      : tr(req, { en: "That file is not a JPG, PNG or WebP image.", zh: "该文件不是 JPG、PNG 或 WebP 图片。", id: "File itu bukan gambar JPG, PNG, atau WebP." }) });
+    const image = parsedImage.image;
     if (!ch.inapp && !ch.email && !ch.whatsapp) return res.status(400).json({ message: tr(req, { en: "Pick at least one way to send", zh: "请至少选择一种发送方式", id: "Pilih minimal satu cara kirim" }) });
     if (ch.whatsapp && !(await whatsappAvailable())) return res.status(400).json({ message: tr(req, { en: "WhatsApp is not connected — connect it in the CRM tab first.", zh: "WhatsApp 未连接 — 请先在 CRM 页面连接。", id: "WhatsApp belum terhubung — hubungkan dulu di tab CRM." }) });
     const everyone = await db.select({ id: users.id, email: users.email, firstName: users.firstName, phone: users.phoneNumber }).from(users);
     let inapp = 0, emails = 0, emailFail = 0, waQueued = 0;
 
+    let imageMarker = "";
+    if (ch.inapp && image) {
+      // Store the poster once; every member's message points at it.
+      const imageId = randomUUID();
+      await db.insert(appSettings).values({ key: BROADCAST_IMAGE_KEY_PREFIX + imageId, value: image.dataUrl, updatedAt: new Date() })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: image.dataUrl, updatedAt: new Date() } });
+      imageMarker = broadcastImageMarker(imageId);
+    }
     if (ch.inapp) {
       for (const u of everyone) {
         try {
           const [existing] = await db.select().from(supportTickets).where(and(eq(supportTickets.userId, u.id), sql`${supportTickets.status} != 'closed'`)).orderBy(desc(supportTickets.createdAt)).limit(1);
           const ticket = existing || (await db.insert(supportTickets).values({ userId: u.id, subject: "Announcement", category: "broadcast", status: "open", priority: "normal" }).returning())[0];
-          await db.insert(supportMessages).values({ ticketId: ticket.id, senderType: "staff", senderId: getUserId(req)!, content: `📢 ${subject}\n\n${body}` });
+          await db.insert(supportMessages).values({ ticketId: ticket.id, senderType: "staff", senderId: getUserId(req)!, content: `📢 ${subject}\n\n${body}${imageMarker}` });
           await db.update(supportTickets).set({ status: "open", updatedAt: new Date() }).where(eq(supportTickets.id, ticket.id));
           inapp++;
         } catch (e) { console.error("broadcast inapp", e); }
       }
     }
     if (ch.email) {
-      const html = `<div style="font-family:system-ui,sans-serif;max-width:520px;margin:0 auto"><h2 style="color:#c9a84c">${subject}</h2><p style="white-space:pre-line;color:#333;line-height:1.6">${body.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]!))}</p><p style="color:#999;font-size:12px;margin-top:24px">Reborn Wave Group</p></div>`;
+      const esc = (t: string) => t.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]!));
+      const imgHtml = image ? `<img src="${image.dataUrl}" alt="" style="display:block;width:100%;max-width:520px;border-radius:12px;margin:0 0 16px" />` : "";
+      const html = `<div style="font-family:system-ui,sans-serif;max-width:520px;margin:0 auto"><h2 style="color:#c9a84c">${esc(subject)}</h2>${imgHtml}<p style="white-space:pre-line;color:#333;line-height:1.6">${esc(body)}</p><p style="color:#999;font-size:12px;margin-top:24px">Reborn Wave Group</p></div>`;
+      const attachments = image ? [{ filename: image.filename, content: Buffer.from(image.base64, "base64"), contentType: image.mime }] : undefined;
       for (const u of everyone) {
         if (!u.email) continue;
-        try { const ok = await sendEmail({ to: u.email, subject, text: body, html }); ok ? emails++ : emailFail++; }
+        try { const ok = await sendEmail({ to: u.email, subject, text: body, html, attachments }); ok ? emails++ : emailFail++; }
         catch (e) { emailFail++; console.error("broadcast email", e); }
       }
     }
@@ -4342,7 +4376,12 @@ export function registerRebornRoutes(app: Express) {
         let ok = 0, fail = 0;
         for (const [phone, contactId] of Array.from(targets)) {
           try {
-            if (await sendWhatsApp(phone, text)) {
+            // With a poster: image + caption (WhatsApp captions cap ~1024 chars,
+            // so a long message goes as image+title, then the full text).
+            const sent = !image ? await sendWhatsApp(phone, text)
+              : text.length <= 1000 ? await sendWhatsAppImage(phone, image.dataUrl, text)
+              : (await sendWhatsAppImage(phone, image.dataUrl, `📢 *${subject}*`)) && (await sendWhatsApp(phone, text));
+            if (sent) {
               ok++;
               if (contactId) await db.insert(crmMessages).values({ contactId, phone, direction: "out", body: text, viaBot: false }).catch(() => {});
             } else fail++;
@@ -4354,7 +4393,7 @@ export function registerRebornRoutes(app: Express) {
     }
     const pushed = await sendPushToUsers(everyone.map((u) => u.id), { title: `📢 ${subject}`, body, url: "/chat", tag: "broadcast" }).catch(() => 0);
     await sendRebornAllNotification({ type: "admin_broadcast", title: subject, body: body.slice(0, 160), data: { path: "/chat" } });
-    await logAdmin(req, { targetType: "broadcast", action: "send", entityType: "broadcast", description: `Broadcast "${subject}" · ${inapp} in-app, ${emails} emails, ${pushed} push${emailFail ? `, ${emailFail} failed` : ""}${ch.whatsapp ? `, ${waQueued} WhatsApp queued` : ""}` });
+    await logAdmin(req, { targetType: "broadcast", action: "send", entityType: "broadcast", description: `Broadcast "${subject}"${image ? " + image" : ""} · ${inapp} in-app, ${emails} emails, ${pushed} push${emailFail ? `, ${emailFail} failed` : ""}${ch.whatsapp ? `, ${waQueued} WhatsApp queued` : ""}` });
     const waNote = ch.whatsapp ? tr(req, { en: " WhatsApp: sending to {w} number(s) now (about {m} min).", zh: " WhatsApp：正在发送给 {w} 个号码（约 {m} 分钟）。", id: " WhatsApp: sedang mengirim ke {w} nomor (sekitar {m} menit)." }, { w: waQueued, m: Math.max(1, Math.ceil(waQueued * 1.6 / 60)) }) : "";
     res.json({ message: tr(req, { en: "Sent — {a} in-app, {e} email(s), {p} push{f}.", zh: "已发送——应用内 {a} 条，邮件 {e} 封，推送 {p} 条{f}。", id: "Terkirim — {a} di aplikasi, {e} email, {p} push{f}." }, { a: inapp, e: emails, p: pushed, f: emailFail ? tr(req, { en: ", {x} email(s) failed", zh: "，{x} 封邮件发送失败", id: ", {x} email gagal" }, { x: emailFail }) : "" }) + waNote, inapp, emails, emailFail, pushed, whatsappQueued: waQueued });
   }));
