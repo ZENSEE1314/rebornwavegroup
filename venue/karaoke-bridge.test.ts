@@ -443,7 +443,7 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
   const state = {
     board: { paused: !!initial.paused, lookahead: initial.lookahead ?? 3, nowPlaying: initial.nowPlaying as any, queue: (initial.queue || []) as any[] },
     playlist: [] as { xH: string; sONGBM: string; sONGNAME: string; sINGER: string }[],
-    commands: [] as string[], nextCalls: [] as any[], nextXH: 100,
+    commands: [] as string[], nextCalls: [] as any[], nextXH: 100, countOverride: null as number | null,
   };
   const reply = (value: unknown) => ({ ok: true, status: 200, text: async () => `cb(${JSON.stringify(value)})`, json: async () => value });
   const fetchImpl = async (url: string, init?: any) => {
@@ -458,7 +458,7 @@ function playlistWorld(initial: { nowPlaying: any; queue?: any[]; lookahead?: nu
     }
     if (u.pathname.endsWith("/api/karaoke/controls")) return reply({ commands: initial.controls?.splice(0) ?? [] });
     if (u.pathname.endsWith("/api/karaoke/box-state")) return reply({});
-    if (u.pathname.endsWith("PlaylistServlet")) return reply({ number: String(state.playlist.length), songList: JSON.stringify(state.playlist) });
+    if (u.pathname.endsWith("PlaylistServlet")) return reply({ number: String(state.countOverride ?? state.playlist.length), songList: JSON.stringify(state.playlist) });
     if (u.pathname.endsWith("SearchServlet")) return reply({ number: "0", page: "1", songList: "[]" });
     if (u.pathname.endsWith("CommandServlet")) {
       const cmd = u.searchParams.get("cmd"); const value = u.searchParams.get("cmdValue") || "";
@@ -533,7 +533,7 @@ describe("loading songs ahead on the box", () => {
     await bridge.tick(); await bridge.tick();
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["c1", "c2", "c9"]);
     state.playlist.shift(); // song 1 ended on the box
-    await bridge.tick(); await bridge.tick(); await bridge.tick(); // missing 3 rounds: finished, the app moves on to song 2
+    await bridge.tick(); await bridge.tick(); await bridge.tick(); // missing 3 rounds, box list shows the next song: finished, the app moves on to song 2
     assert.deepEqual(state.nextCalls, [{ finishedId: 1 }]);
     await bridge.tick(); await bridge.tick();
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["c2", "c9", "c3"]);
@@ -794,6 +794,29 @@ describe("a song must never auto-skip mid-play", () => {
     await bridge.tick(); assert.deepEqual(state.nextCalls, []);
     assert.equal(await bridge.tick(), "finished");
     assert.equal(state.board.nowPlaying.id, 2);
+  });
+  it("should not finish on empty box lists until they persist 12 seconds", async () => {
+    const { bridge, state, advance } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
+    await bridge.tick(); await bridge.tick();
+    state.playlist = []; // box list and count both read empty mid-song (flicker / weak Wi-Fi)
+    for (let r = 0; r < 4; r++) await bridge.tick();
+    assert.deepEqual(state.nextCalls, [], "empty reads for ~6 s: not finished");
+    advance(13_000);
+    assert.equal(await bridge.tick(), "finished");
+  });
+  it("should not finish while the box hides the playing song from its list", async () => {
+    const { bridge, state, advance } = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "A")], lookahead: 2 });
+    await bridge.tick(); await bridge.tick(); // ordered and known by number, playing
+    const playing = state.playlist.slice();
+    state.playlist = playing.slice(1); // the box counts the playing song but does not list it
+    state.countOverride = playing.length;
+    for (let r = 0; r < 4; r++) { advance(10_000); await bridge.tick(); }
+    assert.deepEqual(state.nextCalls, [], "40 s missing while hidden: still playing, not finished");
+    assert.ok(!state.commands.includes("Skip:"));
+    state.playlist = playing; state.countOverride = null; // the list shows it again
+    await bridge.tick();
+    assert.deepEqual(state.nextCalls, []);
+    assert.equal(state.board.nowPlaying.id, 1);
   });
   it("should not finish on one idle count flicker in one-song-at-a-time mode", async () => {
     const { bridge, state } = world({ nowPlaying: song() });
