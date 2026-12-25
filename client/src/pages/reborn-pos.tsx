@@ -19,7 +19,8 @@ import { LineCommissionPick } from "@/components/LineCommissionPick";
 import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
+import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
+import { printClaimedOrders, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
 import { ImageUpload } from "@/components/ImageUpload";
 import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
 import { printClaimQrs, type ClaimQrOutcome } from "@/lib/claim-qr";
@@ -393,6 +394,7 @@ export default function RebornPos() {
       <StaffGuideButton />
       <OfflineBanner />
       <ReceiptPaperSetting />
+      <CounterAutoPrint />
       <UploadReceiptCard />
       {(role === "admin" || companyRole === "manager") && <EggTestCard />}
       {(role === "admin" || companyRole === "manager") && <a href="/pos-app" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.appDownload")}</a>}
@@ -629,6 +631,93 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
           <button onClick={commit} disabled={busy} className="w-full py-3 rounded-xl font-bold text-black mt-2 disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{label} · {rp(displayTotal ?? total)}</button>
         </div>
       )}
+    </div>
+  );
+}
+
+
+// ── Counter item receipts: a new order prints by itself on the counter printer ─────────────────────
+// The server hands each new item out once (kitchen/claim), so the counter and the kitchen screen never
+// print the same order twice. Only the Windows POS app claims here: it is the one that can print silently,
+// a staff phone must never take a docket it cannot print. A failed print is handed back (unclaim) and
+// retried, so no order is lost when the printer is off or out of paper.
+const COUNTER_AUTO_PRINT_KEY = "rw.pos.counterAutoPrint";
+function CounterAutoPrint() {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const isDesktop = typeof window !== "undefined" && !!(window as any).rebornDesktop?.printHtml;
+  const [isOn, setIsOn] = useState(() => { try { return localStorage.getItem(COUNTER_AUTO_PRINT_KEY) !== "off"; } catch { return true; } });
+  const [warning, setWarning] = useState(false);
+  const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
+  const [stockBusy, setStockBusy] = useState(false);
+  const busy = useRef(false);
+  const failures = useRef(0);
+  const retryAt = useRef(0);
+
+  const printOrder = (order: ClaimedOrder, reprint = false) => printKitchen({
+    orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined,
+    orderedByName: order.orderedByName || undefined, orderMode: order.orderMode || undefined,
+    createdAt: order.addedAt || order.createdAt,
+    items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })),
+  } as any, t("pos.rc.newOrder"), { reprint });
+
+  useEffect(() => {
+    if (!isDesktop || !isOn) return;
+    const timer = setInterval(async () => {
+      if (busy.current || Date.now() < retryAt.current) return;
+      busy.current = true;
+      try {
+        const res = await apiRequest("POST", "/api/reborn/kitchen/claim", { station: "all" });
+        const { orders: fresh } = await res.json() as { orders: ClaimedOrder[] };
+        if (fresh.length) {
+          const run = await printClaimedOrders(fresh, (order) => printOrder(order));
+          if (run.printedOrders.length) { setLastOrders(run.printedOrders); setWarning(false); }
+          if (run.failedItemIds.length) {
+            failures.current += 1;
+            retryAt.current = Date.now() + printRetryDelayMs(failures.current);
+            setWarning(true);
+            await apiRequest("POST", "/api/reborn/kitchen/unclaim", { itemIds: run.failedItemIds }).catch(() => {});
+          } else failures.current = 0;
+        }
+      } catch { /* offline or signed out: the next round tries again */ } finally { busy.current = false; }
+    }, 4000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDesktop, isOn]);
+
+  const toggle = (on: boolean) => {
+    setIsOn(on);
+    try { localStorage.setItem(COUNTER_AUTO_PRINT_KEY, on ? "on" : "off"); } catch { /* choice lasts this visit */ }
+  };
+  // End of day: per item only in today / out today / left.
+  const printStock = async () => {
+    setStockBusy(true);
+    try {
+      const data = await (await apiRequest("GET", "/api/reborn/pos/stock-day")).json();
+      if (!(await printStockDay(data.day, data.rows || []))) toast({ title: t("pos.counter.stockFailed"), variant: "destructive" });
+    } catch (e: any) {
+      toast({ title: t("pos.failed"), description: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" });
+    } finally { setStockBusy(false); }
+  };
+
+  return (
+    <div className="mb-3 rounded-2xl border border-white/10 bg-white/5 p-3">
+      <label className="flex items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" checked={isOn} disabled={!isDesktop} onChange={(e) => toggle(e.target.checked)} />
+        {t("pos.counter.autoPrint")}
+      </label>
+      <p className="mt-1 text-[11px] text-white/45">{isDesktop ? t("pos.counter.autoPrintHint") : t("pos.counter.desktopOnly")}</p>
+      {warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {lastOrders.length > 0 && (
+          <button type="button" onClick={() => { void (async () => { for (const order of lastOrders) await printOrder(order, true); })(); }} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80">
+            <Printer className="h-3.5 w-3.5" /> {t("pos.counter.reprintLast")}
+          </button>
+        )}
+        <button type="button" disabled={stockBusy} onClick={() => void printStock()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
+          <Printer className="h-3.5 w-3.5" /> {t("pos.counter.stockDay")}
+        </button>
+      </div>
     </div>
   );
 }
