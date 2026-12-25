@@ -7,6 +7,7 @@ import { RebornLayout } from "@/components/RebornLayout";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
 import { printKitchen } from "@/lib/receipt";
+import { printClaimedOrders, printRetryDelayMs } from "@shared/orderTicket";
 import { useIsOffline } from "@/lib/offline-sales";
 import { Check, Printer } from "lucide-react";
 
@@ -46,22 +47,34 @@ export default function RebornKitchen() {
   const [isAutoPrint, setIsAutoPrint] = useState(() => saved(AUTO_PRINT_KEY, "on") === "on");
   const [now, setNow] = useState(Date.now());
   const busy = useRef(false);
+  const failures = useRef(0);
+  const retryAt = useRef(0);
   const listKey = ["/api/reborn/kitchen/orders", station];
   const { data: orders = [] } = useQuery<KitchenOrder[]>({ queryKey: listKey, queryFn: () => apiRequest("GET", `/api/reborn/kitchen/orders?station=${station}`).then((r) => r.json()), enabled: isStaff, refetchInterval: REFRESH_MS });
 
   const titleFor = (value: string) => (value === "bar" ? t("pos.kitchen.docketBar") : value === "dessert" ? t("pos.kitchen.docketDessert") : undefined);
-  const printOrder = (order: KitchenOrder) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderMode: order.orderMode || undefined, createdAt: order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station));
+  const printOrder = (order: KitchenOrder, reprint = false) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderedByName: (order as any).orderedByName || undefined, orderMode: order.orderMode || undefined, createdAt: (order as any).addedAt || order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station), { reprint });
 
   // New items: take the dockets still to print (the server hands each one out once) and print them.
   useEffect(() => {
     if (!isStaff || !isAutoPrint) return;
     const timer = setInterval(async () => {
-      if (busy.current) return;
+      if (busy.current || Date.now() < retryAt.current) return;
       busy.current = true;
       try {
         const res = await apiRequest("POST", "/api/reborn/kitchen/claim", { station });
         const { orders: fresh } = await res.json() as { orders: KitchenOrder[] };
-        if (fresh.length) { fresh.forEach(printOrder); beep(); qc.invalidateQueries({ queryKey: listKey }); }
+        if (fresh.length) {
+          const run = await printClaimedOrders(fresh as any, (order) => printOrder(order as KitchenOrder));
+          if (run.printedOrders.length) { beep(); qc.invalidateQueries({ queryKey: listKey }); }
+          if (run.failedItemIds.length) {
+            // Printer failed: hand those dockets back so they print on the next try, and wait before claiming again.
+            failures.current += 1;
+            retryAt.current = Date.now() + printRetryDelayMs(failures.current);
+            await apiRequest("POST", "/api/reborn/kitchen/unclaim", { itemIds: run.failedItemIds }).catch(() => {});
+            toast({ title: t("pos.counter.printFailed"), variant: "destructive" });
+          } else failures.current = 0;
+        }
       } catch { /* offline or signed out: the next round tries again */ } finally { busy.current = false; }
     }, REFRESH_MS);
     return () => clearInterval(timer);
@@ -124,7 +137,7 @@ export default function RebornKitchen() {
               </div>
               <div className="mt-3 flex gap-2">
                 {order.items.length > 1 && <button type="button" onClick={() => markReady(order.items.map((item) => item.id))} className="flex-1 rounded-xl bg-emerald-500/90 py-2.5 text-sm font-bold text-black">{t("pos.kitchen.readyAll")}</button>}
-                <button type="button" onClick={() => printOrder(order)} className="inline-flex items-center justify-center gap-1 rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold"><Printer className="h-4 w-4" />{t("pos.kitchen.reprint")}</button>
+                <button type="button" onClick={() => void printOrder(order, true)} className="inline-flex items-center justify-center gap-1 rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold"><Printer className="h-4 w-4" />{t("pos.kitchen.reprint")}</button>
               </div>
             </div>
           );

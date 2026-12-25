@@ -76,6 +76,7 @@ import { registerQuestRoutes } from "./quests";
 import { registerStaffContractRoutes } from "./staffContracts";
 import { cleanBankDetails, type BankCheck } from "@shared/staffBank";
 import { stationFor, STATIONS } from "@shared/station";
+import { stockDayRows } from "@shared/orderTicket";
 import { isFoodItem } from "@shared/foodItems";
 import { VENUE_MODE, BACKGROUND_JOBS_OFF, CLOUD_URL } from "./venueMode";
 import { cloudSyncStatus, enableVenueSync } from "./venueSync/cloudRoutes";
@@ -5591,14 +5592,15 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const groupByOrder = (rows: any[]) => {
     const orders = new Map<number, any>();
     for (const r of rows) {
-      const order = orders.get(r.order_id) || orders.set(r.order_id, { orderId: r.order_id, orderNo: r.order_no, tableNumber: r.table_number, orderMode: r.order_mode, memberName: r.member_name, createdAt: r.order_created, items: [] }).get(r.order_id);
+      const order = orders.get(r.order_id) || orders.set(r.order_id, { orderId: r.order_id, orderNo: r.order_no, tableNumber: r.table_number, orderMode: r.order_mode, memberName: r.member_name, createdAt: r.order_created, addedAt: r.added_at || r.order_created, orderedByName: r.added_by_name || "", items: [] }).get(r.order_id);
+      if (r.added_at && (!order.addedAt || new Date(r.added_at) > new Date(order.addedAt))) order.addedAt = r.added_at;
       order.items.push({ id: r.id, name: r.name, qty: r.qty, station: r.station });
     }
     return Array.from(orders.values());
   };
   app.get("/api/reborn/kitchen/orders", requireStaff(async (req, res) => {
     const cid = await rebornCompanyId(req);
-    const result = await db.execute(sql`SELECT i.id, i.order_id, i.name, i.qty, i.station, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
+    const result = await db.execute(sql`SELECT i.id, i.order_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
     res.json(groupByOrder((result.rows || result) as any[]));
   }));
   // Takes the dockets still to print (each item is handed out once, so two screens never print the same one) and marks them printed.
@@ -5607,8 +5609,35 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const station = stationOf(req.body?.station);
     const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t
       WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
-      RETURNING i.id, i.order_id, i.name, i.qty, i.station, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
+      RETURNING i.id, i.order_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
     res.json({ orders: groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id)) });
+  }));
+  // The printer failed: hand those dockets back so they print on the next try instead of being lost.
+  app.post("/api/reborn/kitchen/unclaim", requireStaff(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const ids = (Array.isArray(req.body?.itemIds) ? req.body.itemIds : []).map(Number).filter((id: number) => Number.isInteger(id) && id > 0).slice(0, 500);
+    if (!ids.length) return res.json({ ok: true, returned: 0 });
+    const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = NULL FROM pos_tickets t
+      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})
+      RETURNING i.id`);
+    res.json({ ok: true, returned: ((result.rows || result) as any[]).length });
+  }));
+  // End-of-day stock slip data: per item only in today / out today / left (venue day 08:00-08:00, Batam time).
+  // Stock already moves with a timestamp on every order and restock (stock_movements), so in/out are real counts.
+  app.get("/api/reborn/pos/stock-day", requireStaff(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const shifted = new Date(Date.now() + 7 * 3_600_000 - 8 * 3_600_000); // Batam clock, day starts 08:00
+    const day = shifted.toISOString().slice(0, 10);
+    const from = new Date(`${day}T08:00:00+07:00`);
+    const to = new Date(from.getTime() + 24 * 3_600_000);
+    const products = await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock }).from(posProducts)
+      .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), isNull(posProducts.packageKind), eq(posProducts.isService, false)));
+    const ids = products.map((p) => p.id);
+    const movements = ids.length
+      ? await db.select({ productId: stockMovements.productId, delta: stockMovements.delta, reason: stockMovements.reason }).from(stockMovements)
+          .where(and(inArray(stockMovements.productId, ids), gte(stockMovements.createdAt, from), lt(stockMovements.createdAt, to)))
+      : [];
+    res.set("Cache-Control", "no-store").json({ day, rows: stockDayRows(products.map((p) => ({ ...p, stock: p.stock ?? 0 })), movements) });
   }));
 
   // A member's order items nobody has accepted yet: every staff phone rings until each is accepted or rejected (components/NewOrderAlert.tsx).

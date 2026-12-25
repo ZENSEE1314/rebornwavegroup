@@ -12,7 +12,7 @@ interface Item { name: string; qty: number; price: string | number; lineTotal: s
 // Lines that left the bill (rejected, lost) are not on the receipt: they are not in its total either.
 const OFF_RECEIPT = ["rejected", "lost", "cancelled"];
 interface Order {
-  orderNo: string; tableNumber?: string; memberName?: string; salesStaffName?: string;
+  orderNo: string; tableNumber?: string; memberName?: string; salesStaffName?: string; orderedByName?: string;
   taxPercent?: string | number | null; serviceFeePercent?: string | number | null; // the rates this bill was opened with
   paymentSplit?: string | null; // JSON list of what each method paid when payment_method is "split"
   orderMode?: string; paymentMethod?: string; subtotal?: string | number; discount?: string | number;
@@ -188,26 +188,33 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
   `;
 }
 
-function kitchenHtml(o: Order, title?: string) {
-  const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag());
+// The item receipt staff serve from: big table, time, who ordered, then each item big. No prices.
+function kitchenHtml(o: Order, title?: string, reprint = false) {
+  const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
   const items = (o.items || []).map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}</div>`).join("");
   return `
     <h1 class="k">${esc(title || tr("pos.rc.kitchen"))}</h1>
+    ${reprint ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.reprint"))}</div>` : ""}
+    <div class="c" style="font-size:30px;font-weight:bold;line-height:1.2;">${esc(tr("pos.rc.tableN", { n: o.tableNumber || "-" }))}</div>
     <div class="c mode">${mode(o.orderMode)}</div>
     <hr/>
-    <div class="row b" style="font-size:15px;"><span>${esc(tr("pos.rc.tableN", { n: o.tableNumber || "-" }))}</span><span>${esc(o.orderNo)}</span></div>
-    <div class="row muted"><span>${esc(o.memberName || "")}</span><span>${esc(when)}</span></div>
+    <div class="row b" style="font-size:15px;"><span>${esc(when)}</span><span>${esc(o.orderNo)}</span></div>
+    ${o.memberName || o.orderedByName ? `<div class="row muted"><span>${esc(o.memberName || "")}</span><span>${esc(o.orderedByName || "")}</span></div>` : ""}
     <hr/>
     ${items}
   `;
 }
 
-function printDoc(inner: string, fileName?: string, fullWidth = false): boolean {
+// True only when the slip really went to a printer: the Windows POS app answers ok/error, so an auto-printed
+// item receipt that failed can be handed back and tried again instead of being lost.
+async function printDoc(inner: string, fileName?: string, fullWidth = false): Promise<boolean> {
   const title = fileName || tr("pos.rc.docTitle");
   const fullHtml = `<!doctype html><html lang="${localeTag()}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${buildCss(fullWidth)}</style></head><body>${inner}</body></html>`;
   // The Windows POS app (pos-desktop/) prints with no dialog on the printer chosen in its settings.
   const desktop = (window as any).rebornDesktop;
-  if (desktop?.printHtml) { void desktop.printHtml(fullHtml); return true; }
+  if (desktop?.printHtml) {
+    try { const result = await desktop.printHtml(fullHtml); return result?.ok !== false; } catch { return false; }
+  }
   const nativeBridge = (window as any).ReactNativeWebView;
   if (nativeBridge?.postMessage) {
     nativeBridge.postMessage(JSON.stringify({ type: "PRINT_HTML", html: fullHtml, title }));
@@ -290,8 +297,22 @@ export function printPaperTest() {
   }
   return printDoc(`<div style="position:relative;width:${RULER_MM}mm;height:16mm;margin-left:-4mm">${marks.join("")}</div><div class="c b" style="font-size:11px;margin-top:2mm;">${esc(tr("pos.rc.paperTestTitle"))}</div><div class="muted" style="margin-top:2mm;">${esc(tr("pos.rc.paperTestHelp"))}</div>`, undefined, true);
 }
-export function printKitchen(order: Order, title?: string) {
-  return printDoc(kitchenHtml(order, title));
+export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean } = {}) {
+  return printDoc(kitchenHtml(order, title, !!opts.reprint));
+}
+
+// End-of-day stock slip: per item ONLY in today, out today, left. No prices, no revenue, nothing else.
+export interface StockDayPrintRow { name: string; inToday: number; outToday: number; left: number }
+export function printStockDay(day: string, rows: StockDayPrintRow[]) {
+  const lines = rows.map((r) => `<div class="row" style="font-size:14px;line-height:1.7;"><span>${esc(r.name)}</span><span class="b">${r.inToday} / ${r.outToday} / ${r.left}</span></div>`).join("");
+  return printDoc(`
+    <h1 class="k">${esc(tr("pos.rc.stockDay"))}</h1>
+    <div class="c muted b">${esc(day)}</div>
+    <hr/>
+    <div class="row muted"><span>${esc(tr("pos.rc.stockItem"))}</span><span>${esc(tr("pos.rc.stockIn"))} / ${esc(tr("pos.rc.stockOut"))} / ${esc(tr("pos.rc.stockLeft"))}</span></div>
+    <hr/>
+    ${lines || `<div class="c muted">${esc(tr("pos.rc.stockNone"))}</div>`}
+  `, `Stock_${day}`);
 }
 
 // `only` prints just the food or just the drinks of the day: the items of that kind with their sales, cost and profit (bill-level tax, fees and payments are not split by item).
