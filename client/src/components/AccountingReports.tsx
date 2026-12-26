@@ -14,6 +14,7 @@ import { ReceiptItemsEditor } from "@/components/ReceiptItemsEditor";
 import { SALE_TIMES, type ItemProfitReport, type ItemProfitResponse, type MenuKind, type ReceiptRow, type SaleRow, type SaleTime, type Totals, type WastageReport } from "@shared/itemProfit";
 import { EXPENSE_GROUPS, sectionsOfGroup, type CostSection, type ExpenseGroup, type PeriodReport, type ReportGroup } from "@shared/accountingReport";
 import { matchesAccountQuery } from "@shared/accountSearch";
+import type { HardLiquorReport } from "@shared/hardLiquor";
 
 const card = "rounded-2xl bg-white/5 border border-white/10 p-4";
 const field = "min-w-0 px-3 py-2 rounded-lg bg-black/30 border border-white/10 text-white text-sm focus:outline-none focus:border-amber-400/60";
@@ -403,6 +404,39 @@ function WastageView({ wastage }: { wastage: WastageReport }) {
   );
 }
 
+function HardLiquorCard() {
+  const { t } = useTranslation();
+  const { data } = useQuery<HardLiquorReport>({ queryKey: ["/api/reborn/admin/accounting/hard-liquor"], queryFn: () => apiRequest("GET", "/api/reborn/admin/accounting/hard-liquor").then((r) => r.json()) });
+  if (!data) return null;
+  const periods = [["allTime", data.allTime], ["thisMonth", data.thisMonth], ["today", data.today]] as const;
+  return (
+    <div className="rounded-xl border border-amber-400/30 bg-black/20 p-3 space-y-2">
+      <p className="text-sm font-extrabold">{t("ip.liquor.title")}</p>
+      <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+        {periods.map(([key, period]) => (
+          <div key={key} className="rounded-lg bg-black/25 p-2">
+            <p className="text-[11px] font-bold text-amber-200">{t(`ip.liquor.${key}`)}</p>
+            <p className="text-lg font-extrabold">{period.qty}</p>
+            <p className="text-[11px] text-white/50">{t("ip.liquor.units", { n: String(period.qty) })}</p>
+            <p className="text-xs text-emerald-300">{money(period.revenue)}</p>
+          </div>
+        ))}
+      </div>
+      {data.allTime.items.length === 0 ? <p className="text-xs text-white/50">{t("ip.liquor.none")}</p> : (
+        <div className="space-y-1">
+          {data.allTime.items.map((item) => (
+            <div key={item.name} className="flex justify-between gap-2 text-xs">
+              <span className="min-w-0 break-words">{item.qty}× {item.name}</span>
+              <span className="text-emerald-300">{money(item.revenue)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-[11px] text-white/40">{t("ip.liquor.note")}</p>
+    </div>
+  );
+}
+
 function ItemProfitView() {
   const { t } = useTranslation();
   const [month, setMonth] = useState(todayMonth());
@@ -427,6 +461,7 @@ function ItemProfitView() {
         </div>
       )}
       <p className="text-[11px] text-white/50">{t("ip.intro")}</p>
+      <HardLiquorCard />
       {data && (
         <>
           <ProfitPercentTable report={data} bought={data.stockBought} deductions={data.deductions} expenses={data.expenses} />
