@@ -55,6 +55,7 @@ import { canUseExpenses, cleanTabAccess, type AdminRole } from "@shared/adminTab
 import { breakEvenSales, cleanFixedCosts, dailyCosts, daysInMonth, type MonthlyActuals } from "@shared/fixedCosts";
 import { COST_SECTIONS, classifyLine, monthlyReports, periodReport } from "@shared/accountingReport";
 import { matchesAccountQuery, itemNamesText } from "@shared/accountSearch";
+import { keptBottleTotals } from "@shared/keptBottles";
 import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
@@ -4530,6 +4531,8 @@ export function registerRebornRoutes(app: Express) {
   }
 
   // `u` is the member account; with no account (a guest) the typed name is kept on the bottle and nothing is added to any account.
+  // Stock is deliberately untouched here and on collect: the bottle was sold and paid for (stock already
+  // taken off at the sale), so keeping/redeeming only moves the customer's own bottle in and out of the locker.
   async function storeBottleForMember(u: any, bottle: any, staffId: string, lang: Lang = "en", guestName = "") {
     if ((!u && !guestName) || !bottle?.enabled) return null;
     const name = String(bottle.name || "").trim();
@@ -6129,6 +6132,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     let rows = await db.select().from(bottleKeeps).where(eq(bottleKeeps.status, "kept")).orderBy(bottleKeeps.expiresAt).limit(200);
     // The number on the customer's slip (BK00012, or just 12 from a scanner or the keyboard) finds the bottle too.
     if (q) rows = rows.filter((r) => [r.memberName, r.memberCode, r.name, bottleSlipNo(r.id)].some((v) => (v || "").toLowerCase().includes(q.toLowerCase())));
+    // ?totals=1 also returns how many bottles of each drink are being held in
+    // total (every customer, search or no search, past the 200-row list cap).
+    // Kept bottles are the customers' own, already paid for: this is a locker
+    // count only and is never added to company/POS stock.
+    if (String(req.query.totals || "") === "1") {
+      const held = await db.select({ name: bottleKeeps.name, type: bottleKeeps.type, quantity: bottleKeeps.quantity, status: bottleKeeps.status }).from(bottleKeeps).where(eq(bottleKeeps.status, "kept"));
+      return res.json({ rows: rows.map(bottleView), totals: keptBottleTotals(held) });
+    }
     res.json(rows.map(bottleView));
   }));
   // Admin: correct a kept bottle: the drink's name and who it belongs to (a member found by code / card / username / email gets it on their account, a typed name is just a name).
