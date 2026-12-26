@@ -13,7 +13,7 @@ export interface ClaimedOrder {
   createdAt?: string;
   addedAt?: string | null;
   orderedByName?: string | null;
-  items: Array<{ id: number; name: string; qty: number; station?: string; kind?: MenuKind }>;
+  items: Array<{ id: number; name: string; qty: number; station?: string; kind?: MenuKind; isFree?: boolean }>;
 }
 
 /**

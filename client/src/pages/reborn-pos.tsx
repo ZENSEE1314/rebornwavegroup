@@ -22,6 +22,8 @@ import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
 import { printClaimedOrders, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
+import { parseFreeDrinkIds } from "@shared/freeDrinks";
+import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
 import { ImageUpload } from "@/components/ImageUpload";
 import { printEggQr, type EggQrOutcome } from "@/lib/egg-qr";
 import { printClaimQrs, type ClaimQrOutcome } from "@/lib/claim-qr";
@@ -41,7 +43,7 @@ import { readSplit } from "@shared/payments";
 import { prepareOfflinePos, savedReceiptMeta, submitSale, useOfflineSales } from "@/lib/offline-sales";
 import { money, roundMoney } from "@/lib/money";
 
-interface Product { staffCommissionStaffIds?: string | null; staffCommissionKind?: string | null; staffCommissionValue?: string | null; deal?: { buy: number; free: number } | null; bundleItemId?: number | null; bundleQty?: number | null; isService?: boolean; salePrice?: string; happyNow?: boolean; offHours?: boolean; recommended?: boolean; id: number; name: string; category: string; department?: string | null; price: string; stock: number; soldOut?: boolean; imageUrl?: string; packageKind?: string | null; packageUses?: number | null; packageCredit?: string | null; }
+interface Product { freeDrinkQty?: number | null; freeDrinkItemIds?: string | null; staffCommissionStaffIds?: string | null; staffCommissionKind?: string | null; staffCommissionValue?: string | null; deal?: { buy: number; free: number } | null; bundleItemId?: number | null; bundleQty?: number | null; isService?: boolean; salePrice?: string; happyNow?: boolean; offHours?: boolean; recommended?: boolean; id: number; name: string; category: string; department?: string | null; price: string; stock: number; soldOut?: boolean; imageUrl?: string; packageKind?: string | null; packageUses?: number | null; packageCredit?: string | null; }
 // A product's department holds one or more industries as a comma-separated list (e.g. "KTV,Bar").
 const deptList = (d?: string | null): string[] => (d || "").split(",").map((s) => s.trim()).filter(Boolean);
 const deptHas = (d: string | null | undefined, ind: string): boolean => deptList(d).includes(ind);
@@ -547,6 +549,7 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
   const { data: products = [] } = useProducts();
   const { t } = useTranslation();
   const [cart, setCart] = useState<Record<number, number>>({});
+  const [freePicks, setFreePicks] = useState<Record<number, Record<number, number>>>({});
   const [zoomed, setZoomed] = useState<{ src: string; name: string } | null>(null);
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const lines = Object.entries(cart).filter(([, q]) => q > 0);
@@ -557,10 +560,11 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
   const add = (id: number, count = 1) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + count }));
   const sub = (id: number) => setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) - 1) }));
   // A caller that answers with a promise keeps the picked items until the server took them, so a failed send never loses the selection.
+  const freeOptionsOf = (p: Product) => parseFreeDrinkIds(p.freeDrinkItemIds).map((id) => byId.get(id)).filter(Boolean).map((x) => ({ id: x!.id, name: x!.name, stock: x!.stock }));
   const commit = () => {
-    const sent = onCommit(lines.map(([id, q]) => { const p = byId.get(Number(id))!; return { productId: p.id, name: p.name, price: Number(p.salePrice ?? p.price), qty: q }; }));
-    if (sent instanceof Promise) sent.then(() => setCart({}), () => {});
-    else setCart({});
+    const sent = onCommit(lines.map(([id, q]) => { const p = byId.get(Number(id))!; const freeChoices = freeChoicesOf(freePicks[p.id], (p.freeDrinkQty || 0) * q); return { productId: p.id, name: p.name, price: Number(p.salePrice ?? p.price), qty: q, ...(freeChoices.length ? { freeChoices } : {}) }; }));
+    if (sent instanceof Promise) sent.then(() => { setCart({}); setFreePicks({}); }, () => {});
+    else { setCart({}); setFreePicks({}); }
   };
   const [industry, setIndustry] = useState("");
   const [query, setQuery] = useState("");
@@ -627,6 +631,7 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
                   <p className="text-[13px] font-semibold leading-tight line-clamp-2 break-words">{p.recommended && cat !== RECOMMENDED_GROUP ? "⭐ " : ""}{p.name}</p>
                   <p className="text-xs text-amber-300">{rp(Number(p.salePrice ?? p.price))}{p.happyNow && <span className="ml-1 text-[10px] text-pink-300">🍹 {t("pos.happy.now")}{p.deal ? ` ${p.deal.buy}+${p.deal.free}` : ""}</span>}</p>
                   {p.happyNow && p.deal && <p className="mt-0.5 rounded bg-pink-500/20 px-1 py-0.5 text-[10px] font-bold leading-tight text-pink-200">{t("pos.happy.deal", { buy: p.deal.buy, free: p.deal.free, n: p.deal.buy + p.deal.free })}</p>}
+                  {!!p.freeDrinkQty && <p className="mt-0.5 rounded bg-emerald-500/20 px-1 py-0.5 text-[10px] font-bold leading-tight text-emerald-200">{t("vn.free.badge", { n: p.freeDrinkQty })}</p>}
                   <p className="text-[10px] text-white/40">{p.isService ? "🛎️" : p.packageKind === "uses" ? t("pos.pkg.tileUses", { n: p.packageUses || 1 }) : p.packageKind === "credit" ? t("pos.pkg.tileCredit", { n: rp(Number(p.packageCredit)) }) : t("pos.stockCount", { n: p.stock })}</p>
                 </div>
                 {(cart[p.id] || 0) > 0 && <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-amber-400 text-black text-xs font-bold flex items-center justify-center">{cart[p.id]}</span>}
@@ -653,18 +658,21 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
           {lines.map(([id, q]) => {
             const p = byId.get(Number(id))!;
             return (
-              <div key={id} className="flex items-center gap-2 py-1.5">
-                <span className="flex-1 text-sm">{p.name}</span>
-                <button onClick={() => sub(Number(id))} style={{ width: 32, height: 32 }} className="rounded-full bg-white/15 text-white flex items-center justify-center text-xl leading-none font-bold flex-shrink-0">−</button>
-                <span style={{ minWidth: 20 }} className="text-center text-sm font-bold">{q}</span>
-                <button onClick={() => add(Number(id))} style={{ width: 32, height: 32 }} className="rounded-full bg-white/15 text-white flex items-center justify-center text-xl leading-none font-bold flex-shrink-0">+</button>
-                <span className="w-20 text-right text-sm text-amber-300">{rp(Number(p.salePrice ?? p.price) * q)}</span>
+              <div key={id} className="py-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="flex-1 text-sm">{p.name}</span>
+                  <button onClick={() => sub(Number(id))} style={{ width: 32, height: 32 }} className="rounded-full bg-white/15 text-white flex items-center justify-center text-xl leading-none font-bold flex-shrink-0">−</button>
+                  <span style={{ minWidth: 20 }} className="text-center text-sm font-bold">{q}</span>
+                  <button onClick={() => add(Number(id))} style={{ width: 32, height: 32 }} className="rounded-full bg-white/15 text-white flex items-center justify-center text-xl leading-none font-bold flex-shrink-0">+</button>
+                  <span className="w-20 text-right text-sm text-amber-300">{rp(Number(p.salePrice ?? p.price) * q)}</span>
+                </div>
+                {!!p.freeDrinkQty && <FreeDrinkPicker parentName={p.name} allowance={p.freeDrinkQty * q} options={freeOptionsOf(p)} value={freePicks[p.id] || {}} onChange={(next) => setFreePicks((all) => ({ ...all, [p.id]: next }))} />}
               </div>
             );
           })}
           </div>
           <div className="flex justify-between items-center border-t border-white/10 mt-2 pt-2">
-            <button onClick={() => setCart({})} className="text-xs text-red-400 flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> {t("pos.clear")}</button>
+            <button onClick={() => { setCart({}); setFreePicks({}); }} className="text-xs text-red-400 flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> {t("pos.clear")}</button>
             <span className="text-lg font-extrabold text-amber-300">{rp(total)}</span>
           </div>
           <button onClick={commit} disabled={busy} className="w-full py-3 rounded-xl font-bold text-black mt-2 disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{label} · {rp(displayTotal ?? total)}</button>
@@ -1344,7 +1352,8 @@ function QuickSaleTab() {
       // Saved on this device: a receipt is made from the numbers on the screen (the server prices it again when it is sent).
       const cashIn = Number(cashReceived) || 0;
       const order = { id: 0, orderNo: `OFFLINE-${outcome.sale.offlineId.slice(0, 6).toUpperCase()}`, orderMode, subtotal: cartSubtotal, discount, serviceFee: due.serviceFee, tax: due.tax, total: due.total, paymentMethod: pay, paymentReference: paymentReference.trim() || undefined, cashReceived: cashIn, changeGiven: pay === "cash" ? Math.max(0, cashIn - due.total) : 0, paidAt: outcome.sale.at, ...commissionPreview(commission, due.taxable),
-        items: items.map((it: any) => ({ name: it.name, qty: it.qty, price: Number(it.price), lineTotal: Number(it.price) * Number(it.qty) })) };
+        items: items.flatMap((it: any) => [{ name: it.name, qty: it.qty, price: Number(it.price), lineTotal: Number(it.price) * Number(it.qty) },
+          ...((it.freeChoices || []) as any[]).map((c) => ({ name: `${cartItems.find((x: any) => x.id === c.productId)?.name || "Free drink"} (free)`, qty: c.qty, price: 0, lineTotal: 0, isFree: true }))]) };
       return { queued: true, order, receipt: savedReceiptMeta(), message: t("pos.offline.savedToast") };
     },
     onSuccess: async (d) => {

@@ -2676,7 +2676,7 @@ function IndustryPicker({ value, options, onChange, isCompact = false }: { value
 // Package settings of a POS product (server/memberPackages.ts): a normal product (that
 // can or can't be paid with package credit), a visits package or a prepaid credit package.
 const parseIds = (v: any): number[] => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a.map(Number) : []; } catch { return []; } };
-const pkgOf = (p: any) => ({ bundleItemId: p?.bundleItemId || "", bundleQty: p?.bundleQty || "", packageItemIds: parseIds(p?.packageItemIds), packageKind: p?.packageKind || "", packageUses: p?.packageUses || "", packageCredit: p?.packageCredit ? Number(p.packageCredit) : "", packageValidDays: p?.packageValidDays || "", perkPercent: p?.perkPercent ? Number(p.perkPercent) : "", perkDays: p?.perkDays || "", creditOk: p?.creditOk !== false });
+const pkgOf = (p: any) => ({ freeDrinkQty: p?.freeDrinkQty || 0, freeDrinkItemIds: parseIds(p?.freeDrinkItemIds), bundleItemId: p?.bundleItemId || "", bundleQty: p?.bundleQty || "", packageItemIds: parseIds(p?.packageItemIds), packageKind: p?.packageKind || "", packageUses: p?.packageUses || "", packageCredit: p?.packageCredit ? Number(p.packageCredit) : "", packageValidDays: p?.packageValidDays || "", perkPercent: p?.perkPercent ? Number(p.perkPercent) : "", perkDays: p?.perkDays || "", creditOk: p?.creditOk !== false });
 // Short label of a product's package setting (shown next to its name in the lists).
 function pkgTag(p: any, t: (k: string, v?: any) => string) {
   if (p.bundleItemId) return t("admin.ib.together", { n: p.bundleQty || 0 });
@@ -2735,6 +2735,7 @@ function Products() {
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={n.salesCommissionOk !== false} onChange={(e) => setN({ ...n, salesCommissionOk: e.target.checked })} /> {t("admin.prod.salesCommissionOk")} <span className="text-white/40 text-xs">{t("admin.prod.salesCommissionOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={n.referralOk !== false} onChange={(e) => setN({ ...n, referralOk: e.target.checked })} /> {t("admin.prod.referralOk")} <span className="text-white/40 text-xs">{t("admin.prod.referralOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={!!n.claimQr} onChange={(e) => setN({ ...n, claimQr: e.target.checked })} /> 🎟 {t("admin.prod.claimQr")} <span className="text-white/40 text-xs">{t("admin.prod.claimQrHint")}</span></label>
+        <FreeDrinkFields value={n} onChange={setN} />
         <div className="mb-3"><p className="text-xs text-white/50 mb-1">{t("admin.prod.photo")}</p><ImageUpload value={n.imageUrl} onChange={(v) => setN({ ...n, imageUrl: v })} label={t("admin.c.uploadPhoto")} /></div>
         <button onClick={() => create.mutate()} disabled={!n.name.trim() || create.isPending} className={btn + " disabled:opacity-50"}><Plus className="w-4 h-4" /> {t("admin.c.add")}</button>
         </> : <>
@@ -2901,6 +2902,46 @@ function ProductTableRow({ p, industryOptions }: { p: any; industryOptions: stri
   );
 }
 
+// Free drinks with this item: how many per unit, and which drinks guests may
+// choose from (mixing allowed). E.g. a hard-liquor bottle → 4 soft drinks.
+function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v: any) => void; selfId?: number }) {
+  const { t } = useTranslation();
+  const { data: products = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/pos/products"], queryFn: () => apiRequest("GET", "/api/reborn/pos/products").then((r) => r.json()) });
+  const [query, setQuery] = useState("");
+  const picked: number[] = Array.isArray(value.freeDrinkItemIds) ? value.freeDrinkItemIds : parseIds(value.freeDrinkItemIds);
+  const qty = Number(value.freeDrinkQty) || 0;
+  const toggle = (id: number) => onChange({ ...value, freeDrinkItemIds: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
+  const choices = products.filter((x) => x.id !== selfId && !x.packageKind && !x.isService && !x.bundleItemId);
+  const shown = choices.filter((x) => picked.includes(x.id) || matchesSearch(`${x.name} ${x.category || ""}`, query));
+  return (
+    <div className="mb-2 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-sm">🎁 {t("admin.free.title")}</span>
+        <label className="text-xs text-white/50">{t("admin.free.qty")}
+          <input type="number" inputMode="numeric" min={0} max={50} value={qty || ""} placeholder="0" onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => onChange({ ...value, freeDrinkQty: Math.min(50, Math.max(0, Number(e.target.value) || 0)) })} className={inp + " ml-1 w-20"} />
+        </label>
+      </div>
+      {qty > 0 && (
+        <>
+          <p className="mt-2 text-xs text-white/60">{t("admin.free.chooseFrom")}</p>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} className={inp + " mt-1 w-full"} />
+          <div className="mt-1.5 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
+            {shown.map((x) => (
+              <button type="button" key={x.id} onClick={() => toggle(x.id)} aria-pressed={picked.includes(x.id)}
+                className={`min-h-[36px] rounded-full px-3 text-xs ${picked.includes(x.id) ? "bg-emerald-400 font-bold text-black" : "bg-white/5 text-white/70"}`}>
+                {picked.includes(x.id) ? "✓ " : ""}{x.name}
+              </button>
+            ))}
+          </div>
+          {picked.length === 0 && <p className="mt-1 text-[11px] font-semibold text-red-300">{t("admin.free.nonePicked")}</p>}
+        </>
+      )}
+      <p className="mt-1.5 text-[11px] text-white/40">{t("admin.free.hint")}</p>
+    </div>
+  );
+}
+
 // What an inventory item may be sold as: ⭐ recommended, and whether member package credit can pay for it.
 function SellOptions({ value, onChange }: { value: any; onChange: (v: any) => void }) {
   const { t } = useTranslation();
@@ -2956,7 +2997,7 @@ function ProductRow({ p, inventory = false }: { p: any; inventory?: boolean }) {
         <div className="flex items-start gap-3">
           <ProductPicture id={p.id} name={p.name} imageUrl={p.imageUrl} sizeClass="w-14 h-14" roundedClass="rounded-xl" />
           <div className="flex-1 min-w-0">
-            <p className="font-semibold break-words leading-snug">{p.name} {!p.active && <span className="text-xs text-red-400">{t("admin.prod.hiddenTag")}</span>} {p.posVisible === false && <span className="text-xs text-amber-400">{t("admin.prod.notInPosTag")}</span>} {pkgTag(p, t) && <span className="text-xs text-sky-300">{pkgTag(p, t)}</span>}</p>
+            <p className="font-semibold break-words leading-snug">{p.name} {!p.active && <span className="text-xs text-red-400">{t("admin.prod.hiddenTag")}</span>} {p.posVisible === false && <span className="text-xs text-amber-400">{t("admin.prod.notInPosTag")}</span>} {pkgTag(p, t) && <span className="text-xs text-sky-300">{pkgTag(p, t)}</span>} {p.freeDrinkQty > 0 && <span className="text-xs text-emerald-300">🎁 +{p.freeDrinkQty}</span>}</p>
             <p className="text-xs text-white/50 break-words">{p.category}{p.department ? ` · ${deptLabel(p.department)}` : ""} · {moneySymbol()} {Number(p.price).toLocaleString()} · {t("admin.prod.stockN", { n: p.stock })}</p>
             {p.supplierName && <p className="mt-1 text-[11px] text-white/40 break-words">{t("admin.prod.supplierLbl")} {p.supplierName}{p.supplierPhone ? ` · ${p.supplierPhone}` : ""}</p>}
           </div>
@@ -2990,6 +3031,7 @@ function ProductRow({ p, inventory = false }: { p: any; inventory?: boolean }) {
           <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={f.salesCommissionOk !== false} onChange={(e) => setF({ ...f, salesCommissionOk: e.target.checked })} /> {t("admin.prod.salesCommissionOk")} <span className="text-white/40 text-xs">{t("admin.prod.salesCommissionOkHint")}</span></label>
           <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={f.referralOk !== false} onChange={(e) => setF({ ...f, referralOk: e.target.checked })} /> {t("admin.prod.referralOk")} <span className="text-white/40 text-xs">{t("admin.prod.referralOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={!!f.claimQr} onChange={(e) => setF({ ...f, claimQr: e.target.checked })} /> 🎟 {t("admin.prod.claimQr")} <span className="text-white/40 text-xs">{t("admin.prod.claimQrHint")}</span></label>
+          {!p.packageKind && <FreeDrinkFields value={f} onChange={setF} selfId={p.id} />}
           {inventory && !p.packageKind && !p.bundleItemId && <SellOptions value={f} onChange={setF} />}
           <div className="mb-2 grid grid-cols-1 sm:grid-cols-2 gap-2"><input value={f.supplierName} onChange={(e)=>setF({...f,supplierName:e.target.value})} placeholder={t("admin.prod.supName")} className={inp}/><input value={f.supplierPhone} onChange={(e)=>setF({...f,supplierPhone:e.target.value})} placeholder={t("admin.prod.supPhone")} className={inp}/><input value={f.supplierAddress} onChange={(e)=>setF({...f,supplierAddress:e.target.value})} placeholder={t("admin.prod.supAddr")} className={inp+" sm:col-span-2"}/></div>
           <div className="mb-2"><p className="text-xs text-white/50 mb-1">{t("admin.prod.photo")}</p><ImageUpload value={f.imageUrl} onChange={(v) => setF({ ...f, imageUrl: v })} label={t("admin.c.uploadPhoto")} /></div>

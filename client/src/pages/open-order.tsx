@@ -7,8 +7,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
 import { money } from "@/lib/money";
 import { rememberOpenOrder } from "@/lib/open-orders";
+import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
 
-interface Product { id: number; name: string; category: string; price: string; imageUrl?: string; recommended?: boolean; packageKind?: string | null }
+interface Product { id: number; name: string; category: string; price: string; imageUrl?: string; recommended?: boolean; packageKind?: string | null; freeDrinkQty?: number; freeDrinkItems?: Array<{ id: number; name: string; stock?: number }> }
 const RECOMMENDED = "__recommended__";
 const BENEFITS = ["points", "discount", "daily", "songs", "pet", "referral"] as const;
 
@@ -20,6 +21,7 @@ export default function OpenOrder() {
   const table = params.get("table") || "";
   const k = params.get("k") || "";
   const [cart, setCart] = useState<Record<number, number>>({});
+  const [freePicks, setFreePicks] = useState<Record<number, Record<number, number>>>({});
   const [sent, setSent] = useState<{ orderNo: string } | null>(null);
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState("");
@@ -54,8 +56,8 @@ export default function OpenOrder() {
   const sub = (id: number) => setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) - 1) }));
 
   const place = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/open/order", { table, k, items: lines.map(([id, q]) => ({ productId: Number(id), qty: q })) }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
-    onSuccess: (d: any) => { rememberOpenOrder({ orderNo: d.orderNo, token: d.token }); setCart({}); setSent({ orderNo: d.orderNo }); },
+    mutationFn: () => apiRequest("POST", "/api/open/order", { table, k, items: lines.map(([id, q]) => { const freeChoices = freeChoicesOf(freePicks[Number(id)], (byId.get(Number(id))?.freeDrinkQty || 0) * q); return { productId: Number(id), qty: q, ...(freeChoices.length ? { freeChoices } : {}) }; }) }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: (d: any) => { rememberOpenOrder({ orderNo: d.orderNo, token: d.token }); setCart({}); setFreePicks({}); setSent({ orderNo: d.orderNo }); },
     onError: (e: any) => toast({ title: t("vn.common.failed"), description: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
   });
   const go = (tab: "login" | "register") => { window.location.href = `/login?tab=${tab}&next=${encodeURIComponent("/")}`; };
@@ -120,7 +122,7 @@ export default function OpenOrder() {
               {items.map((p) => (
                 <div key={p.id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
                   {p.imageUrl ? <img src={p.imageUrl} alt="" width={48} height={48} loading="lazy" className="h-12 w-12 rounded-xl object-cover" /> : <span aria-hidden className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/10 text-lg">🍸</span>}
-                  <div className="min-w-0 flex-1"><p className="truncate font-semibold">{p.name}</p><p className="text-sm text-amber-300">{money(Number(p.price))}</p></div>
+                  <div className="min-w-0 flex-1"><p className="truncate font-semibold">{p.name}</p><p className="text-sm text-amber-300">{money(Number(p.price))}</p>{!!p.freeDrinkQty && <p className="mt-0.5 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">{t("vn.free.badge", { n: p.freeDrinkQty })}</p>}</div>
                   {(cart[p.id] || 0) > 0 ? (
                     <div className="flex flex-shrink-0 items-center gap-2">
                       <button type="button" onClick={() => sub(p.id)} aria-label={t("vn.order.decrease")} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15"><Minus className="h-5 w-5" /></button>
@@ -146,7 +148,12 @@ export default function OpenOrder() {
         <div className="fixed inset-x-0 bottom-0 z-30 p-3">
           <div className="mx-auto max-w-2xl rounded-2xl border border-amber-400/30 bg-[#160f2a] p-3 shadow-2xl">
             <div className="mb-2 flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-amber-300" /><span className="text-sm font-bold">{t("vn.order.itemsN", { n: lines.reduce((s, [, q]) => s + q, 0) })}</span><span className="ml-auto font-extrabold text-amber-300">{money(total)}</span></div>
-            <button type="button" onClick={() => place.mutate()} disabled={place.isPending} className="min-h-12 w-full rounded-xl py-3 font-bold text-black disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{t("vn.order.sendToTable")}</button>
+            <div className="max-h-64 overflow-y-auto">
+              {lines.map(([id, q]) => { const p = byId.get(Number(id)); return p?.freeDrinkQty ? (
+                <FreeDrinkPicker key={id} parentName={p.name} allowance={p.freeDrinkQty * q} options={p.freeDrinkItems || []} value={freePicks[p.id] || {}} onChange={(next) => setFreePicks((all) => ({ ...all, [p.id]: next }))} />
+              ) : null; })}
+            </div>
+            <button type="button" onClick={() => place.mutate()} disabled={place.isPending} className="mt-2 min-h-12 w-full rounded-xl py-3 font-bold text-black disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{t("vn.order.sendToTable")}</button>
           </div>
         </div>
       )}

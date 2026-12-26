@@ -1003,6 +1003,8 @@ export const posProducts = pgTable("pos_products", {
   referralOk: boolean("referral_ok").default(true).notNull(),   // false = a referrer never earns commission on this item
   salesCommissionOk: boolean("sales_commission_ok").default(true).notNull(),   // false = the daily tier commission of the salesperson is not paid on this item
   happyBuyQty: integer("happy_buy_qty").default(0).notNull(),   // "buy X get Y free" inside the window; 0 = no deal
+  freeDrinkQty: integer("free_drink_qty").default(0).notNull(), // free drinks one unit gives (e.g. a bottle → 4 soft drinks); 0 = none. Scales with qty ordered
+  freeDrinkItemIds: text("free_drink_item_ids"),                // JSON array of product ids the guest may choose those free drinks from (mixing allowed)
   happyFreeQty: integer("happy_free_qty").default(0).notNull(),
   isService: boolean("is_service").default(false).notNull(),     // a service (corkage, room fee): no stock, no cost, never sold out, not in Inventory    // only sold (shown to order) inside the window
   unitsPerPack: integer("units_per_pack"),                    // sold by the pack too: how many units in one pack (24 cans)
@@ -1307,6 +1309,8 @@ export const posTicketItems = pgTable("pos_ticket_items", {
   readyByName: varchar("ready_by_name"),   // who tapped Ready (kitchen / bar)
   readyAt: timestamp("ready_at"),
   servedByName: varchar("served_by_name"), // who collected / served it
+  isFree: boolean("is_free").default(false).notNull(),          // a free drink that came with another item (price 0, stock still deducted)
+  freeParentProductId: integer("free_parent_product_id"),       // the product whose free-drink allowance this line came from
 });
 
 // BridgeX POS payments — one row per tender (supports split & partial payments and refunds)

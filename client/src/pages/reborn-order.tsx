@@ -9,12 +9,13 @@ import { useTranslation, localeTag } from "@/lib/i18n";
 import { Plus, Minus, ShoppingCart, Utensils, Clock, Search, X } from "lucide-react";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { money } from "@/lib/money";
+import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
 
 const RECOMMENDED_GROUP = "__recommended__";
 const PACKAGES_GROUP = "__packages__";
 const HAPPY_GROUP = "__happy__";
 const PRODUCTS_REFRESH_MS = 60_000; // a happy hour starting or ending shows up without leaving the page
-interface Product { id: number; name: string; category: string; price: string; stock: number; imageUrl?: string; soldOut?: boolean; recommended?: boolean; packageKind?: string | null; packageUses?: number | null; packageCredit?: string | null; packageValidDays?: number | null; packageItems?: string[]; }
+interface Product { id: number; name: string; category: string; price: string; stock: number; imageUrl?: string; soldOut?: boolean; recommended?: boolean; packageKind?: string | null; packageUses?: number | null; packageCredit?: string | null; packageValidDays?: number | null; packageItems?: string[]; freeDrinkQty?: number; freeDrinkItems?: Array<{ id: number; name: string; stock?: number }>; }
 
 const rp = (n: any) => money(n);
 
@@ -22,6 +23,7 @@ export default function RebornOrder() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [cart, setCart] = useState<Record<number, number>>({});
+  const [freePicks, setFreePicks] = useState<Record<number, Record<number, number>>>({});
   const [table, setTable] = useState("");
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState("");
@@ -78,12 +80,12 @@ export default function RebornOrder() {
   const place = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reborn/shop/order", {
       tableNumber: table,
-      items: lines.map(([id, q]) => ({ productId: Number(id), qty: q })),
+      items: lines.map(([id, q]) => { const freeChoices = freeChoicesOf(freePicks[Number(id)], (byId.get(Number(id))?.freeDrinkQty || 0) * q); return { productId: Number(id), qty: q, ...(freeChoices.length ? { freeChoices } : {}) }; }),
     }).then((r) => r.json().then((d) => ({ ok: r.ok, d }))),
     onSuccess: ({ ok, d }) => {
       if (!ok) { toast({ title: t("vn.order.couldntOrder"), description: d.message, variant: "destructive" }); return; }
       toast({ title: t("vn.order.sentToast"), description: d.message });
-      setCart({});
+      setCart({}); setFreePicks({});
       qc.invalidateQueries({ queryKey: ["/api/reborn/shop/my-orders"] });
       qc.invalidateQueries({ queryKey: ["/api/reborn/shop/products"] });
     },
@@ -158,6 +160,7 @@ export default function RebornOrder() {
                   {p.packageKind && <p className="text-[11px] text-white/50 line-clamp-2">{p.packageKind === "uses" ? t("vn.order.pkgUses", { n: p.packageUses || 1, items: (p.packageItems || []).join(", ") || t("vn.order.pkgAnyItem") }) : t("vn.order.pkgCredit", { v: rp(Number(p.packageCredit || 0)) })}{p.packageValidDays ? ` · ${t("vn.order.pkgDays", { n: p.packageValidDays })}` : ""}</p>}
                   <p className="text-sm text-amber-300">{rp(Number(p.price))}{(p as any).happyNow && <span className="ml-1 text-[11px] text-pink-300">🍹 {t("vn.happy.now")}{(p as any).deal ? ` ${(p as any).deal.buy}+${(p as any).deal.free}` : ""}</span>}{p.soldOut && <span className="text-red-400 ml-2">{t("vn.order.soldOut")}</span>}</p>
                   {dealOf(p) && !p.soldOut && <p className="mt-0.5 inline-block rounded bg-pink-500/20 px-1.5 py-0.5 text-[11px] font-bold text-pink-200">{t("vn.happy.deal", { buy: dealOf(p)!.buy, free: dealOf(p)!.free, n: dealOf(p)!.buy + dealOf(p)!.free })}</p>}
+                  {!!p.freeDrinkQty && !p.soldOut && <p className="mt-0.5 ml-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">{t("vn.free.badge", { n: p.freeDrinkQty })}</p>}
                 </div>
                 {p.soldOut ? null : (cart[p.id] || 0) > 0 ? (
                   <div className="flex items-center gap-2 flex-shrink-0">
@@ -192,6 +195,11 @@ export default function RebornOrder() {
               <ShoppingCart className="w-4 h-4 text-amber-300" />
               <span className="text-sm font-bold">{t("vn.order.itemsN", { n: lines.reduce((s, [, q]) => s + q, 0) })}</span>
               <span className="ml-auto font-extrabold text-amber-300">{rp(total)}</span>
+            </div>
+            <div className="max-h-64 overflow-y-auto">
+              {lines.map(([id, q]) => { const p = byId.get(Number(id)); return p?.freeDrinkQty ? (
+                <FreeDrinkPicker key={id} parentName={p.name} allowance={p.freeDrinkQty * q} options={p.freeDrinkItems || []} value={freePicks[p.id] || {}} onChange={(next) => setFreePicks((all) => ({ ...all, [p.id]: next }))} />
+              ) : null; })}
             </div>
             <input value={table} onChange={(e) => setTable(e.target.value)} placeholder={t("vn.order.tablePh")}
               className="w-full px-3 py-2.5 rounded-xl bg-black/30 border border-white/10 text-white mb-2 text-sm" />
