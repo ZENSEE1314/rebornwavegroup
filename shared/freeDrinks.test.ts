@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds } from "./freeDrinks";
+import { cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds, withFreeIdsPicked } from "./freeDrinks";
 
 describe("free drinks with a bottle", () => {
   test("allowance scales with bottles ordered", () => {
@@ -18,6 +18,27 @@ describe("free drinks with a bottle", () => {
     expect(r.error).toBeUndefined();
     expect(r.total).toBe(4);
     expect(r.choices).toEqual([{ productId: 10, qty: 3 }, { productId: 11, qty: 1 }]);
+  });
+
+  test("any split mixes: 1 + 2 + 1 across three drinks", () => {
+    const r = cleanFreeChoices(
+      [{ productId: 10, qty: 1 }, { productId: 11, qty: 2 }, { productId: 12, qty: 1 }],
+      [10, 11, 12],
+      4,
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.total).toBe(4);
+    expect(r.choices).toEqual([
+      { productId: 10, qty: 1 },
+      { productId: 11, qty: 2 },
+      { productId: 12, qty: 1 },
+    ]);
+  });
+
+  test("select all adds every id once, keeping what was already picked", () => {
+    expect(withFreeIdsPicked([11], [10, 11, 12])).toEqual([11, 10, 12]);
+    expect(withFreeIdsPicked([], [10, 10, 0, -1])).toEqual([10]);
+    expect(withFreeIdsPicked([10, 11], [])).toEqual([10, 11]);
   });
 
   test("fewer or none is fine", () => {
