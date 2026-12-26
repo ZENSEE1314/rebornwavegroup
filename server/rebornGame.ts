@@ -66,6 +66,7 @@ import { SONG_LANGS } from "../shared/songFilter";
 import { isSameSong } from "../shared/sameSong";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
+import { hardLiquorReport } from "@shared/hardLiquor";
 import { cleanRate } from "@shared/taxFees";
 import { DEFAULT_PAY_DAYS, MAX_PAY_DAYS, MIN_PAY_DAYS, cleanNoLeaveMonths, leaveSummary, unpaidDeduction } from "@shared/payrollLeave";
 import { fifoSaleCosts, loadFifo, registerStockLayers } from "./stockLayers";
@@ -8503,6 +8504,33 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const booked = await db.select(LEDGER_LIGHT).from(ledgerEntries).where(and(bookedIn, sql`${ledgerEntries.refType} IS DISTINCT FROM 'pos_closing'`));
     const expenses = runningExpenses(booked, await reportUploads(cid), await payrollCommissions(cid));
     res.json({ ...itemProfitReport(lines), wastage: wastageReport(wasteLines), stockBought, deductions, expenses });
+  }));
+
+  // Hard liquor sold in total (Reports › Food & drinks card): spirits units + revenue by item, all time / this month / today.
+  // Paid bills only, rejected/lost/cancelled lines left out, services and packages left out; a bundle counts its base item's units.
+  app.get("/api/reborn/admin/accounting/hard-liquor", requireAdmin(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const sold = await db.select({
+      productId: posTicketItems.productId, name: posTicketItems.name, qty: posTicketItems.qty, lineTotal: posTicketItems.lineTotal, paidAt: posTickets.paidAt,
+      category: posProducts.category, isService: posProducts.isService, packageKind: posProducts.packageKind,
+      bundleItemId: posProducts.bundleItemId, bundleQty: posProducts.bundleQty,
+    }).from(posTicketItems)
+      .innerJoin(posTickets, eq(posTicketItems.orderId, posTickets.id))
+      .leftJoin(posProducts, eq(posTicketItems.productId, posProducts.id))
+      .where(and(eq(posTickets.companyId, cid), eq(posTickets.status, "paid"), notInArray(posTicketItems.status, OFF_THE_BILL)));
+    const baseIds = Array.from(new Set(sold.map((row) => row.bundleItemId).filter((id): id is number => !!id)));
+    const bases = baseIds.length ? await db.select({ id: posProducts.id, name: posProducts.name, category: posProducts.category }).from(posProducts).where(inArray(posProducts.id, baseIds)) : [];
+    const baseOf = new Map(bases.map((base) => [base.id, base]));
+    const venueDayOf = (paidAt: Date | null) => new Date((paidAt?.getTime() ?? 0) - 3_600_000).toISOString().slice(0, 10);
+    const lines = sold.filter((row) => !row.isService && !row.packageKind).map((row) => {
+      const base = row.bundleItemId ? baseOf.get(row.bundleItemId) : undefined;
+      return {
+        name: base?.name ?? row.name, category: base?.category ?? row.category,
+        qty: (Number(row.qty) || 0) * (base ? Math.max(1, Number(row.bundleQty) || 1) : 1),
+        revenue: Number(row.lineTotal) || 0, day: venueDayOf(row.paidAt),
+      };
+    });
+    res.json(hardLiquorReport(lines, venueDayOf(new Date())));
   }));
 
   // The lines behind one number of a report, each with where it came from: the POS bill, the expense upload (who, when, receipt), the stock delivery or the payroll entry.
