@@ -15,7 +15,7 @@ const PHOTO_QUALITY = 0.85;
 const FIELD = "w-full rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-sm text-white outline-none focus:border-amber-300";
 const LABEL = "block text-[10px] text-white/50";
 
-interface SavedItem { name: string; qty: number; unitCost: number | null }
+interface SavedItem { name: string; qty: number; unitsInOne?: number; unitCost: number | null } // as keyed in: qty boxes of unitsInOne, unitCost the price of one box
 interface Receipt { supplier: string; invoiceNo: string; items: SavedItem[] }
 // `unitsInOne`: how many single units one of `qty` holds (24 for a box); the price is then the price of one box.
 interface Row { name: string; qty: string; unitsInOne: string; unitCost: string; savedCost: string }
@@ -24,7 +24,7 @@ interface Props { id: number; amount: number; hasPhoto: boolean; onSaved: () => 
 
 const toRow = (item: SavedItem): Row => {
   const cost = item.unitCost === null ? "" : String(item.unitCost);
-  return { name: item.name, qty: String(item.qty), unitsInOne: "1", unitCost: cost, savedCost: cost };
+  return { name: item.name, qty: String(item.qty), unitsInOne: String(Math.max(1, item.unitsInOne || 1)), unitCost: cost, savedCost: cost };
 };
 
 const inUnits = (row: Row) => toUnits(Number(row.qty) || 0, Number(row.unitsInOne) || 1, Number(row.unitCost) || undefined);
@@ -57,8 +57,10 @@ function ReceiptForm({ id, amount, hasPhoto, onSaved, onCancel, receipt, label }
   const save = useMutation({
     mutationFn: () => apiRequest("POST", `${RECEIPTS}/${id}/edit`, {
       supplier, invoiceNo, amount: Number(total), photoUrl: photoUrl || undefined,
-      // A price is sent only when it was changed, so an untouched delivery keeps exactly what it cost.
-      items: filled.map((row) => ({ name: row.name.trim(), qty: inUnits(row).qty, isInUnits: isBoxed(row), unitCost: isBoxed(row) || row.unitCost !== row.savedCost ? inUnits(row).unitCost : undefined })),
+      // Sent as keyed in (boxes, units in one, price of one box); the server works out units for stock and keeps the
+      // box split, so reopening Edit shows 14 / 24 / 480,000 again. A price is sent only when boxed or changed, so
+      // an untouched delivery keeps exactly what it cost.
+      items: filled.map((row) => ({ name: row.name.trim(), qty: Number(row.qty) || 0, unitsInOne: Math.max(1, Number(row.unitsInOne) || 1), unitCost: isBoxed(row) || row.unitCost !== row.savedCost ? Number(row.unitCost) || undefined : undefined })),
     }).then((r) => r.json()),
     onSuccess: (d: { message: string }) => { toast({ title: d.message }); onSaved(); },
     onError: (e: Error) => { toast({ title: t("admin.c.failed"), description: e.message.replace(/^\d{3}:\s*/, ""), variant: "destructive" }); },
@@ -74,9 +76,9 @@ function ReceiptForm({ id, amount, hasPhoto, onSaved, onCancel, receipt, label }
       {rows.map((row, index) => (
         <div key={index} className="flex flex-wrap items-end gap-1.5 border-b border-white/5 pb-1.5">
           <label className={LABEL + " min-w-[12rem] flex-1"}>{t("ex.pay.itemName")}<input list={ITEM_NAMES_ID} value={row.name} onChange={(e) => setRow(index, { name: e.target.value })} className={FIELD} /></label>
-          <label className={LABEL + " w-20"}>{t("ex.pay.qty")}<input type="number" inputMode="numeric" min={1} value={row.qty} onChange={(e) => setRow(index, { qty: e.target.value })} className={FIELD} /></label>
+          <label className={LABEL + " w-20"}>{t(isBoxed(row) ? "ar.items.qtyBoxes" : "ex.pay.qty")}<input type="number" inputMode="numeric" min={1} value={row.qty} onChange={(e) => setRow(index, { qty: e.target.value })} className={FIELD} /></label>
           <label className={LABEL + " w-24"}>{t("ar.items.unitsInOne")}<input type="number" inputMode="numeric" min={1} value={row.unitsInOne} onChange={(e) => setRow(index, { unitsInOne: e.target.value })} className={FIELD} /></label>
-          <label className={LABEL + " w-32"}>{t("ar.items.each")}<input type="number" inputMode="decimal" min={0} value={row.unitCost} onChange={(e) => setRow(index, { unitCost: e.target.value })} className={FIELD} /></label>
+          <label className={LABEL + " w-32"}>{t(isBoxed(row) ? "ar.items.eachBox" : "ar.items.each")}<input type="number" inputMode="decimal" min={0} value={row.unitCost} onChange={(e) => setRow(index, { unitCost: e.target.value })} className={FIELD} /></label>
           <span className="w-28 pb-2 text-right text-xs tabular-nums text-amber-200">{money((Number(row.qty) || 0) * (Number(row.unitCost) || 0))}</span>
           <button type="button" aria-label={t("ex.pay.removeItem")} onClick={() => setRows(rows.filter((_, i) => i !== index))} className="min-h-[40px] rounded-lg bg-white/10 px-3 text-red-200">✕</button>
           {isBoxed(row) && <p className="w-full text-[11px] font-bold text-emerald-300">{t("ar.items.units", { units: inUnits(row).qty, price: money(inUnits(row).unitCost ?? 0) })}</p>}

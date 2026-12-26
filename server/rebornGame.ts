@@ -59,7 +59,7 @@ import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
 import { shareOut } from "../shared/billShares";
-import { toUnits, unitsOfPack } from "../shared/boxUnits";
+import { toUnits, unitsOfPack, enteredFromUnits, boxSuffix, parseBoxSuffix } from "../shared/boxUnits";
 import { toBoxGender } from "../shared/singerGender";
 import { SONG_LANGS } from "../shared/songFilter";
 import { isSameSong } from "../shared/sameSong";
@@ -7871,18 +7871,27 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   const PAYABLE_MAX_LINES = 100;
   const PAYABLE_MAX_UNITS = 100000;
   const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/;
-  type ReceiptLines = Map<string, { name: string; qty: number; unitCost?: number; isInUnits?: boolean }>; // unitCost: only when the price of one was corrected; isInUnits: the quantity was already worked out from boxes
+  // qty/unitCost are single units (what stock and costing use); boxes/unitsInOne keep the line as keyed in ("14 boxes of 24 at 480,000 a box")
+  // so the edit box shows it that way again instead of flattened to 336 × 1 × 20,000.
+  type ReceiptLines = Map<string, { name: string; qty: number; unitCost?: number; isInUnits?: boolean; boxes?: number; unitsInOne?: number }>;
   const readReceiptLines = (req: Request, raw: unknown[]): { lines: ReceiptLines } | { error: string } => {
     const lines: ReceiptLines = new Map();
     for (const item of raw.slice(0, PAYABLE_MAX_LINES) as any[]) {
       const name = String(item?.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
-      const qty = Math.floor(Number(item?.qty));
+      const enteredQty = Math.floor(Number(item?.qty));
       if (!name) continue;
-      if (!(qty >= 1 && qty <= PAYABLE_MAX_UNITS)) return { error: tr(req, { en: "Every line needs a quantity of 1 or more", zh: "每一行的数量至少为 1", id: "Setiap baris perlu jumlah minimal 1" }) };
+      if (!(enteredQty >= 1 && enteredQty <= PAYABLE_MAX_UNITS)) return { error: tr(req, { en: "Every line needs a quantity of 1 or more", zh: "每一行的数量至少为 1", id: "Setiap baris perlu jumlah minimal 1" }) };
       const key = name.toLowerCase();
       const price = Number(item?.unitCost);
-      const unitCost = Number.isFinite(price) && price > 0 && price <= MAX_EXPENSE_AMOUNT ? price : lines.get(key)?.unitCost;
-      lines.set(key, { name, qty: (lines.get(key)?.qty || 0) + qty, ...(unitCost ? { unitCost } : {}), isInUnits: item?.isInUnits === true });
+      const enteredPrice = Number.isFinite(price) && price > 0 && price <= MAX_EXPENSE_AMOUNT ? price : undefined;
+      // Keyed in by the box: qty is boxes and the price is a box; stock still moves in single units at the price of one.
+      const unitsInOne = item?.isInUnits === true ? 1 : Math.max(1, Math.min(1000, Math.floor(Number(item?.unitsInOne)) || 1));
+      const inUnits = unitsInOne > 1 ? toUnits(enteredQty, unitsInOne, enteredPrice) : { qty: enteredQty, unitCost: enteredPrice };
+      if (inUnits.qty > PAYABLE_MAX_UNITS) return { error: tr(req, { en: "Every line needs a quantity of 1 or more", zh: "每一行的数量至少为 1", id: "Setiap baris perlu jumlah minimal 1" }) };
+      const unitCost = inUnits.unitCost ?? lines.get(key)?.unitCost;
+      const before = lines.get(key);
+      const boxes = unitsInOne > 1 && (!before || before.unitsInOne === unitsInOne) ? (before?.boxes || 0) + enteredQty : undefined;
+      lines.set(key, { name, qty: (before?.qty || 0) + inUnits.qty, ...(unitCost ? { unitCost } : {}), isInUnits: item?.isInUnits === true || unitsInOne > 1, ...(boxes ? { boxes, unitsInOne } : {}) });
     }
     if (!lines.size) return { error: tr(req, { en: "A stock bill needs at least one item", zh: "进货账单至少需要一个品项", id: "Tagihan stok butuh minimal satu item" }) };
     return { lines };
@@ -7904,7 +7913,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       const moved = single ? { ...line, name: single.name, ...(line.isInUnits ? {} : toUnits(line.qty, units, line.unitCost)) } : line;
       const target = single ? single.name.trim().toLowerCase() : key;
       const already = result.get(target);
-      result.set(target, already ? { ...moved, qty: already.qty + moved.qty, unitCost: moved.unitCost ?? already.unitCost } : moved);
+      result.set(target, already ? { ...moved, qty: already.qty + moved.qty, unitCost: moved.unitCost ?? already.unitCost, ...(already.unitsInOne && already.unitsInOne === moved.unitsInOne ? { boxes: (already.boxes || 0) + (moved.boxes || 0), unitsInOne: already.unitsInOne } : { boxes: undefined, unitsInOne: undefined }) } : moved);
     }
     return result;
   };
@@ -7943,7 +7952,9 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       const old = oldMoves.find((move: any) => move.productId === product!.id);
       const unitCost = line.unitCost ? String(line.unitCost) : old?.unitCost ?? null;
       if (line.unitCost && hasMoves && Number((product as any).cost ?? 0) === Number(old?.unitCost ?? 0)) await tx.update(posProducts).set({ cost: String(line.unitCost) }).where(eq(posProducts.id, product.id));
-      if (hasMoves) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta: line.qty, reason: "stock_in", supplier: p.supplier || null, unitCost, note: newHead.slice(0, 200), userId: p.userId, createdAt: (old ?? oldMoves[0]).createdAt });
+      const oldSplit = old && old.delta === line.qty ? parseBoxSuffix(old.note) : null;
+      const split = line.boxes && line.unitsInOne ? boxSuffix(line.boxes, line.unitsInOne) : oldSplit ? boxSuffix(oldSplit.boxes, oldSplit.unitsInOne) : "";
+      if (hasMoves) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta: line.qty, reason: "stock_in", supplier: p.supplier || null, unitCost, note: `${newHead}${split}`.slice(0, 200), userId: p.userId, createdAt: (old ?? oldMoves[0]).createdAt });
       else if (delta !== 0) await tx.insert(stockMovements).values({ companyId: p.cid, productId: product.id, delta, reason: "adjustment", note: p.label.slice(0, 200), userId: p.userId });
       saved.push({ name: product.name, qty: line.qty });
     }
@@ -8148,11 +8159,16 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const row = await loadReceiptLine(req, res); if (!row) return;
     const cid = await rebornCompanyId(req);
     const head = splitPaidSuffix(row.note).body.split(": ")[0];
-    const moves = head && (await receiptsHeaded(db, head)) <= 1 ? await db.select({ name: posProducts.name, qty: stockMovements.delta, unitCost: stockMovements.unitCost }).from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
+    const moves = head && (await receiptsHeaded(db, head)) <= 1 ? await db.select({ name: posProducts.name, qty: stockMovements.delta, unitCost: stockMovements.unitCost, note: stockMovements.note, unitsPerPack: posProducts.unitsPerPack, packPrice: posProducts.packPrice }).from(stockMovements).innerJoin(posProducts, eq(posProducts.id, stockMovements.productId))
       .where(and(eq(posProducts.companyId, cid), eq(stockMovements.reason, "stock_in"), movesOfReceipt(head))).orderBy(stockMovements.id) : [];
-    const items = new Map<string, { name: string; qty: number; unitCost: number | null }>();
-    for (const move of moves) items.set(move.name, { name: move.name, qty: (items.get(move.name)?.qty || 0) + move.qty, unitCost: move.unitCost === null ? null : Number(move.unitCost) });
-    res.set("Cache-Control", "no-store").json({ ...parseReceiptHead(row.note), items: moves.length ? Array.from(items.values()) : payableItemsOf({ kind: "stock", note: row.note }, null).map((line) => ({ name: line.name, qty: line.qty, unitCost: null })) });
+    // Back as keyed in: 14 boxes of 24 at 480,000 a box, not flattened to 336 × 1 × 20,000 (stock/costing still use units).
+    const items = new Map<string, { name: string; units: number; unitCost: number | null; note: string | null; unitsPerPack: number | null; packPrice: number | null }>();
+    for (const move of moves) {
+      const before = items.get(move.name);
+      items.set(move.name, { name: move.name, units: (before?.units || 0) + move.qty, unitCost: move.unitCost === null ? before?.unitCost ?? null : Number(move.unitCost), note: before?.note && parseBoxSuffix(before.note) ? before.note : move.note, unitsPerPack: move.unitsPerPack, packPrice: move.packPrice === null ? null : Number(move.packPrice) });
+    }
+    const entered = Array.from(items.values()).map((item) => ({ name: item.name, ...enteredFromUnits(item) }));
+    res.set("Cache-Control", "no-store").json({ ...parseReceiptHead(row.note), items: moves.length ? entered : payableItemsOf({ kind: "stock", note: row.note }, null).map((line) => ({ name: line.name, qty: line.qty, unitsInOne: 1, unitCost: null })) });
   }));
   app.post("/api/reborn/expenses/receipts/:id/edit", requireExpenses(async (req, res) => {
     const row = await loadReceiptLine(req, res); if (!row) return;

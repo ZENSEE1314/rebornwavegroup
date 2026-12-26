@@ -1533,6 +1533,8 @@ export const adminT: Record<string, { en: string; zh: string; id: string }> = {
   'ar.items.units': { en: "= {units} units in stock, {price} each (the price above is for one box)", zh: "= 入库 {units} 个，每个 {price}（上面的价格是一箱的价格）", id: "= {units} satuan masuk stok, {price} per satuan (harga di atas untuk satu dus)" },
   'ar.items.title': { en: "Items bought (stock)", zh: "购买的商品（库存）", id: "Barang dibeli (stok)" },
   'ar.items.each': { en: "Price of one", zh: "单价", id: "Harga satuan" },
+  'ar.items.qtyBoxes': { en: "Quantity (boxes)", zh: "数量（箱）", id: "Jumlah (dus)" },
+  'ar.items.eachBox': { en: "Price of one box", zh: "每箱价格", id: "Harga per dus" },
   'ar.items.useTotal': { en: "Use the items total: {total}", zh: "使用商品合计：{total}", id: "Pakai total barang: {total}" },
   'ar.items.new': { en: "Not in the inventory yet: saving makes it a new item.", zh: "库存中还没有：保存后会新建该商品。", id: "Belum ada di stok: saat disimpan dibuat item baru." },
   'ar.addPhoto': { en: "Add receipt photo", zh: "添加收据照片", id: "Tambah foto struk" },
