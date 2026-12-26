@@ -19,8 +19,8 @@ import { LineCommissionPick } from "@/components/LineCommissionPick";
 import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings } from "@/lib/receipt";
-import { printClaimedOrders, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
+import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently } from "@/lib/receipt";
+import { cleanPrintCopies, printClaimedOrders, printOrderCopies, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { parseFreeDrinkIds } from "@shared/freeDrinks";
 import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
@@ -689,11 +689,22 @@ function ProductPicker({ label, onCommit, onCartChange, busy, displayTotal }: { 
 // a staff phone must never take a docket it cannot print. A failed print is handed back (unclaim) and
 // retried, so no order is lost when the printer is off or out of paper.
 const COUNTER_AUTO_PRINT_KEY = "rw.pos.counterAutoPrint";
+export const ITEM_PRINT_COPIES_KEY = "rw.pos.itemPrintCopies";
 function CounterAutoPrint() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const isDesktop = typeof window !== "undefined" && !!(window as any).rebornDesktop?.printHtml;
+  // The desktop bridge can appear a moment after the page loads; keep checking until it does, or
+  // auto-print stayed off for the whole visit and staff had to press Print themselves.
+  const [isDesktop, setIsDesktop] = useState(canPrintSilently);
+  useEffect(() => {
+    if (isDesktop) return;
+    const timer = setInterval(() => { if (canPrintSilently()) setIsDesktop(true); }, 1000);
+    return () => clearInterval(timer);
+  }, [isDesktop]);
   const [isOn, setIsOn] = useState(() => { try { return localStorage.getItem(COUNTER_AUTO_PRINT_KEY) !== "off"; } catch { return true; } });
+  const [copies, setCopies] = useState(() => { try { return cleanPrintCopies(localStorage.getItem(ITEM_PRINT_COPIES_KEY)); } catch { return 2; } });
+  const copiesRef = useRef(copies);
+  copiesRef.current = copies;
   const [warning, setWarning] = useState(false);
   const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
   const [stockBusy, setStockBusy] = useState(false);
@@ -701,16 +712,18 @@ function CounterAutoPrint() {
   const failures = useRef(0);
   const retryAt = useRef(0);
 
-  const printOrder = (order: ClaimedOrder, reprint = false) => printKitchen({
+  // A confirmed order prints its copies by itself (COPY 1 / COPY 2), no press. If any copy fails,
+  // the whole docket is handed back and both copies retry together.
+  const printOrder = (order: ClaimedOrder, reprint = false) => printOrderCopies(order, copiesRef.current, (_o, copy, total) => printKitchen({
     orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined,
     orderedByName: order.orderedByName || undefined, orderMode: order.orderMode || undefined,
     createdAt: order.addedAt || order.createdAt,
     items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })),
-  } as any, t("pos.rc.newOrder"), { reprint });
+  } as any, t("pos.rc.newOrder"), { reprint, copy, copies: total }));
 
   useEffect(() => {
     if (!isDesktop || !isOn) return;
-    const timer = setInterval(async () => {
+    const claimOnce = async () => {
       if (busy.current || Date.now() < retryAt.current) return;
       busy.current = true;
       try {
@@ -727,7 +740,9 @@ function CounterAutoPrint() {
           } else failures.current = 0;
         }
       } catch { /* offline or signed out: the next round tries again */ } finally { busy.current = false; }
-    }, 4000);
+    };
+    void claimOnce(); // straight away on open / turn-on, then every 4s — a confirmed order never waits for a press
+    const timer = setInterval(() => { void claimOnce(); }, 4000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop, isOn]);
@@ -735,6 +750,11 @@ function CounterAutoPrint() {
   const toggle = (on: boolean) => {
     setIsOn(on);
     try { localStorage.setItem(COUNTER_AUTO_PRINT_KEY, on ? "on" : "off"); } catch { /* choice lasts this visit */ }
+  };
+  const chooseCopies = (value: number) => {
+    const next = cleanPrintCopies(value);
+    setCopies(next);
+    try { localStorage.setItem(ITEM_PRINT_COPIES_KEY, String(next)); } catch { /* choice lasts this visit */ }
   };
   // End of day: per item only in today / out today / left.
   const printStock = async () => {
@@ -754,6 +774,19 @@ function CounterAutoPrint() {
         {t("pos.counter.autoPrint")}
       </label>
       <p className="mt-1 text-[11px] text-white/45">{isDesktop ? t("pos.counter.autoPrintHint") : t("pos.counter.desktopOnly")}</p>
+      {isDesktop && (
+        <p className={`mt-2 rounded-xl border px-3 py-2 text-xs font-semibold ${isOn ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-100" : "border-amber-400/40 bg-amber-500/10 text-amber-100"}`}>
+          {isOn ? t("pos.counter.onStatus", { n: copies }) : t("pos.counter.offStatus")}
+        </p>
+      )}
+      <label className="mt-2 flex items-center gap-2 text-xs font-semibold text-white/70">
+        {t("pos.counter.copies")}
+        <select value={copies} onChange={(e) => chooseCopies(Number(e.target.value))} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
+          <option value={1}>1</option>
+          <option value={2}>2</option>
+          <option value={3}>3</option>
+        </select>
+      </label>
       {warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         {lastOrders.length > 0 && (
