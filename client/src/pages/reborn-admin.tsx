@@ -2700,9 +2700,22 @@ function Products() {
   const industries = useCompanyIndustries();
   const industryOptions = industries;
   const [query, setQuery] = useState("");
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState<number[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCfg, setBulkCfg] = useState<any>({ freeDrinkQty: 4, freeDrinkItemIds: [] });
   const listable = products.filter((p) => !p.bundleItemId); // bundles live in the POS (made on the inventory item), not in this list
   const byIndustry = industry ? listable.filter((p) => deptHas(p.department, industry)) : listable;
   const shown = byIndustry.filter((p) => matchesSearch(`${p.name} ${p.category} ${p.supplierName || ""} ${p.supplierPhone || ""}`, query));
+  const bulkEligible = shown.filter((p) => !p.packageKind);
+  const bulkCategories = Array.from(new Set(bulkEligible.map((p) => p.category).filter(Boolean)));
+  const toggleBulk = (id: number) => setBulkIds((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  const addBulk = (ids: number[]) => setBulkIds((cur) => Array.from(new Set([...cur, ...ids])));
+  const bulkApply = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/reborn/admin/pos/products/free-drinks-bulk", { productIds: bulkIds, freeDrinkQty: bulkCfg.freeDrinkQty, freeDrinkItemIds: bulkCfg.freeDrinkItemIds }).then((r) => r.json()),
+    onSuccess: (r: any) => { toast({ title: t("admin.free.bulkDoneToast", { n: r.updated }) }); setBulkIds([]); setBulkOpen(false); setBulkMode(false); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] }); },
+    onError: (e: any) => toast({ title: t("admin.c.failed"), description: String(e.message || "").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
+  });
   const create = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reborn/admin/pos/products", n).then((r) => r.json()),
     onSuccess: () => { toast({ title: t("admin.prod.added") }); setN({ name: "", category: "General", department: n.department, price: 0, unitsPerPack: 0, packPrice: 0, cost: 0, stock: 0, imageUrl: "", supplierName: "", supplierAddress: "", supplierPhone: "", posVisible: true, ...pkgOf(null) }); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] }); },
@@ -2754,10 +2767,41 @@ function Products() {
       <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search.ph")} className={inp + " w-full"} />
       {canEdit && <InventoryImport industries={industries} onMessage={(text, isError) => toast({ title: text, variant: isError ? "destructive" : undefined })} onDone={() => { qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/inventory"] }); }} />}
       {industries.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-xs text-white/50">{t("admin.c.industry")}</span>{["", ...industries].map((d) => <button key={d || "all"} onClick={() => setIndustry(d)} className={`rounded-full px-3 py-1 text-xs ${industry === d ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{d ? indLabel(d) : t("admin.c.all")}</button>)}</div>}
+      {canEdit && <Card>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => { setBulkMode(!bulkMode); if (bulkMode) { setBulkIds([]); setBulkOpen(false); } }} className="min-h-[40px] rounded-full bg-emerald-400 px-4 text-sm font-bold text-black">{bulkMode ? t("admin.free.bulkDone") : t("admin.free.bulkSelect")}</button>
+          {bulkMode && <span className="text-sm font-bold text-emerald-300">{t("admin.free.bulkSelected", { n: bulkIds.length })}</span>}
+        </div>
+        {bulkMode && <>
+          <p className="mt-1.5 text-xs text-white/50">{t("admin.free.bulkHint")}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button type="button" disabled={bulkEligible.length === 0} onClick={() => addBulk(bulkEligible.map((p) => p.id))} className="min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35">{t("admin.free.bulkSelectShown", { n: bulkEligible.length })}</button>
+            <button type="button" disabled={bulkIds.length === 0} onClick={() => setBulkIds([])} className="min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35">{t("admin.free.clearAll")}</button>
+          </div>
+          {bulkCategories.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-white/50">{t("admin.free.bulkCategory")}</span>
+            {bulkCategories.map((c) => { const inCat = bulkEligible.filter((p) => p.category === c); return <button type="button" key={c} onClick={() => addBulk(inCat.map((p) => p.id))} className="min-h-[36px] rounded-full bg-white/5 px-3 text-xs text-white/75 border border-white/10">{c} ({inCat.length})</button>; })}
+          </div>}
+          <button type="button" disabled={bulkIds.length === 0} onClick={() => setBulkOpen(!bulkOpen)} className="mt-3 min-h-[44px] w-full rounded-xl bg-amber-400 px-4 text-sm font-bold text-black disabled:opacity-40">{t("admin.free.bulkSet", { n: bulkIds.length })}</button>
+          {bulkOpen && bulkIds.length > 0 && <div className="mt-3">
+            <label className="mb-2 block text-xs text-white/50">{t("admin.free.bulkCopyFrom")}
+              <select value="" onChange={(e) => { const src = products.find((p) => p.id === Number(e.target.value)); if (src) setBulkCfg({ freeDrinkQty: src.freeDrinkQty || 0, freeDrinkItemIds: parseIds(src.freeDrinkItemIds) }); }} className={inp + " mt-1 w-full"}>
+                <option value="">{t("admin.free.bulkCopyPick")}</option>
+                {products.filter((p) => p.freeDrinkQty > 0).map((p) => <option key={p.id} value={p.id}>{p.name} (🎁 +{p.freeDrinkQty})</option>)}
+              </select>
+            </label>
+            <FreeDrinkFields value={bulkCfg} onChange={setBulkCfg} />
+            <p className="text-xs font-semibold text-emerald-200">{t("admin.free.bulkSummary", { n: bulkIds.length, qty: bulkCfg.freeDrinkQty || 0, choices: (bulkCfg.freeDrinkItemIds || []).length })}</p>
+            <button type="button" disabled={bulkApply.isPending || ((bulkCfg.freeDrinkQty || 0) > 0 && !(bulkCfg.freeDrinkItemIds || []).length)}
+              onClick={() => { if (confirm(t("admin.free.bulkConfirm", { n: bulkIds.length, qty: bulkCfg.freeDrinkQty || 0, choices: (bulkCfg.freeDrinkItemIds || []).length }))) bulkApply.mutate(); }}
+              className="mt-2 min-h-[44px] w-full rounded-xl bg-emerald-400 px-4 text-sm font-bold text-black disabled:opacity-40">{t("admin.free.bulkApply", { n: bulkIds.length })}</button>
+          </div>}
+        </>}
+      </Card>}
       {/* Desktop: editable spreadsheet view */}
-      {shown.length > 0 && <div className="hidden lg:block"><ProductsTable products={shown} industryOptions={industryOptions} /></div>}
+      {shown.length > 0 && <div className="hidden lg:block"><ProductsTable products={shown} industryOptions={industryOptions} bulkMode={bulkMode} bulkIds={bulkIds} onToggleBulk={toggleBulk} /></div>}
       {/* Mobile / tablet: card view */}
-      <div className="lg:hidden space-y-3">{shown.map((p) => <ProductRow key={p.id} p={p} />)}</div>
+      <div className="lg:hidden space-y-3">{shown.map((p) => <ProductRow key={p.id} p={p} bulkMode={bulkMode} bulkSelected={bulkIds.includes(p.id)} onToggleBulk={toggleBulk} />)}</div>
       {shown.length === 0 && <Empty text={t("admin.prod.emptyInd")} />}
     </div>
   );
@@ -2773,7 +2817,7 @@ const productSortValue = (p: any, key: string): string | number | boolean => ({
   stock: Number(p.stock) || 0, supplier: p.supplierName || "", phone: p.supplierPhone || "", pos: p.posVisible !== false, active: p.active !== false,
 } as Record<string, string | number | boolean>)[key];
 
-function ProductsTable({ products, industryOptions }: { products: any[]; industryOptions: string[] }) {
+function ProductsTable({ products, industryOptions, bulkMode = false, bulkIds = [], onToggleBulk }: { products: any[]; industryOptions: string[]; bulkMode?: boolean; bulkIds?: number[]; onToggleBulk?: (id: number) => void }) {
   const { t } = useTranslation();
   const [sort, setSort] = useState<SortState>(null);
   const sorted = sortRows(products, sort, productSortValue);
@@ -2783,6 +2827,7 @@ function ProductsTable({ products, industryOptions }: { products: any[]; industr
         <table className="w-full min-w-[1420px] text-sm border-collapse">
           <thead>
             <tr className="text-left text-[11px] uppercase tracking-wide text-white/40 border-b border-white/10">
+              {bulkMode && <th className="sticky top-0 z-10 bg-[#16102b] py-2 px-2 font-semibold text-center">🎁</th>}
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold min-w-[200px]" sortKey="name" sort={sort} onSort={setSort}>{t("admin.prod.item")}</SortableTh>
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold min-w-[110px]" sortKey="category" sort={sort} onSort={setSort}>{t("admin.prod.category")}</SortableTh>
               <SortableTh className="sticky top-0 z-10 bg-[#16102b] shadow-[0_1px_0_rgba(255,255,255,0.12)] py-2 px-2 font-semibold min-w-[230px]" sortKey="department" sort={sort} onSort={setSort}>{t("admin.prod.industries")}</SortableTh>
@@ -2801,7 +2846,7 @@ function ProductsTable({ products, industryOptions }: { products: any[]; industr
             </tr>
           </thead>
           <tbody>
-            {sorted.map((p) => <ProductTableRow key={p.id} p={p} industryOptions={industryOptions} />)}
+            {sorted.map((p) => <ProductTableRow key={p.id} p={p} industryOptions={industryOptions} bulkMode={bulkMode} bulkSelected={bulkIds.includes(p.id)} onToggleBulk={onToggleBulk} />)}
           </tbody>
         </table>
       </div>
@@ -2870,7 +2915,7 @@ function PackFields({ value, onChange, isCompact = false }: { value: { unitsPerP
   );
 }
 
-function ProductTableRow({ p, industryOptions }: { p: any; industryOptions: string[] }) {
+function ProductTableRow({ p, industryOptions, bulkMode = false, bulkSelected = false, onToggleBulk }: { p: any; industryOptions: string[]; bulkMode?: boolean; bulkSelected?: boolean; onToggleBulk?: (id: number) => void }) {
   const { toast } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -2883,7 +2928,8 @@ function ProductTableRow({ p, industryOptions }: { p: any; industryOptions: stri
     onError: (e: any) => toast({ title: t("admin.c.failed"), description: e.message, variant: "destructive" }),
   });
   return (
-    <tr id={`product-${p.id}`} className={`border-b border-white/5 align-middle hover:bg-white/[0.03] ${dirty ? "bg-amber-400/5" : ""}`}>
+    <tr id={`product-${p.id}`} className={`border-b border-white/5 align-middle hover:bg-white/[0.03] ${dirty ? "bg-amber-400/5" : ""} ${bulkSelected ? "bg-emerald-400/10" : ""}`}>
+      {bulkMode && <td className="px-2 py-1 text-center"><input type="checkbox" className="h-5 w-5" checked={bulkSelected} disabled={!!p.packageKind} onChange={() => onToggleBulk?.(p.id)} aria-label={p.name} /></td>}
       <td className="px-2 py-1"><div className="flex items-center gap-2"><ProductPicture id={p.id} name={p.name} imageUrl={p.imageUrl} sizeClass="w-9 h-9" roundedClass="rounded-lg" /><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={cell + " min-w-[120px] font-medium"} /></div></td>
       <td className="px-2 py-1"><CategoryInput value={f.category} onChange={(category) => setF({ ...f, category })} className={cell + " min-w-[90px]"} /></td>
       <td className="px-2 py-1"><IndustryPicker isCompact value={f.department} options={industryOptions} onChange={(v) => setF({ ...f, department: v })} /></td>
@@ -2993,7 +3039,7 @@ function SellOptions({ value, onChange }: { value: any; onChange: (v: any) => vo
   );
 }
 
-function ProductRow({ p, inventory = false }: { p: any; inventory?: boolean }) {
+function ProductRow({ p, inventory = false, bulkMode = false, bulkSelected = false, onToggleBulk }: { p: any; inventory?: boolean; bulkMode?: boolean; bulkSelected?: boolean; onToggleBulk?: (id: number) => void }) {
   const { toast } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -3011,6 +3057,7 @@ function ProductRow({ p, inventory = false }: { p: any; inventory?: boolean }) {
       {!edit ? (
         <div>
         <div className="flex items-start gap-3">
+          {bulkMode && <label className="flex min-h-[48px] min-w-[40px] items-center justify-center"><input type="checkbox" className="h-6 w-6" checked={bulkSelected} disabled={!!p.packageKind} onChange={() => onToggleBulk?.(p.id)} aria-label={p.name} /></label>}
           <ProductPicture id={p.id} name={p.name} imageUrl={p.imageUrl} sizeClass="w-14 h-14" roundedClass="rounded-xl" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold break-words leading-snug">{p.name} {!p.active && <span className="text-xs text-red-400">{t("admin.prod.hiddenTag")}</span>} {p.posVisible === false && <span className="text-xs text-amber-400">{t("admin.prod.notInPosTag")}</span>} {pkgTag(p, t) && <span className="text-xs text-sky-300">{pkgTag(p, t)}</span>} {p.freeDrinkQty > 0 && <span className="text-xs text-emerald-300">🎁 +{p.freeDrinkQty}</span>}</p>
