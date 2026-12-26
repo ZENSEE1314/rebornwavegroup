@@ -13,6 +13,7 @@ import { ProfitPercentTable, percentText } from "@/components/ProfitPercentTable
 import { ReceiptItemsEditor } from "@/components/ReceiptItemsEditor";
 import { SALE_TIMES, type ItemProfitReport, type ItemProfitResponse, type MenuKind, type ReceiptRow, type SaleRow, type SaleTime, type Totals, type WastageReport } from "@shared/itemProfit";
 import { EXPENSE_GROUPS, sectionsOfGroup, type CostSection, type ExpenseGroup, type PeriodReport, type ReportGroup } from "@shared/accountingReport";
+import { matchesAccountQuery } from "@shared/accountSearch";
 
 const card = "rounded-2xl bg-white/5 border border-white/10 p-4";
 const field = "min-w-0 px-3 py-2 rounded-lg bg-black/30 border border-white/10 text-white text-sm focus:outline-none focus:border-amber-400/60";
@@ -23,7 +24,7 @@ interface MonthlyData { month: string; report: PeriodReport; plannedRunningCosts
 interface OverallData { total: PeriodReport; months: { month: string; report: PeriodReport }[]; prizePool: number }
 
 interface DrillLine {
-  id: number; at: string | null; amount: number; category: string; refType: string | null; note: string | null; canEdit?: boolean; canDelete?: boolean; by: string; hasPhoto: boolean;
+  id: number; at: string | null; amount: number; category: string; refType: string | null; note: string | null; itemNames?: string; canEdit?: boolean; canDelete?: boolean; by: string; hasPhoto: boolean;
   payable?: { id: number; status: string; dueDate: string | null; payMethod: string | null; paidOn: string | null; supplier: string | null; invoiceNo: string | null } | null;
   bill: { id: number; orderNo: string; table: string | null; member: string | null } | null;
   upload: { id: number; hasItems?: boolean; payee: string | null; uploadedBy: string | null; spentOn: string; status: string; voidReason: string | null; hasPhoto: boolean } | null;
@@ -137,6 +138,7 @@ function Detail({ group, scope }: { group: ReportGroup; scope: string }) {
           <p className="text-white/80">{sourceLabel(line)}{line.bill ? ` · ${t("ar.bill", { no: line.bill.orderNo })}${line.bill.table ? ` · ${t("ar.table", { t: line.bill.table })}` : ""}${line.bill.member ? ` · ${line.bill.member}` : ""}` : ""}</p>
           {line.upload && <p className="text-white/60">{t("ar.uploadBy", { name: line.upload.uploadedBy || "?" })}{line.upload.payee ? ` · ${line.upload.payee}` : ""} · {t("ar.receiptDate", { d: line.upload.spentOn })}{line.upload.status === "voided" ? ` · ${t("ar.voided", { reason: line.upload.voidReason || "" })}` : ""}</p>}
           {line.note && <p className="text-white/45 break-words">{line.note}</p>}
+          {line.itemNames && <p className="text-white/35 break-words">{line.itemNames}</p>}
           {(line.payable || BILL_REFS.includes(line.refType || "")) && (
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {line.payable?.status === "unpaid"
@@ -341,8 +343,7 @@ function ReceiptsByCustomer({ receipts }: { receipts: ReceiptRow[] }) {
   const { t } = useTranslation();
   const [isHappyOnly, setIsHappyOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const needle = search.trim().toLowerCase();
-  const shown = receipts.filter((receipt) => (!isHappyOnly || receipt.hasHappy) && (!needle || `${receipt.customer} ${receipt.table} ${receipt.orderNo}`.toLowerCase().includes(needle)));
+  const shown = receipts.filter((receipt) => (!isHappyOnly || receipt.hasHappy) && matchesAccountQuery([receipt.customer, receipt.table, receipt.orderNo, ...receipt.lines.map((line) => line.name)], search));
   return (
     <details className="rounded-xl border border-white/10 bg-black/20 p-3">
       <summary className="min-h-[40px] cursor-pointer py-2 text-sm font-extrabold">{t("ip.receipts", { n: String(receipts.length) })}</summary>

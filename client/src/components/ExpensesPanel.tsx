@@ -16,6 +16,7 @@ import { readReceipt } from "@/lib/receipt-ocr";
 import { DEFAULT_TERMS_DAYS, dueDateFrom } from "@shared/payables";
 import type { StaffSpend } from "@shared/expenseByStaff";
 import { dayKeyOf } from "@shared/accountingEntries";
+import { matchesAccountQuery } from "@shared/accountSearch";
 import { EXPENSE_GROUPS, GROUP_OF_SECTION, sectionOf, type ExpenseGroup } from "@shared/accountingReport";
 
 const card = "rounded-2xl bg-white/5 border border-white/10 p-4";
@@ -247,7 +248,7 @@ export default function ExpensesPanel({ startWith = "" }: { startWith?: string }
   // Search the supplier, the items, the invoice, the amount ... and pick the dates: they work on the not paid bills, the uploads and the stock deliveries of the list.
   const needle = search.trim().toLowerCase();
   const isFiltering = !!needle || !!fromDay || !!toDay;
-  const textOk = (parts: (string | number | null | undefined)[]) => !needle || parts.filter((part) => part !== null && part !== undefined && part !== "").join(" ").toLowerCase().includes(needle);
+  const textOk = (parts: (string | number | null | undefined)[]) => matchesAccountQuery(parts, search);
   const dayOk = (day: string | null | undefined) => (!fromDay || (!!day && day >= fromDay)) && (!toDay || (!!day && day <= toDay));
   const expenseMatches = (row: Expense) => textOk([kindLabel(row.category), row.payee, row.invoiceNo, row.note, row.payeePhone, row.uploadedByName, row.spentOn, Number(row.amount), ...(row.items || []).map((item) => item.name)]) && dayOk(row.spentOn);
   const deliveryMatches = (delivery: StockDelivery) => textOk([delivery.note, delivery.supplier, delivery.invoiceNo, Number(delivery.amount), ...(delivery.items || []).map((item) => item.name)]) && dayOk(dayKeyOf(delivery.createdAt));
