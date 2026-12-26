@@ -54,6 +54,7 @@ import { cleanPackPrice, cleanUnitsPerPack, unitPriceFromPack, exactUnitCost } f
 import { canUseExpenses, cleanTabAccess, type AdminRole } from "@shared/adminTabs";
 import { breakEvenSales, cleanFixedCosts, dailyCosts, daysInMonth, type MonthlyActuals } from "@shared/fixedCosts";
 import { COST_SECTIONS, classifyLine, monthlyReports, periodReport } from "@shared/accountingReport";
+import { matchesAccountQuery, itemNamesText } from "@shared/accountSearch";
 import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
@@ -128,6 +129,38 @@ const { photoUrl: _ledgerPhoto, ...LEDGER_COLUMNS } = getTableColumns(ledgerEntr
 const LEDGER_LIGHT = { ...LEDGER_COLUMNS, photoUrl: sql<string | null>`CASE WHEN ${ledgerEntries.photoUrl} IS NULL THEN NULL ELSE 'photo' END` };
 const { photoUrl: _uploadPhoto, ...UPLOAD_COLUMNS } = getTableColumns(expenseUploads);
 const UPLOAD_LIGHT = { ...UPLOAD_COLUMNS, photoUrl: sql<string | null>`CASE WHEN ${expenseUploads.photoUrl} IS NULL THEN NULL ELSE 'photo' END` };
+
+// The items inside each ledger line, as one searchable string per line, so every accounts
+// search box finds a sale/bill by an item name in it ("Bintang", "fried rice"), not only
+// by name/invoice/amount. Sales/refunds/commissions read their bill's items, expense
+// uploads their keyed-in lines, stock receipts the items parsed from the receipt note.
+const TICKET_REF_TYPES = ["pos_order", "pos_refund", "pos_commission", "pos_commission_reversal", "pos_loss", "item_commission_pay", "item_commission_unpay"];
+async function ledgerItemNames(rows: { id: number; refType: string | null; refId: string | null; note: string | null }[]): Promise<Map<number, string>> {
+  const names = new Map<number, string[]>();
+  const add = (ledgerId: number, name: string | null | undefined) => { if (name) names.set(ledgerId, [...(names.get(ledgerId) || []), name]); };
+  const ticketRows = rows.filter((r) => TICKET_REF_TYPES.includes(r.refType || "") && Number(r.refId) > 0);
+  if (ticketRows.length) {
+    const ticketIds = Array.from(new Set(ticketRows.map((r) => Number(r.refId))));
+    const items = await db.select({ orderId: posTicketItems.orderId, name: posTicketItems.name, productName: posProducts.name })
+      .from(posTicketItems).leftJoin(posProducts, eq(posTicketItems.productId, posProducts.id))
+      .where(and(inArray(posTicketItems.orderId, ticketIds), sql`${posTicketItems.status} <> 'rejected'`));
+    const byTicket = new Map<number, string[]>();
+    for (const it of items) byTicket.set(it.orderId, [...(byTicket.get(it.orderId) || []), it.name, it.productName || ""]);
+    for (const r of ticketRows) for (const n of byTicket.get(Number(r.refId)) || []) add(r.id, n);
+  }
+  const uploadRows = rows.filter((r) => (r.refType === "expense_upload" || r.refType === "expense_void") && Number(r.refId) > 0);
+  if (uploadRows.length) {
+    const uploads = await db.select({ id: expenseUploads.id, items: expenseUploads.items }).from(expenseUploads)
+      .where(inArray(expenseUploads.id, Array.from(new Set(uploadRows.map((r) => Number(r.refId))))));
+    const byUpload = new Map(uploads.map((u) => [u.id, u.items]));
+    for (const r of uploadRows) {
+      try { for (const it of JSON.parse(byUpload.get(Number(r.refId)) || "[]")) add(r.id, it?.name); } catch { /* items not JSON: the note still searches */ }
+    }
+  }
+  for (const r of rows) if (r.refType === "receipt" || r.refType === "stock_movement" || r.refType === "receipt_expense" || r.refType === "stock_out")
+    for (const line of payableItemsOf({ kind: "stock", note: r.note }, null)) add(r.id, line.name);
+  return new Map(Array.from(names.entries()).map(([id, list]) => [id, itemNamesText(list)]));
+}
 
 // KGOLD economy defaults (admin-editable via app_settings)
 const SETTINGS_DEFAULTS: Record<string, string> = {
@@ -6258,12 +6291,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       sql`${ledgerEntries.refType} IS DISTINCT FROM 'pos_closing'`, // the closed-day snapshots are big and have their own list
     ].filter((f) => f !== undefined);
     // A snapped invoice is stored as a data URL (megabytes each): 1000 of them made this answer take minutes and ran the server out of memory, so the list only says a photo exists and /ledger/:id/photo gives it.
-    res.json(await db.select({
+    const entries = await db.select({
       id: ledgerEntries.id, companyId: ledgerEntries.companyId, branchId: ledgerEntries.branchId, kind: ledgerEntries.kind, category: ledgerEntries.category, amount: ledgerEntries.amount, note: ledgerEntries.note,
       photoUrl: sql<string | null>`CASE WHEN ${ledgerEntries.photoUrl} LIKE 'data:%' THEN NULL ELSE ${ledgerEntries.photoUrl} END`,
       hasPhoto: sql<boolean>`${ledgerEntries.photoUrl} IS NOT NULL`,
       refType: ledgerEntries.refType, refId: ledgerEntries.refId, userId: ledgerEntries.userId, createdAt: ledgerEntries.createdAt,
-    }).from(ledgerEntries).where(and(...filters)).orderBy(desc(ledgerEntries.createdAt)).limit(limit));
+    }).from(ledgerEntries).where(and(...filters)).orderBy(desc(ledgerEntries.createdAt)).limit(limit);
+    const itemNames = await ledgerItemNames(entries);
+    res.json(entries.map((entry) => ({ ...entry, itemNames: itemNames.get(entry.id) || "" })));
   }));
   app.get("/api/reborn/pos/settings", requireStaff(async (_req, res) => {
     const settings = await getSettings();
@@ -8569,20 +8604,23 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const rows = await db.select(LEDGER_LIGHT).from(ledgerEntries).where(and(range ? sql`${ledgerEntries.createdAt} >= ${range.from} AND ${ledgerEntries.createdAt} < ${range.to}` : since ? sql`${ledgerEntries.createdAt} >= ${since}` : sql`TRUE`, sql`${ledgerEntries.refType} IS DISTINCT FROM 'pos_closing'`)).orderBy(desc(ledgerEntries.createdAt));
     const uploads = await reportUploads(cid);
     // Search (name, invoice, amount ...) and Paid / Not paid work on every line of the group, not only the newest ones that are shown. A line keeps its supplier bill (paid or not) so it can be paid right here.
-    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 80);
+    const q = String(req.query.q || "").trim().slice(0, 80);
     const payFilter = req.query.pay === "paid" || req.query.pay === "unpaid" ? String(req.query.pay) : "";
     const billRows = group === "income" ? [] : await db.select().from(supplierPayables).where(and(eq(supplierPayables.companyId, cid), inArray(supplierPayables.status, ["unpaid", "paid"])));
     const billOfLedger = new Map(billRows.filter((bill) => bill.ledgerEntryId).map((bill) => [bill.ledgerEntryId as number, bill]));
-    const textOf = (entry: { row: typeof ledgerEntries.$inferSelect; counted: { amount: number } }) => {
+    // Item names inside each line (a sale's items, an upload's lines, a receipt's items), so
+    // searching "Bintang" finds the sales containing it. Only loaded when searching.
+    const itemNames = q ? await ledgerItemNames(rows) : new Map<number, string>();
+    const matchesQ = (entry: { row: typeof ledgerEntries.$inferSelect; counted: { amount: number } }) => {
       const bill = billOfLedger.get(entry.row.id);
-      return [entry.row.note, entry.row.category, entry.row.refType, String(Math.abs(entry.counted.amount)), bill?.supplier, bill?.invoiceNo].filter(Boolean).join(" ").toLowerCase();
+      return matchesAccountQuery([entry.row.note, entry.row.category, entry.row.refType, Math.abs(entry.counted.amount), bill?.supplier, bill?.invoiceNo, itemNames.get(entry.row.id)], q);
     };
     // "No receipt photo": lines that carry no photo of their own (an expense upload's photo lives on the upload).
     const noPhotoOnly = req.query.photo === "none";
     const uploadsWithPhoto = noPhotoOnly ? new Set((await db.select({ id: expenseUploads.id }).from(expenseUploads).where(and(eq(expenseUploads.companyId, cid), isNotNull(expenseUploads.photoUrl)))).map((upload) => String(upload.id))) : new Set<string>();
     const lacksPhoto = (row: typeof ledgerEntries.$inferSelect) => !row.photoUrl && !((row.refType === "expense_upload" || row.refType === "expense_void") && uploadsWithPhoto.has(String(row.refId)));
     const matched = rows.map((row) => ({ row, counted: classifyLine(row, uploads) })).filter((entry) => entry.counted.group === group)
-      .filter((entry) => (!q || textOf(entry).includes(q)) && (!payFilter || (billOfLedger.get(entry.row.id)?.status === "unpaid") === (payFilter === "unpaid")) && (!noPhotoOnly || lacksPhoto(entry.row)));
+      .filter((entry) => (!q || matchesQ(entry)) && (!payFilter || (billOfLedger.get(entry.row.id)?.status === "unpaid") === (payFilter === "unpaid")) && (!noPhotoOnly || lacksPhoto(entry.row)));
     const unpaidBills = matched.map((entry) => billOfLedger.get(entry.row.id)).filter((bill) => bill?.status === "unpaid");
     const shown = matched.slice(0, MAX_DRILL_LINES);
     const userIds = Array.from(new Set(shown.map((entry) => entry.row.userId).filter((id): id is string => !!id)));
@@ -8601,7 +8639,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
         const ticket = ticketById.get(Number(row.refId));
         const upload = uploadRowById.get(Number(row.refId));
         return {
-          id: row.id, at: row.createdAt, amount: counted.amount, category: row.category, refType: row.refType, note: row.note, canEdit: row.refType !== "pos_closing", canDelete: row.refType !== "pos_closing", by: row.userId ? nameOf.get(row.userId) || "" : "",
+          id: row.id, at: row.createdAt, amount: counted.amount, category: row.category, refType: row.refType, note: row.note, itemNames: itemNames.get(row.id) || "", canEdit: row.refType !== "pos_closing", canDelete: row.refType !== "pos_closing", by: row.userId ? nameOf.get(row.userId) || "" : "",
           hasPhoto: !!row.photoUrl || !!upload?.photoUrl,
           payable: billOfLedger.get(row.id) ? { id: billOfLedger.get(row.id)!.id, status: billOfLedger.get(row.id)!.status, dueDate: billOfLedger.get(row.id)!.dueDate, payMethod: billOfLedger.get(row.id)!.payMethod, paidOn: billOfLedger.get(row.id)!.paidOn, supplier: billOfLedger.get(row.id)!.supplier, invoiceNo: billOfLedger.get(row.id)!.invoiceNo } : null,
           bill: ticket ? { id: ticket.id, orderNo: ticket.orderNo, table: ticket.tableNumber, member: ticket.memberName } : null,

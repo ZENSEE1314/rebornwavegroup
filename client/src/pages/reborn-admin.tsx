@@ -40,6 +40,7 @@ import { TeamSales } from "@/components/TeamSales";
 import { DuplicateLines } from "@/components/DuplicateLines";
 import { PRICE_POSTER_QUESTION } from "@shared/priceAsk";
 import { SALE_REF, findDuplicates, groupByDay } from "@shared/accountingEntries";
+import { matchesAccountQuery } from "@shared/accountSearch";
 import SortableTh from "@/components/SortableTh";
 import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
 import { packBreakdown, unitPriceFromPack } from "@shared/packPricing";
@@ -3039,8 +3040,7 @@ function Accounting() {
   const industryQuery = dateRange ? `from=${dateRange.from}&to=${dateRange.to}` : `days=${days}`;
   const { data: byIndustry = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/admin/accounting/by-industry", industryQuery], queryFn: () => apiRequest("GET", `/api/reborn/admin/accounting/by-industry?${industryQuery}`).then((r) => r.json()) });
   const [e, setE] = useState<any>({ kind: "expense", category: "other", amount: 0, note: "", photoUrl: "" });
-  const searchText = lf.q.trim().toLowerCase();
-  const normalLedger = ledger.filter((entry) => entry.refType !== "pos_closing" && (!searchText || (entry.note || "").toLowerCase().includes(searchText)));
+  const normalLedger = ledger.filter((entry) => entry.refType !== "pos_closing" && matchesAccountQuery([entry.note, entry.category, entry.amount, entry.itemNames], lf.q));
   const ledgerCategories = lf.kind === "income" ? ["product_sale", "service", "other"] : lf.kind === "expense" ? ["purchase", "salary", "commission", "rental", "utilities", "loss", "spin_prize", "other"] : ["product_sale", "service", "purchase", "salary", "commission", "rental", "utilities", "loss", "spin_prize", "other"];
   const [ledgerPhoto, setLedgerPhoto] = useState<{ id: number; url: string; canReplace: boolean } | null>(null);
   const showLedgerPhoto = async (id: number, canReplace: boolean) => {
