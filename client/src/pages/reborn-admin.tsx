@@ -41,6 +41,7 @@ import { DuplicateLines } from "@/components/DuplicateLines";
 import { PRICE_POSTER_QUESTION } from "@shared/priceAsk";
 import { SALE_REF, findDuplicates, groupByDay } from "@shared/accountingEntries";
 import { matchesAccountQuery } from "@shared/accountSearch";
+import type { KeptBottleTotals } from "@shared/keptBottles";
 import SortableTh from "@/components/SortableTh";
 import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
 import { packBreakdown, unitPriceFromPack } from "@shared/packPricing";
@@ -3648,18 +3649,36 @@ function AdminBottles() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [q, setQ] = useState("");
-  const { data: rows = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/pos/bottle-keeps", q], queryFn: () => apiRequest("GET", `/api/reborn/pos/bottle-keeps${q ? "?q=" + encodeURIComponent(q) : ""}`).then((r) => r.json()) });
+  const { data } = useQuery<{ rows: any[]; totals: KeptBottleTotals }>({ queryKey: ["/api/reborn/pos/bottle-keeps", q], queryFn: () => apiRequest("GET", `/api/reborn/pos/bottle-keeps?totals=1${q ? "&q=" + encodeURIComponent(q) : ""}`).then((r) => r.json()) });
+  const rows: any[] = data?.rows || [];
+  const totals = data?.totals;
   const collect = useMutation({
     mutationFn: (v: { id: number; quantity: number }) => apiRequest("POST", `/api/reborn/pos/bottle-keeps/${v.id}/collect`, { quantity: v.quantity }).then((r) => r.json()),
     onSuccess: (d: any) => { toast({ title: d.message || t("admin.bot.redeemed") }); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/bottle-keeps"] }); },
     onError: (e: any) => toast({ title: t("admin.c.failed"), description: e.message, variant: "destructive" }),
   });
   const kept = rows.filter((b) => b.status === "kept");
+  const shownBottles = kept.reduce((sum, b) => sum + (Math.floor(Number(b.quantity) || 0)), 0);
   return (
     <div className="space-y-3">
       <AddKeptBottle />
+      {totals && totals.total > 0 && (
+        <div className="rounded-xl bg-white/5 border border-white/10 p-3">
+          <p className="text-sm font-bold text-amber-200">🍾 {t("admin.bot.totalsTitle", { n: totals.total })}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {totals.byDrink.map((d) => (
+              <span key={d.type + ":" + d.name} className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs">
+                <span className="break-words">{d.name}</span>
+                <span className="text-white/40 capitalize">{tv(t, "admin.bot.type." + d.type, d.type)}</span>
+                <b className="text-amber-200">× {d.quantity}</b>
+              </span>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-white/40">{t("admin.bot.totalsNote")}</p>
+        </div>
+      )}
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("admin.bot.search")} className={inp + " w-full"} />
-      <p className="text-xs text-white/40 px-1">{t("admin.bot.kept", { n: kept.length })}</p>
+      <p className="text-xs text-white/40 px-1">{q.trim() ? t("admin.bot.keptShown", { n: shownBottles, total: totals?.total ?? shownBottles }) : t("admin.bot.kept", { n: totals?.total ?? shownBottles })}</p>
       {kept.map((b) => (
         <div key={b.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-white/5 border border-white/10 p-3">
           {b.photoUrl ? <img src={b.photoUrl} alt="" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" /> : <span className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center flex-shrink-0"><Wine className="w-5 h-5 text-amber-300" /></span>}
