@@ -4,8 +4,9 @@ import { useTranslation, getCurrentLanguage, localeTag } from "@/lib/i18n";
 import { ZoomableImage } from "@/components/ZoomableImage";
 import { Search, X } from "lucide-react";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
+import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
 
-type MenuItem = { id: number; name: string; price: string; category: string; imageUrl?: string };
+type MenuItem = { id: number; name: string; price: string; category: string; imageUrl?: string; freeDrinkQty?: number; freeDrinkItems?: Array<{ id: number; name: string; stock?: number }> };
 type Info = { table: { id: number; name: string }; company: { appName: string; logoUrl?: string; theme?: any }; menu: MenuItem[] };
 
 // Public self-ordering page: customer scans a table QR → /order/t/:token
@@ -15,6 +16,7 @@ export default function OrderTable() {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState("");
   const [cart, setCart] = useState<Record<number, number>>({});
+  const [freePicks, setFreePicks] = useState<Record<number, Record<number, number>>>({});
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
@@ -38,10 +40,10 @@ export default function OrderTable() {
   const submit = async () => {
     setBusy(true); setError("");
     try {
-      const r = await fetch(`/api/v1/order/${token}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": getCurrentLanguage() }, body: JSON.stringify({ items: lines.map(([id, q]) => ({ productId: Number(id), qty: q })) }) });
+      const r = await fetch(`/api/v1/order/${token}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": getCurrentLanguage() }, body: JSON.stringify({ items: lines.map(([id, q]) => { const freeChoices = freeChoicesOf(freePicks[Number(id)], (info?.menu.find((m) => m.id === Number(id))?.freeDrinkQty || 0) * q); return { productId: Number(id), qty: q, ...(freeChoices.length ? { freeChoices } : {}) }; }) }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setError(d?.message || t("vn.otable.couldNotPlace")); setBusy(false); return; }
-      setSent(d.orderNo); setCart({});
+      setSent(d.orderNo); setCart({}); setFreePicks({});
     } catch { setError(t("vn.otable.networkRetry")); }
     setBusy(false);
   };
@@ -86,7 +88,7 @@ export default function OrderTable() {
               <div className="space-y-2">{shown.filter((m) => (m.category || t("vn.otable.menu")) === cat).map((m) => (
                 <div key={m.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[.03] p-3">
                   {m.imageUrl && <ZoomableImage src={m.imageUrl} name={m.name} className="h-12 w-12 rounded-lg object-cover" />}
-                  <div className="min-w-0 flex-1"><b className="block truncate">{m.name}</b><span className="text-sm text-white/60">{Number(m.price).toLocaleString(localeTag(language))}</span></div>
+                  <div className="min-w-0 flex-1"><b className="block truncate">{m.name}</b><span className="text-sm text-white/60">{Number(m.price).toLocaleString(localeTag(language))}</span>{!!m.freeDrinkQty && <span className="ml-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">{t("vn.free.badge", { n: m.freeDrinkQty })}</span>}</div>
                   {cart[m.id] ? (
                     <div className="flex items-center gap-2"><button aria-label={t("vn.order.decrease")} className="h-8 w-8 rounded-lg bg-white/10 text-lg" onClick={() => setQty(m.id, (cart[m.id] || 0) - 1)}>−</button><span className="w-5 text-center">{cart[m.id]}</span><button aria-label={t("vn.order.increase")} className="h-8 w-8 rounded-lg text-lg text-black" style={{ background: primary }} onClick={() => setQty(m.id, (cart[m.id] || 0) + 1)}>+</button></div>
                   ) : (
@@ -108,7 +110,12 @@ export default function OrderTable() {
 
       {!sent && lines.length > 0 && (
         <div className="fixed bottom-0 left-0 right-0 z-20 border-t border-white/10 p-4 backdrop-blur" style={{ background: "rgba(10,7,20,.9)" }}>
-          <div className="mx-auto flex max-w-lg items-center gap-3">
+          <div className="mx-auto max-h-64 max-w-lg overflow-y-auto">
+            {lines.map(([id, q]) => { const m = info.menu.find((x) => x.id === Number(id)); return m?.freeDrinkQty ? (
+              <FreeDrinkPicker key={id} parentName={m.name} allowance={m.freeDrinkQty * q} options={m.freeDrinkItems || []} value={freePicks[m.id] || {}} onChange={(next) => setFreePicks((all) => ({ ...all, [m.id]: next }))} />
+            ) : null; })}
+          </div>
+          <div className="mx-auto mt-2 flex max-w-lg items-center gap-3">
             <div className="flex-1"><p className="text-xs text-white/50">{t("vn.order.itemsN", { n: lines.reduce((s, [, q]) => s + q, 0) })}</p><b className="text-lg">{total.toLocaleString(localeTag(language))}</b></div>
             <button disabled={busy} className="rounded-xl px-6 py-3 font-bold text-black disabled:opacity-50" style={{ background: primary }} onClick={submit}>{busy ? t("vn.otable.sending") : t("vn.otable.sendKitchen")}</button>
           </div>

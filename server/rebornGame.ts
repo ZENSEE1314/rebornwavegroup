@@ -27,6 +27,7 @@ import { RECEIPT_QR_KINDS, receiptQrText } from "@shared/receiptQr";
 import { parseReceiptText } from "@shared/receiptText";
 import { MAX_PERCENT, canEarn, commissionFor, commissionForPart, eligibleStaffOf, ruleOf, splitPartsOf } from "@shared/itemCommission";
 import { cleanDays, clockInZone, dealOf, freeUnitsFor, freeUnitsGiven, type DealState, hasHappyWindow, inHappyHours, isHappyNow, isOffHours, isValidClock, MAX_DEAL_QTY, salePriceNow } from "@shared/happyHour";
+import { cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds } from "@shared/freeDrinks";
 import { CUSTOM_PALETTE, DEFAULT_APP_SKIN, DEFAULT_CUSTOM_COLOURS, cleanAppColours, isAppFont, isAppSkin, isPaletteChoice } from "@shared/appSkins";
 import { cleanPayrollRules, computeContributions, defaultPayrollRules, asResidency } from "@shared/payrollRules";
 import { storage } from "./storage";
@@ -4630,6 +4631,18 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     await db.insert(appSettings).values({ key: MENU_ORDER_KEY, value: JSON.stringify(order) }).onConflictDoUpdate({ target: appSettings.key, set: { value: JSON.stringify(order) } });
     res.json({ ok: true, order });
   }));
+  // Free drinks with a product (a bottle gives N soft drinks the guest picks):
+  // the admin's setting, kept only when the picked drinks really exist here.
+  const freeDrinkFields = async (b: any, cid: number, selfId?: number): Promise<{ freeDrinkQty: number; freeDrinkItemIds: string | null } | { error: string }> => {
+    const config = freeDrinkConfig(b.freeDrinkQty, b.freeDrinkItemIds, selfId);
+    if (!config.freeDrinkQty) return config;
+    const ids = parseFreeDrinkIds(config.freeDrinkItemIds);
+    const rows = await db.select({ id: posProducts.id }).from(posProducts)
+      .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), isNull(posProducts.packageKind), eq(posProducts.isService, false), inArray(posProducts.id, ids)));
+    const valid = ids.filter((id) => rows.some((r) => r.id === id));
+    if (!valid.length) return { error: "Pick at least one drink guests can choose as their free drink, or set the free-drink number to 0." };
+    return { freeDrinkQty: config.freeDrinkQty, freeDrinkItemIds: JSON.stringify(valid) };
+  };
   // Members browse the active menu to order in-app.
   const shopMenu = async (req: Request) => {
     const cid = await rebornCompanyId(req);
@@ -4638,13 +4651,17 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     // An item with no stock is not shown to members at all (not even greyed out).
     // A package of items ("6 beers") lists the items it can be redeemed for, by name.
     const itemIdsOf = (p: typeof rows[number]): number[] => { try { const ids = JSON.parse(p.packageItemIds || "[]"); return Array.isArray(ids) ? ids.map(Number).filter(Boolean) : []; } catch { return []; } };
-    const wanted = Array.from(new Set(rows.flatMap(itemIdsOf)));
-    const named = wanted.length ? await db.select({ id: posProducts.id, name: posProducts.name }).from(posProducts).where(inArray(posProducts.id, wanted)) : [];
+    const wanted = Array.from(new Set(rows.flatMap((p) => [...itemIdsOf(p), ...parseFreeDrinkIds(p.freeDrinkItemIds)])));
+    const named = wanted.length ? await db.select({ id: posProducts.id, name: posProducts.name, stock: posProducts.stock }).from(posProducts).where(inArray(posProducts.id, wanted)) : [];
     const nameOf = new Map(named.map((x) => [x.id, x.name]));
+    const freeOf = (p: typeof rows[number]) => (p.freeDrinkQty > 0
+      ? parseFreeDrinkIds(p.freeDrinkItemIds).map((id) => named.find((x) => x.id === id)).filter(Boolean).map((x) => ({ id: x!.id, name: x!.name, stock: x!.stock }))
+      : []);
     return withHappyHour(await withBundleStock(rows)).filter((p) => Number(p.price) > 0 && !p.offHours && (p.packageKind || p.isService || allowNegative || (p.stock ?? 0) > 0)).map((p) => ({
       id: p.id, name: p.name, category: p.category, price: p.salePrice, regularPrice: p.happyNow ? p.price : undefined, happyNow: p.happyNow, deal: p.happyNow ? dealOf(p) : null, stock: p.stock, imageUrl: productImageLink(p), recommended: p.recommended, soldOut: false,
       packageKind: p.packageKind, packageUses: p.packageUses, packageCredit: p.packageCredit, packageValidDays: p.packageValidDays,
       packageItems: itemIdsOf(p).map((id) => nameOf.get(id)).filter(Boolean),
+      freeDrinkQty: p.freeDrinkQty || 0, freeDrinkItems: freeOf(p),
     }));
   };
   app.get("/api/reborn/shop/products", requireAuth, async (req, res) => { res.json(await shopMenu(req)); });
@@ -4654,6 +4671,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const cid = await rebornCompanyId(req);
     const bundle = await bundleFieldsFor(b, cid);
     if ("error" in bundle) return res.status(400).json({ message: bundle.error });
+    const freeDrinks = await freeDrinkFields(b, cid);
+    if ("error" in freeDrinks) return res.status(400).json({ message: freeDrinks.error });
     const isService = !!b.isService;
     const [row] = await db.insert(posProducts).values({
       companyId: cid,
@@ -4666,6 +4685,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       isService: !!b.isService,
       ...packageFields(b),
       bundleItemId: bundle.bundleItemId, bundleQty: bundle.bundleQty, ...(bundle.cost && !(Number(b.cost) > 0) ? { cost: bundle.cost } : {}),
+      ...freeDrinks,
     }).returning();
     if ((row.stock ?? 0) > 0) await db.insert(stockMovements).values({ productId: row.id, delta: row.stock, reason: "stock_in", supplier: b.supplierName || null, note: "Initial stock", userId: getUserId(req)! });
     await logAdmin(req, { targetType: "pos_product", targetId: row.id, action: "create", entityType: "product", description: `Added product "${row.name}" @ RP ${row.price}` });
@@ -4721,6 +4741,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       if ("error" in bundle) return res.status(400).json({ message: bundle.error });
       patch.bundleItemId = bundle.bundleItemId; patch.bundleQty = bundle.bundleQty;
       if (bundle.cost) patch.cost = bundle.cost;
+    }
+    if (b.freeDrinkQty !== undefined || b.freeDrinkItemIds !== undefined) {
+      const freeDrinks = await freeDrinkFields({ freeDrinkQty: prev.freeDrinkQty, freeDrinkItemIds: prev.freeDrinkItemIds, ...b }, cid, id);
+      if ("error" in freeDrinks) return res.status(400).json({ message: freeDrinks.error });
+      Object.assign(patch, freeDrinks);
     }
     if (b.packageKind !== undefined) Object.assign(patch, packageFields(b));
     else if (b.creditOk !== undefined && !prev.packageKind) patch.creditOk = !!b.creditOk;
@@ -4815,7 +4840,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const addedByName = viaPhone && ordererName ? `${ordererName} (phone)` : ordererName; // a staff login used in the phone app is not the same as the staff member at the POS
     for (const it of items) {
       const [made] = it.productId ? await db.select({ category: posProducts.category, station: posProducts.station }).from(posProducts).where(eq(posProducts.id, it.productId)) : [];
-      await db.insert(posTicketItems).values({ orderId, productId: it.productId || null, name: it.name, price: String(it.price), qty: it.qty, lineTotal: String(Number(it.price) * it.qty), status, source, station: stationFor(made?.category, made?.station), addedBy: userId, addedByName });
+      await db.insert(posTicketItems).values({ orderId, productId: it.productId || null, name: it.name, price: String(it.price), qty: it.qty, lineTotal: String(Number(it.price) * it.qty), status, source, station: stationFor(made?.category, made?.station), addedBy: userId, addedByName, isFree: !!it.isFree, freeParentProductId: it.freeParentProductId || null });
       if (it.productId) {
         const moved = await moveStock(it.productId, -it.qty, "sale", `Ticket ${orderNo}`, userId);
         const before = moved ? { stock: moved.before, name: moved.name } : undefined;
@@ -4895,11 +4920,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   // Validate requested items against the live catalogue + stock.
   // `onBill` = units of each item the bill already holds, so a "buy 1 get 1 free" deal keeps counting across orders added one at a time.
   async function resolveItems(items: any[], lang: Lang = "en", alreadySold = false, onBill: Map<number, DealState> = new Map()): Promise<{ clean?: any[]; error?: string }> {
-    const ids = items.map((it) => Number(it.productId)).filter(Boolean);
+    const ids = items.flatMap((it) => [Number(it.productId), ...(Array.isArray(it.freeChoices) ? it.freeChoices.map((c: any) => Number(c?.productId)) : [])]).filter(Boolean);
     const products = ids.length ? await db.select().from(posProducts).where(or(...ids.map((i: number) => eq(posProducts.id, i)))) : [];
     const byId = new Map((await withBundleStock(products)).map((p) => [p.id, p]));
     const allowNegative = (await getSettings()).allowNegativeStock;
     const clean: any[] = [];
+    const demanded = new Map<number, number>(); // paid + free units together, so a mix cannot take more than the shelf holds
+    const demand = (productId: number, qty: number) => demanded.set(productId, (demanded.get(productId) || 0) + qty);
     for (const it of items) {
       const p = byId.get(Number(it.productId));
       if (!p || !p.active) return { error: pick(lang, { en: "An item is no longer available", zh: "有商品已不再供应", id: "Ada item yang sudah tidak tersedia" }) };
@@ -4909,8 +4936,29 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       const state = onBill.get(p.id) ?? { paid: 0, free: 0 };
       const free = alreadySold || p.noDiscount ? 0 : freeUnitsGiven(p, venueClockNow(), qty, state);
       if (free < qty) clean.push({ productId: p.id, name: p.name, price: p.noDiscount ? Number(p.price) : salePriceNow(p, venueClockNow()), qty: qty - free });
-      if (free > 0) clean.push({ productId: p.id, name: `${p.name} ${pick(lang, { en: "(free)", zh: "（赠送）", id: "(gratis)" })}`, price: 0, qty: free });
+      if (free > 0) clean.push({ productId: p.id, name: `${p.name} ${pick(lang, { en: "(free)", zh: "（赠送）", id: "(gratis)" })}`, price: 0, qty: free, isFree: true, freeParentProductId: p.id });
+      demand(p.id, qty);
       if (isHappyNow(p, venueClockNow())) onBill.set(p.id, { paid: state.paid + qty - free, free: state.free + free });
+      // Free drinks that come with this item: the guest picks from the admin's
+      // list, may mix, may take fewer — never more than allowance × qty.
+      if (Array.isArray(it.freeChoices) && it.freeChoices.length) {
+        const allowance = freeAllowance(p.freeDrinkQty, qty);
+        const picked = cleanFreeChoices(it.freeChoices, parseFreeDrinkIds(p.freeDrinkItemIds), allowance);
+        if (picked.error === "not-allowed") return { error: pick(lang, { en: "That drink is not one of the free choices for {item}", zh: "该饮料不在{item}的免费选择里", id: "Minuman itu bukan pilihan gratis untuk {item}" }, { item: p.name }) };
+        if (picked.error === "over-allowance") return { error: pick(lang, { en: "{item} gives {n} free drinks — choose {n} or fewer", zh: "{item}送{n}杯免费饮料——最多选{n}杯", id: "{item} memberi {n} minuman gratis — pilih {n} atau kurang" }, { item: p.name, n: allowance }) };
+        for (const choice of picked.choices) {
+          const fp = byId.get(choice.productId);
+          if (!fp || !fp.active || fp.packageKind || fp.isService) return { error: pick(lang, { en: "A free drink choice is no longer available", zh: "有免费饮料已不再供应", id: "Ada pilihan minuman gratis yang sudah tidak tersedia" }) };
+          clean.push({ productId: fp.id, name: `${fp.name} ${pick(lang, { en: "(free)", zh: "（赠送）", id: "(gratis)" })}`, price: 0, qty: choice.qty, isFree: true, freeParentProductId: p.id });
+          demand(fp.id, choice.qty);
+        }
+      }
+    }
+    if (!allowNegative && !alreadySold) {
+      for (const [productId, qty] of Array.from(demanded)) {
+        const p = byId.get(productId);
+        if (p && !p.packageKind && !p.isService && (p.stock ?? 0) < qty) return { error: pick(lang, { en: "{item} is sold out", zh: "{item} 已售罄", id: "{item} habis terjual" }, { item: p.name }) };
+      }
     }
     return { clean };
   }
@@ -5644,13 +5692,13 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     for (const r of rows) {
       const order = orders.get(r.order_id) || orders.set(r.order_id, { orderId: r.order_id, orderNo: r.order_no, tableNumber: r.table_number, orderMode: r.order_mode, memberName: r.member_name, createdAt: r.order_created, addedAt: r.added_at || r.order_created, orderedByName: r.added_by_name || "", items: [] }).get(r.order_id);
       if (r.added_at && (!order.addedAt || new Date(r.added_at) > new Date(order.addedAt))) order.addedAt = r.added_at;
-      order.items.push({ id: r.id, name: r.name, qty: r.qty, station: r.station, kind: receiptKind({ productId: r.product_id ?? null, category: r.category, station: r.station, isService: !!r.is_service, isPackage: !!r.package_kind }) });
+      order.items.push({ id: r.id, name: r.name, qty: r.qty, station: r.station, isFree: !!r.is_free, kind: receiptKind({ productId: r.product_id ?? null, category: r.category, station: r.station, isService: !!r.is_service, isPackage: !!r.package_kind }) });
     }
     return Array.from(orders.values());
   };
   app.get("/api/reborn/kitchen/orders", requireStaff(async (req, res) => {
     const cid = await rebornCompanyId(req);
-    const result = await db.execute(sql`SELECT i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
+    const result = await db.execute(sql`SELECT i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created ${KITCHEN_ITEMS(cid, stationOf(req.query.station), false)} ORDER BY i.id`);
     res.json(groupByOrder((result.rows || result) as any[]));
   }));
   // Takes the dockets still to print (each item is handed out once, so two screens never print the same one) and marks them printed.
@@ -5659,7 +5707,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const station = stationOf(req.body?.station);
     const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t LEFT JOIN pos_products p ON p.id = i.product_id
       WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
-      RETURNING i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
+      RETURNING i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
     res.json({ orders: groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id)) });
   }));
   // The printer failed: hand those dockets back so they print on the next try instead of being lost.

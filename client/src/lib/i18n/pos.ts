@@ -112,6 +112,7 @@ export const posT: Record<string, { en: string; zh: string; id: string }> = {
   'pos.rc.stockOut': { en: 'OUT', zh: '出', id: 'KELUAR' },
   'pos.rc.stockLeft': { en: 'LEFT', zh: '剩', id: 'SISA' },
   'pos.rc.stockNone': { en: 'No stock moved today', zh: '今天没有库存进出', id: 'Tidak ada stok bergerak hari ini' },
+  'pos.rc.free': { en: 'FREE', zh: '免费', id: 'GRATIS' },
   'pos.rc.food': { en: 'FOOD', zh: '食物', id: 'MAKANAN' },
   'pos.rc.drink': { en: 'DRINK', zh: '饮料', id: 'MINUMAN' },
   'pos.rc.otherKind': { en: 'OTHER', zh: '其他', id: 'LAINNYA' },

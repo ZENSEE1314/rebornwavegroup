@@ -9,7 +9,7 @@ import { readSplit } from "@shared/payments";
 import { groupByKind, receiptKind, stockDaySections, type MenuKind } from "@shared/orderTicket";
 import { percentOf } from "@shared/taxFees";
 
-interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; commissionStaffName?: string | null; commissionPercent?: string | number | null; station?: string | null; kind?: MenuKind; productId?: number | null; category?: string | null; }
+interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; isFree?: boolean; commissionStaffName?: string | null; commissionPercent?: string | number | null; station?: string | null; kind?: MenuKind; productId?: number | null; category?: string | null; }
 // Lines that left the bill (rejected, lost) are not on the receipt: they are not in its total either.
 const OFF_RECEIPT = ["rejected", "lost", "cancelled"];
 interface Order {
@@ -133,7 +133,9 @@ function topUpLine(o: Order) {
 
 function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false, showCommission = false, duplicate = false) {
   const when = new Date(o.paidAt || o.createdAt || Date.now()).toLocaleString(localeTag());
-  const items = (o.items || []).filter((it) => !OFF_RECEIPT.includes(String(it.status))).map((it) => `<div class="row"><span>${it.qty}× ${esc(it.name)}</span><span>${rp(it.lineTotal)}</span></div>${lineCommission(it, showCommission)}`).join("");
+  const items = (o.items || []).filter((it) => !OFF_RECEIPT.includes(String(it.status))).map((it) => it.isFree
+    ? `<div class="row"><span>&nbsp;&nbsp;↳ ${it.qty}× ${esc(it.name)} — ${esc(tr("pos.rc.free"))}</span><span>${esc(tr("pos.rc.free"))} ${rp(0)}</span></div>`
+    : `<div class="row"><span>${it.qty}× ${esc(it.name)}</span><span>${rp(it.lineTotal)}</span></div>${lineCommission(it, showCommission)}`).join("");
   const disc = Number(o.discount) > 0 ? `<div class="row"><span>${tr("pos.rc.discount")}${o.discountReason ? ` (${esc(o.discountReason)})` : ""}</span><span>- ${rp(o.discount)}</span></div>` : "";
   const topUp = Number(o.topupCash) || 0;
   // Part of the bill paid with the member's package credit, and what was left to pay.
@@ -195,7 +197,7 @@ const kindLabel = (kind: MenuKind) => tr(kind === "food" ? "pos.rc.food" : kind 
 function kitchenHtml(o: Order, title?: string, reprint = false) {
   const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
   const items = groupByKind(o.items || [], (it) => receiptKind(it))
-    .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}</div>`).join(""))
+    .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}${it.isFree ? ` — ${esc(tr("pos.rc.free"))}` : ""}</div>`).join(""))
     .join("");
   return `
     <h1 class="k">${esc(title || tr("pos.rc.kitchen"))}</h1>

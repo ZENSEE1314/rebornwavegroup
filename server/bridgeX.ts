@@ -1,4 +1,5 @@
 import { stationFor } from "@shared/station";
+import { cleanFreeChoices, freeAllowance, parseFreeDrinkIds } from "@shared/freeDrinks";
 import { secret } from "./secrets";
 import type { Express, Request, Response } from "express";
 import bcrypt from "bcryptjs";
@@ -274,11 +275,28 @@ async function recomputeTicket(ticketId: number) {
 }
 // Append items to an open ticket (running tab): validates ownership, deducts stock, sets KDS station, recomputes totals.
 async function appendTicketItems(companyId: number, ticketId: number, rawItems: any[], source: string) {
-  const productIds = rawItems.map((i) => Number(i.productId)).filter(Boolean);
+  const productIds = rawItems.flatMap((i) => [Number(i.productId), ...(Array.isArray(i.freeChoices) ? i.freeChoices.map((c: any) => Number(c?.productId)) : [])]).filter(Boolean);
   const products = productIds.length ? await db.select().from(posProducts).where(and(eq(posProducts.companyId, companyId), inArray(posProducts.id, productIds))) : [];
-  const lines = rawItems.map((item) => { const product = products.find((r) => r.id === Number(item.productId)); if (!product) throw new Error("A product does not belong to this company"); const qty = Math.max(1, Number(item.qty || 1)); return { product, qty, total: Number(product.price) * qty }; });
+  const lines: any[] = [];
+  for (const item of rawItems) {
+    const product = products.find((r) => r.id === Number(item.productId));
+    if (!product) throw new Error("A product does not belong to this company");
+    const qty = Math.max(1, Math.floor(Number(item.qty || 1)));
+    lines.push({ product, qty, total: Number(product.price) * qty });
+    // Free drinks that come with this item: mix allowed, never over allowance × qty.
+    if (Array.isArray(item.freeChoices) && item.freeChoices.length) {
+      const allowance = freeAllowance(product.freeDrinkQty, qty);
+      const picked = cleanFreeChoices(item.freeChoices, parseFreeDrinkIds(product.freeDrinkItemIds), allowance);
+      if (picked.error) throw new Error(picked.error === "over-allowance" ? `${product.name} gives ${allowance} free drinks — choose ${allowance} or fewer` : `That drink is not one of the free choices for ${product.name}`);
+      for (const choice of picked.choices) {
+        const fp = products.find((r) => r.id === choice.productId);
+        if (!fp || fp.packageKind || fp.isService) throw new Error("A free drink choice is no longer available");
+        lines.push({ product: fp, qty: choice.qty, total: 0, isFree: true, freeParentProductId: product.id });
+      }
+    }
+  }
   if (!lines.length) throw new Error("No valid items");
-  await db.insert(posTicketItems).values(lines.map((l) => ({ orderId: ticketId, productId: l.product.id, name: l.product.name, price: l.product.price, qty: l.qty, lineTotal: String(l.total), source, status: "new", station: stationFor(l.product.category, l.product.station) })));
+  await db.insert(posTicketItems).values(lines.map((l) => ({ orderId: ticketId, productId: l.product.id, name: l.isFree ? `${l.product.name} (free)` : l.product.name, price: l.isFree ? "0" : l.product.price, qty: l.qty, lineTotal: String(l.total), source, status: "new", station: stationFor(l.product.category, l.product.station), isFree: !!l.isFree, freeParentProductId: l.freeParentProductId || null })));
   for (const l of lines) await db.update(posProducts).set({ stock: sql`${posProducts.stock} - ${l.qty}` }).where(and(eq(posProducts.id, l.product.id), eq(posProducts.companyId, companyId)));
   await maybeDeductRecipes(companyId, lines, null);
   await recomputeTicket(ticketId);
@@ -695,6 +713,9 @@ export async function ensureBridgeXSchema() {
     CREATE INDEX IF NOT EXISTS bridge_time_entries_project ON bridge_time_entries(project_id);
     -- Food court: stalls + revenue allocation
     ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS stall_id integer;
+    -- Free drinks with a product (a bottle gives N soft drinks the guest picks, mixing allowed)
+    ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS free_drink_qty integer NOT NULL DEFAULT 0; ALTER TABLE pos_products ADD COLUMN IF NOT EXISTS free_drink_item_ids text;
+    ALTER TABLE pos_ticket_items ADD COLUMN IF NOT EXISTS is_free boolean NOT NULL DEFAULT false; ALTER TABLE pos_ticket_items ADD COLUMN IF NOT EXISTS free_parent_product_id integer;
     CREATE TABLE IF NOT EXISTS bridge_stalls (id serial PRIMARY KEY, company_id integer NOT NULL, name varchar NOT NULL, commission_pct numeric(6,2) NOT NULL DEFAULT 0, contact varchar, active boolean NOT NULL DEFAULT true, created_at timestamp NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS bridge_stalls_company ON bridge_stalls(company_id);
     -- Live gifts
@@ -766,7 +787,7 @@ export function registerBridgeXRoutes(app: Express) {
     if (!(await moduleEnabled(tbl.company_id, "qr_ordering"))) return res.status(403).json({ message: "QR ordering is not enabled here" });
     const [company] = await db.select().from(bridgeCompanies).where(eq(bridgeCompanies.id, tbl.company_id)).limit(1);
     const menu = await db.select().from(posProducts).where(and(eq(posProducts.companyId, tbl.company_id), eq(posProducts.active, true), eq(posProducts.archived, false)));
-    res.json({ table: { id: tbl.id, name: tbl.name }, company: { appName: company?.appName || company?.name, logoUrl: company?.logoUrl, theme: company?.theme }, menu: menu.filter((m) => m.posVisible !== false).map((m) => ({ id: m.id, name: m.name, price: m.price, category: m.category, imageUrl: m.imageUrl })) });
+    res.json({ table: { id: tbl.id, name: tbl.name }, company: { appName: company?.appName || company?.name, logoUrl: company?.logoUrl, theme: company?.theme }, menu: menu.filter((m) => m.posVisible !== false).map((m) => ({ id: m.id, name: m.name, price: m.price, category: m.category, imageUrl: m.imageUrl, freeDrinkQty: m.freeDrinkQty || 0, freeDrinkItems: (m.freeDrinkQty > 0 ? parseFreeDrinkIds(m.freeDrinkItemIds).map((id) => menu.find((x) => x.id === id)).filter(Boolean).map((x) => ({ id: x!.id, name: x!.name, stock: x!.stock })) : []) })) });
   }));
   app.post("/api/v1/order/:token", route(async (req, res) => {
     const [tbl] = (await db.execute(sql`SELECT * FROM bridge_tables WHERE qr_token=${req.params.token} LIMIT 1`)).rows as any[];
