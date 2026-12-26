@@ -6,8 +6,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { RebornLayout } from "@/components/RebornLayout";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/lib/i18n";
-import { printKitchen } from "@/lib/receipt";
-import { printClaimedOrders, printRetryDelayMs } from "@shared/orderTicket";
+import { printKitchen, canPrintSilently } from "@/lib/receipt";
+import { cleanPrintCopies, printClaimedOrders, printOrderCopies, printRetryDelayMs } from "@shared/orderTicket";
 import { useIsOffline } from "@/lib/offline-sales";
 import { Check, Printer } from "lucide-react";
 
@@ -53,12 +53,21 @@ export default function RebornKitchen() {
   const { data: orders = [] } = useQuery<KitchenOrder[]>({ queryKey: listKey, queryFn: () => apiRequest("GET", `/api/reborn/kitchen/orders?station=${station}`).then((r) => r.json()), enabled: isStaff, refetchInterval: REFRESH_MS });
 
   const titleFor = (value: string) => (value === "bar" ? t("pos.kitchen.docketBar") : value === "dessert" ? t("pos.kitchen.docketDessert") : undefined);
-  const printOrder = (order: KitchenOrder, reprint = false) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderedByName: (order as any).orderedByName || undefined, orderMode: order.orderMode || undefined, createdAt: (order as any).addedAt || order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station), { reprint });
+  // Same copies setting as the counter (default 2): whichever silent screen claims, 2 pcs come out.
+  const printOrder = (order: KitchenOrder, reprint = false) => printOrderCopies(order, cleanPrintCopies(saved("rw.pos.itemPrintCopies", "2")), (_o, copy, total) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderedByName: (order as any).orderedByName || undefined, orderMode: order.orderMode || undefined, createdAt: (order as any).addedAt || order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station), { reprint, copy, copies: total }));
+  // Only a screen that prints with no press may claim dockets. A browser/tablet claiming one popped
+  // a print window and waited for a tap — and took the docket away from the counter POS app.
+  const [silent, setSilent] = useState(canPrintSilently);
+  useEffect(() => {
+    if (silent) return;
+    const timer = setInterval(() => { if (canPrintSilently()) setSilent(true); }, 1000);
+    return () => clearInterval(timer);
+  }, [silent]);
 
   // New items: take the dockets still to print (the server hands each one out once) and print them.
   useEffect(() => {
-    if (!isStaff || !isAutoPrint) return;
-    const timer = setInterval(async () => {
+    if (!isStaff || !isAutoPrint || !silent) return;
+    const claimOnce = async () => {
       if (busy.current || Date.now() < retryAt.current) return;
       busy.current = true;
       try {
@@ -76,10 +85,12 @@ export default function RebornKitchen() {
           } else failures.current = 0;
         }
       } catch { /* offline or signed out: the next round tries again */ } finally { busy.current = false; }
-    }, REFRESH_MS);
+    };
+    void claimOnce();
+    const timer = setInterval(() => { void claimOnce(); }, REFRESH_MS);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isStaff, isAutoPrint, station]);
+  }, [isStaff, isAutoPrint, station, silent]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
 
   // What is ready and not yet collected, and who made it ready (every staff member sees it here, not only the cook).
@@ -103,8 +114,8 @@ export default function RebornKitchen() {
           {STATIONS.map((value) => <button key={value} type="button" onClick={() => chooseStation(value)} aria-pressed={station === value} className={`rounded-xl px-4 py-2 text-sm font-bold ${station === value ? "bg-amber-400 text-black" : "bg-white/5 text-white/70"}`}>{label(value)}</button>)}
         </div>
       </div>
-      <label className="mb-1 flex items-center gap-2 text-sm"><input type="checkbox" checked={isAutoPrint} onChange={(e) => toggleAutoPrint(e.target.checked)} />{t("pos.kitchen.autoPrint")}</label>
-      <p className="mb-3 text-[11px] text-white/45">{t("pos.kitchen.printHint")}</p>
+      <label className="mb-1 flex items-center gap-2 text-sm"><input type="checkbox" checked={isAutoPrint} disabled={!silent} onChange={(e) => toggleAutoPrint(e.target.checked)} />{t("pos.kitchen.autoPrint")}</label>
+      <p className="mb-3 text-[11px] text-white/45">{silent ? t("pos.kitchen.printHint") : t("pos.kitchen.silentOnly")}</p>
       {isOffline && <p className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-100">📴 {t("pos.kitchen.offline")}</p>}
       {readyItems.length > 0 && (
         <div className="mb-3 rounded-2xl border border-pink-400/40 bg-pink-500/10 p-3">

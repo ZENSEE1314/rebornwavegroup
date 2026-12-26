@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupByKind, printClaimedOrders, printRetryDelayMs, receiptKind, stockDayRows, stockDaySections, type ClaimedOrder } from "./orderTicket.ts";
+import { cleanPrintCopies, groupByKind, printClaimedOrders, printOrderCopies, printRetryDelayMs, receiptKind, stockDayRows, stockDaySections, type ClaimedOrder } from "./orderTicket.ts";
 
 const order = (orderId: number, itemIds: number[]): ClaimedOrder => ({
   orderId, orderNo: `RW-${orderId}`, tableNumber: "5",
@@ -24,6 +24,34 @@ test("a printer failure stops the run and hands the rest back, nothing lost", as
 test("a throwing printer counts as a failure, not a crash", async () => {
   const run = await printClaimedOrders([order(1, [11])], async () => { throw new Error("printer offline"); });
   assert.deepEqual(run.failedItemIds, [11]);
+});
+
+test("copies: 2 by default, adjustable 1-3, junk falls back to 2", () => {
+  assert.equal(cleanPrintCopies(undefined), 2);
+  assert.equal(cleanPrintCopies("2"), 2);
+  assert.equal(cleanPrintCopies(1), 1);
+  assert.equal(cleanPrintCopies(3), 3);
+  assert.equal(cleanPrintCopies(9), 3);
+  assert.equal(cleanPrintCopies(0), 2);
+  assert.equal(cleanPrintCopies("x"), 2);
+});
+
+test("a confirmed order prints copy 1 then copy 2, no press needed", async () => {
+  const seen: string[] = [];
+  const ok = await printOrderCopies(order(1, [11]), 2, async (o, copy, total) => { seen.push(`${o.orderId}:${copy}/${total}`); return true; });
+  assert.equal(ok, true);
+  assert.deepEqual(seen, ["1:1/2", "1:2/2"]);
+});
+
+test("copy 2 failing fails the docket so both copies retry together", async () => {
+  const seen: number[] = [];
+  const ok = await printOrderCopies(order(1, [11]), 2, async (_o, copy) => { seen.push(copy); return copy === 1; });
+  assert.equal(ok, false);
+  assert.deepEqual(seen, [1, 2]);
+  // Through the claim run, that failure hands the items back for the retry.
+  const run = await printClaimedOrders([order(1, [11]), order(2, [21])], (o) => printOrderCopies(o, 2, async (_x, copy) => !(o.orderId === 1 && copy === 2)));
+  assert.deepEqual(run.printedItemIds, []);
+  assert.deepEqual(run.failedItemIds, [11, 21]);
 });
 
 test("retry wait grows then caps at a minute", () => {

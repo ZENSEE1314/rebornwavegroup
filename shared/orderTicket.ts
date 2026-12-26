@@ -65,6 +65,27 @@ export async function printClaimedOrders(orders: ClaimedOrder[], printOne: (orde
   return { printedOrders, printedItemIds: printedOrders.flatMap((o) => o.items.map((it) => it.id)), failedItemIds: [] };
 }
 
+/** Item-receipt copies per confirmed order: 2 by default (one to serve from, one spare), adjustable 1-3. */
+export function cleanPrintCopies(value: unknown): number {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 1 ? Math.min(3, n) : 2;
+}
+
+/**
+ * Prints every copy of one docket in order (COPY 1, then COPY 2...). Stops at the first failure and
+ * reports false, so the caller hands the items back (unclaim) and BOTH copies retry together —
+ * a copy that already came out is marked with its copy number, so staff can spot the repeat.
+ */
+export async function printOrderCopies<T>(order: T, copies: unknown, printOne: (order: T, copy: number, total: number) => Promise<boolean>): Promise<boolean> {
+  const total = cleanPrintCopies(copies);
+  for (let copy = 1; copy <= total; copy++) {
+    let ok = false;
+    try { ok = await printOne(order, copy, total); } catch { ok = false; }
+    if (!ok) return false;
+  }
+  return true;
+}
+
 /** How long to wait before claiming again after a print failure: 15s, 30s, then 60s. */
 export function printRetryDelayMs(consecutiveFailures: number): number {
   if (consecutiveFailures <= 0) return 0;

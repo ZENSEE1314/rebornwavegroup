@@ -194,7 +194,7 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
 
 // The item receipt staff serve from: big table, time, who ordered, then items big, split FOOD / DRINK / OTHER. No prices.
 const kindLabel = (kind: MenuKind) => tr(kind === "food" ? "pos.rc.food" : kind === "drink" ? "pos.rc.drink" : "pos.rc.otherKind");
-function kitchenHtml(o: Order, title?: string, reprint = false) {
+function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies = 1) {
   const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
   const items = groupByKind(o.items || [], (it) => receiptKind(it))
     .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}${it.isFree ? ` — ${esc(tr("pos.rc.free"))}` : ""}</div>`).join(""))
@@ -202,6 +202,7 @@ function kitchenHtml(o: Order, title?: string, reprint = false) {
   return `
     <h1 class="k">${esc(title || tr("pos.rc.kitchen"))}</h1>
     ${reprint ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.reprint"))}</div>` : ""}
+    ${copies > 1 ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.copyOf", { copy, copies }))}</div>` : ""}
     <div class="c" style="font-size:30px;font-weight:bold;line-height:1.2;">${esc(tr("pos.rc.tableN", { n: o.tableNumber || "-" }))}</div>
     <div class="c mode">${mode(o.orderMode)}</div>
     <hr/>
@@ -304,8 +305,18 @@ export function printPaperTest() {
   }
   return printDoc(`<div style="position:relative;width:${RULER_MM}mm;height:16mm;margin-left:-4mm">${marks.join("")}</div><div class="c b" style="font-size:11px;margin-top:2mm;">${esc(tr("pos.rc.paperTestTitle"))}</div><div class="muted" style="margin-top:2mm;">${esc(tr("pos.rc.paperTestHelp"))}</div>`, undefined, true);
 }
-export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean } = {}) {
-  return printDoc(kitchenHtml(order, title, !!opts.reprint));
+export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean; copy?: number; copies?: number } = {}) {
+  return printDoc(kitchenHtml(order, title, !!opts.reprint, opts.copy || 1, opts.copies || 1));
+}
+
+/**
+ * True only where printing needs no press: the Windows POS app (silent) or the native app bridge.
+ * A plain browser would pop a print window and wait for a tap, so it must never CLAIM an auto-print
+ * docket — claiming is what took dockets away from the counter and left staff pressing Print.
+ */
+export function canPrintSilently(): boolean {
+  if (typeof window === "undefined") return false;
+  return !!(window as any).rebornDesktop?.printHtml || !!(window as any).ReactNativeWebView?.postMessage;
 }
 
 // End-of-day stock slip: FOOD then DRINK (then OTHER), per item ONLY in today, out today, left, subtotal per section. No prices, no revenue.
