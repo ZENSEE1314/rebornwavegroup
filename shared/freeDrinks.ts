@@ -15,7 +15,12 @@ export function parseFreeDrinkIds(value: unknown): number[] {
     try { list = JSON.parse(value || "[]"); } catch { return []; }
   }
   if (!Array.isArray(list)) return [];
-  return Array.from(new Set(list.map((x) => Math.floor(Number(x))).filter((x) => x > 0))).slice(0, 100);
+  return Array.from(new Set(list.map((x) => Math.floor(Number(x))).filter((x) => x > 0))).slice(0, 500);
+}
+
+/** Admin picker "select all": add ids to the picked list, deduped, order kept. */
+export function withFreeIdsPicked(picked: number[], ids: number[]): number[] {
+  return Array.from(new Set([...picked, ...ids].map((x) => Math.floor(Number(x))).filter((x) => x > 0))).slice(0, 500);
 }
 
 /** How many free drinks an order line earns: per-unit allowance × units ordered. */

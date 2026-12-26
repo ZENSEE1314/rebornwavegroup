@@ -41,6 +41,7 @@ import { DuplicateLines } from "@/components/DuplicateLines";
 import { PRICE_POSTER_QUESTION } from "@shared/priceAsk";
 import { SALE_REF, findDuplicates, groupByDay } from "@shared/accountingEntries";
 import { matchesAccountQuery } from "@shared/accountSearch";
+import { withFreeIdsPicked } from "@shared/freeDrinks";
 import type { KeptBottleTotals } from "@shared/keptBottles";
 import SortableTh from "@/components/SortableTh";
 import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
@@ -2912,7 +2913,12 @@ function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v
   const qty = Number(value.freeDrinkQty) || 0;
   const toggle = (id: number) => onChange({ ...value, freeDrinkItemIds: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
   const choices = products.filter((x) => x.id !== selfId && !x.packageKind && !x.isService && !x.bundleItemId);
-  const shown = choices.filter((x) => picked.includes(x.id) || matchesSearch(`${x.name} ${x.category || ""}`, query));
+  const matching = choices.filter((x) => matchesSearch(`${x.name} ${x.category || ""}`, query));
+  // Picked drinks stay visible even when the search filters them out.
+  const shown = choices.filter((x) => picked.includes(x.id) || matching.includes(x));
+  const pickedNames = choices.filter((x) => picked.includes(x.id)).map((x) => x.name);
+  const selectIds = (ids: number[]) => onChange({ ...value, freeDrinkItemIds: withFreeIdsPicked(picked, ids) });
+  const btn = "min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35";
   return (
     <div className="mb-2 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -2926,6 +2932,16 @@ function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v
         <>
           <p className="mt-2 text-xs text-white/60">{t("admin.free.chooseFrom")}</p>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} className={inp + " mt-1 w-full"} />
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <button type="button" className={btn} disabled={matching.length === 0 || matching.every((x) => picked.includes(x.id))}
+              onClick={() => selectIds(matching.map((x) => x.id))}>{t("admin.free.selectAllShown", { n: matching.length })}</button>
+            <button type="button" className={btn} disabled={choices.length === 0 || choices.every((x) => picked.includes(x.id))}
+              onClick={() => selectIds(choices.map((x) => x.id))}>{t("admin.free.selectAllDrinks", { n: choices.length })}</button>
+            <button type="button" className={btn} disabled={picked.length === 0}
+              onClick={() => onChange({ ...value, freeDrinkItemIds: [] })}>{t("admin.free.clearAll")}</button>
+            <span className="text-xs font-bold text-emerald-300">{t("admin.free.selectedCount", { n: picked.length })}</span>
+          </div>
+          {pickedNames.length > 0 && <p className="mt-1 max-h-16 overflow-y-auto break-words text-[11px] text-white/50">{t("admin.free.selectedList", { names: pickedNames.join(", ") })}</p>}
           <div className="mt-1.5 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
             {shown.map((x) => (
               <button type="button" key={x.id} onClick={() => toggle(x.id)} aria-pressed={picked.includes(x.id)}
