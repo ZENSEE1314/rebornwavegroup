@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds, withFreeIdsPicked } from "./freeDrinks";
+import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds, withFreeIdsPicked } from "./freeDrinks";
 
 describe("free drinks with a bottle", () => {
   test("allowance scales with bottles ordered", () => {
@@ -72,5 +72,28 @@ describe("free drinks with a bottle", () => {
     expect(freeDrinkConfig(4, [])).toEqual({ freeDrinkQty: 0, freeDrinkItemIds: null });
     expect(freeDrinkConfig(0, [10])).toEqual({ freeDrinkQty: 0, freeDrinkItemIds: null });
     expect(freeDrinkConfig(4, [10, 7], 7)).toEqual({ freeDrinkQty: 4, freeDrinkItemIds: "[10]" });
+  });
+
+  test("bulk apply: same setting to many bottles, self removed from choices", () => {
+    const plan = bulkFreeDrinkPlan([1, 2, 2, 0, -3], 4, [10, 11, 1]);
+    expect(plan.invalidIds).toEqual([]);
+    expect(plan.updates).toEqual([
+      { productId: 1, freeDrinkQty: 4, freeDrinkItemIds: "[10,11]" },
+      { productId: 2, freeDrinkQty: 4, freeDrinkItemIds: "[10,11,1]" },
+    ]);
+    expect(cleanBulkProductIds("nope")).toEqual([]);
+  });
+
+  test("bulk apply: qty 0 turns free drinks off for all selected", () => {
+    expect(bulkFreeDrinkPlan([1, 2], 0, [10]).updates).toEqual([
+      { productId: 1, freeDrinkQty: 0, freeDrinkItemIds: null },
+      { productId: 2, freeDrinkQty: 0, freeDrinkItemIds: null },
+    ]);
+  });
+
+  test("bulk apply: a product whose only choice is itself is invalid, others still planned", () => {
+    const plan = bulkFreeDrinkPlan([10, 2], 4, [10]);
+    expect(plan.invalidIds).toEqual([10]);
+    expect(plan.updates).toEqual([{ productId: 2, freeDrinkQty: 4, freeDrinkItemIds: "[10]" }]);
   });
 });

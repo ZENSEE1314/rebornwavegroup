@@ -27,7 +27,7 @@ import { RECEIPT_QR_KINDS, receiptQrText } from "@shared/receiptQr";
 import { parseReceiptText } from "@shared/receiptText";
 import { MAX_PERCENT, canEarn, commissionFor, commissionForPart, eligibleStaffOf, ruleOf, splitPartsOf } from "@shared/itemCommission";
 import { cleanDays, clockInZone, dealOf, freeUnitsFor, freeUnitsGiven, type DealState, hasHappyWindow, inHappyHours, isHappyNow, isOffHours, isValidClock, MAX_DEAL_QTY, salePriceNow } from "@shared/happyHour";
-import { cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds } from "@shared/freeDrinks";
+import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds } from "@shared/freeDrinks";
 import { CUSTOM_PALETTE, DEFAULT_APP_SKIN, DEFAULT_CUSTOM_COLOURS, cleanAppColours, isAppFont, isAppSkin, isPaletteChoice } from "@shared/appSkins";
 import { cleanPayrollRules, computeContributions, defaultPayrollRules, asResidency } from "@shared/payrollRules";
 import { storage } from "./storage";
@@ -4761,6 +4761,36 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     res.json(row);
   }));
 
+  // Set the same free-drinks setting on many products at once (e.g. every
+  // hard-liquor bottle gives 4 soft drinks), so it is keyed in once.
+  app.post("/api/reborn/admin/pos/products/free-drinks-bulk", requireManager(async (req, res) => {
+    const b = req.body || {};
+    const cid = await rebornCompanyId(req);
+    const ids = cleanBulkProductIds(b.productIds);
+    if (!ids.length) return res.status(400).json({ message: tr(req, { en: "Select at least one product first.", zh: "请先至少选择一个商品。", id: "Pilih minimal satu produk dulu." }) });
+    // Copy-from: take the setting of one product that already has it.
+    let qty = b.freeDrinkQty, choiceIds = b.freeDrinkItemIds;
+    if (Number(b.copyFromProductId) > 0) {
+      const [source] = await db.select().from(posProducts).where(and(eq(posProducts.id, Number(b.copyFromProductId)), eq(posProducts.companyId, cid), eq(posProducts.archived, false)));
+      if (!source || !(source.freeDrinkQty > 0)) return res.status(400).json({ message: tr(req, { en: "That product has no free-drinks setting to copy.", zh: "该商品没有可复制的送饮料设置。", id: "Produk itu tidak punya pengaturan minuman gratis untuk disalin." }) });
+      qty = source.freeDrinkQty; choiceIds = source.freeDrinkItemIds;
+    }
+    const targets = await db.select({ id: posProducts.id, packageKind: posProducts.packageKind }).from(posProducts)
+      .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), inArray(posProducts.id, ids)));
+    const eligible = targets.filter((x) => !x.packageKind).map((x) => x.id);
+    if (!eligible.length) return res.status(400).json({ message: tr(req, { en: "None of the selected products can take a free-drinks setting.", zh: "所选商品都不能设置送饮料。", id: "Tidak ada produk terpilih yang bisa diberi pengaturan minuman gratis." }) });
+    // Choices must really exist here (same rule as the single-product form).
+    const checked = await freeDrinkFields({ freeDrinkQty: qty, freeDrinkItemIds: choiceIds }, cid);
+    if ("error" in checked) return res.status(400).json({ message: checked.error });
+    const plan = bulkFreeDrinkPlan(eligible, checked.freeDrinkQty, checked.freeDrinkItemIds);
+    if (plan.invalidIds.length) return res.status(400).json({ message: tr(req, { en: "Pick at least one more free-drink choice: a product cannot be its own free drink.", zh: "请再多勾选一种可选饮料：商品不能送自己。", id: "Centang minimal satu pilihan minuman gratis lagi: produk tidak bisa jadi minuman gratisnya sendiri." }) });
+    await db.transaction(async (tx) => {
+      for (const u of plan.updates)
+        await tx.update(posProducts).set({ freeDrinkQty: u.freeDrinkQty, freeDrinkItemIds: u.freeDrinkItemIds }).where(and(eq(posProducts.id, u.productId), eq(posProducts.companyId, cid)));
+    });
+    await logAdmin(req, { targetType: "pos_product", action: "free_drinks_bulk", entityType: "product", description: `Free drinks set on ${plan.updates.length} products: ${checked.freeDrinkQty} per unit, ${parseFreeDrinkIds(checked.freeDrinkItemIds).length} choices` });
+    res.json({ ok: true, updated: plan.updates.length, skipped: ids.length - plan.updates.length, freeDrinkQty: checked.freeDrinkQty });
+  }));
   // Stock-in — receive inventory. Records a movement and (if unit cost given) a purchase expense.
   app.post("/api/reborn/pos/stock-in", requireStaff(async (req, res) => {
     const id = Number(req.body?.productId); const qty = Math.floor(Number(req.body?.qty) || 0);

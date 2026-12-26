@@ -61,3 +61,28 @@ export function freeDrinkConfig(qty: unknown, ids: unknown, selfId?: number): { 
   if (per <= 0 || !list.length) return { freeDrinkQty: 0, freeDrinkItemIds: null };
   return { freeDrinkQty: per, freeDrinkItemIds: JSON.stringify(list) };
 }
+
+/** Product ids picked for a bulk free-drinks apply: whole, positive, deduped. */
+export function cleanBulkProductIds(raw: unknown): number[] {
+  return Array.from(new Set((Array.isArray(raw) ? raw : []).map((x) => Math.floor(Number(x))).filter((x) => x > 0))).slice(0, 500);
+}
+
+export interface BulkFreeDrinkUpdate { productId: number; freeDrinkQty: number; freeDrinkItemIds: string | null }
+
+/**
+ * One free-drinks setting applied to many products at once, so the admin keys
+ * it once for e.g. every hard-liquor bottle. Each product's own id is removed
+ * from its choice list (a bottle cannot be its own free drink); a product left
+ * with no choices while qty > 0 is reported invalid instead of silently off.
+ */
+export function bulkFreeDrinkPlan(productIds: unknown, qty: unknown, choiceIds: unknown): { updates: BulkFreeDrinkUpdate[]; invalidIds: number[] } {
+  const updates: BulkFreeDrinkUpdate[] = [];
+  const invalidIds: number[] = [];
+  for (const productId of cleanBulkProductIds(productIds)) {
+    const config = freeDrinkConfig(qty, choiceIds, productId);
+    const wanted = Math.min(MAX_FREE_DRINK_QTY, Math.max(0, Math.floor(Number(qty) || 0)));
+    if (wanted > 0 && !config.freeDrinkQty) { invalidIds.push(productId); continue; }
+    updates.push({ productId, ...config });
+  }
+  return { updates, invalidIds };
+}
