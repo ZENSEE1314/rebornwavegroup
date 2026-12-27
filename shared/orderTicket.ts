@@ -3,6 +3,22 @@ import { kindOf, MENU_KINDS, type MenuKind } from "./itemProfit";
 
 export type { MenuKind };
 
+/**
+ * Date + time for printed receipts, always Batam time (Asia/Jakarta / WIB) whatever timezone the
+ * printing PC or phone is set to: "Sun 27 Dec 2026, 17:46 WIB". Invalid/missing value -> "".
+ */
+export function formatReceiptDateTime(value: string | number | Date | null | undefined, locale = "en-GB"): string {
+  if (value === null || value === undefined || value === "") return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat(locale, {
+    timeZone: "Asia/Jakarta", weekday: "short", day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  return `${get("weekday")} ${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} WIB`;
+}
+
 // One claimed docket: an order and the new items on it that still have to be served.
 export interface ClaimedOrder {
   orderId: number;
