@@ -5772,7 +5772,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const result = await db.execute(sql`WITH claimed AS (
         UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t
         WHERE t.id = i.order_id AND t.company_id = ${cid}::int AND t.status = 'open'
-          AND i.status IN ('accepted', 'ready', 'served') AND i.added_at >= now() - interval '18 hours'
+          AND i.status IN ('accepted', 'ready', 'served') AND COALESCE(i.added_at, t.created_at) >= now() - interval '18 hours'
           AND i.printed_at IS NULL ${stationClause}
         RETURNING i.id
       )
@@ -5788,7 +5788,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     // Diagnostic for the counter card: how many recent items are still unprinted, by status, so a
     // silent no-print is visible on screen instead of guessed at (pending = waiting for Accept).
     const waiting = await db.execute(sql`SELECT i.status, count(*)::int AS n FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id
-      WHERE t.company_id = ${cid} AND t.status = 'open' AND i.printed_at IS NULL AND i.added_at >= now() - interval '18 hours' GROUP BY i.status`);
+      WHERE t.company_id = ${cid} AND t.status = 'open' AND i.printed_at IS NULL AND COALESCE(i.added_at, t.created_at) >= now() - interval '18 hours' GROUP BY i.status`);
+    if (orders.length) console.log(`[pos] auto-print claim: ${orders.length} order(s), items ${orders.flatMap((o: any) => o.items.map((i: any) => i.id)).join(",")}`);
     res.json({ orders, waiting: ((waiting.rows || waiting) as any[]).map((r) => ({ status: r.status, n: Number(r.n) })), checkedAt: new Date().toISOString() });
   }));
   // The printer failed: hand those dockets back so they print on the next try instead of being lost.
@@ -5800,6 +5801,27 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
       WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status IN ('accepted', 'ready', 'served') AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})
       RETURNING i.id`);
     res.json({ ok: true, returned: ((result.rows || result) as any[]).length });
+  }));
+  // Print ONE item's receipt from its row (next to Edit/Move): claims that item (+ its free-drink
+  // lines) so auto-print will not print it again; already-printed items come back as a reprint.
+  app.post("/api/reborn/pos/items/:id/print", requireStaff(async (req, res) => {
+    const cid = await rebornCompanyId(req);
+    const id = Number(req.params.id);
+    const rows = ((await db.execute(sql`SELECT i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.free_parent_product_id, i.added_at, i.added_by_name, i.printed_at, i.status,
+        p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created
+      FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id LEFT JOIN pos_products p ON p.id = i.product_id
+      WHERE t.company_id = ${cid}::int AND (i.id = ${id}::int OR (i.is_free AND i.order_id = (SELECT order_id FROM pos_ticket_items WHERE id = ${id}::int)
+        AND i.free_parent_product_id = (SELECT product_id FROM pos_ticket_items WHERE id = ${id}::int)))
+      ORDER BY i.is_free, i.id`)).rows || []) as any[];
+    const main = rows.find((r) => r.id === id);
+    if (!main) return res.status(404).json({ message: "Item not found" });
+    if (["rejected", "lost", "cancelled"].includes(main.status)) return res.status(400).json({ message: "Item cannot print" });
+    const picked = main.is_free ? [main] : rows;
+    const reprint = !!main.printed_at;
+    const itemIds = picked.map((r) => r.id);
+    await db.execute(sql`UPDATE pos_ticket_items SET printed_at = COALESCE(printed_at, now()) WHERE id IN (${sql.join(itemIds.map((x: number) => sql`${x}`), sql`, `)})`);
+    console.log(`[pos] individual item print: item ${id} table ${main.table_number || "-"} reprint=${reprint}`);
+    res.json({ order: groupByOrder(picked)[0], reprint, itemIds });
   }));
   // End-of-day stock slip data: per item only in today / out today / left (venue day 08:00-08:00, Batam time).
   // Stock already moves with a timestamp on every order and restock (stock_movements), so in/out are real counts.

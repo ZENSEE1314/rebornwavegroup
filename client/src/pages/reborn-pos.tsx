@@ -1139,6 +1139,29 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
     },
     onSettled: () => { invalidate(); qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] }); },
   });
+  // Print ONE item's receipt from its row: server claims it (+ free-drink lines) so auto-print
+  // will not repeat it; an already-printed item prints marked REPRINT. Copies follow the
+  // counter auto-print setting. A failed first print is handed back for auto-print retry.
+  const [printingItemId, setPrintingItemId] = useState<number | null>(null);
+  const printItem = async (it: any) => {
+    setPrintingItemId(it.id);
+    try {
+      const d = await post(`/api/reborn/pos/items/${it.id}/print`);
+      const copies = cleanPrintCopies(localStorage.getItem(ITEM_PRINT_COPIES_KEY));
+      const ok = await printOrderCopies(d.order, copies, (_o, copy, total) => printKitchen({
+        orderNo: d.order.orderNo, tableNumber: d.order.tableNumber || undefined, memberName: d.order.memberName || undefined,
+        orderedByName: d.order.orderedByName || undefined, orderMode: d.order.orderMode || undefined,
+        createdAt: d.order.addedAt || d.order.createdAt,
+        items: d.order.items.map((item: any) => ({ ...item, price: 0, lineTotal: 0 })),
+      } as any, t("pos.rc.newOrder"), { reprint: !!d.reprint, copy, copies: total }));
+      if (ok) toast({ title: t("pos.item.printed") });
+      else {
+        if (!d.reprint) await post("/api/reborn/kitchen/unclaim", { itemIds: d.itemIds }).catch(() => {});
+        toast({ title: t("pos.item.printFailed", { e: lastPrintError() || "printer refused" }), variant: "destructive" });
+      }
+    } catch (e: any) { toast({ title: t("pos.item.printFailed", { e: shortPrintError(e) }), variant: "destructive" }); }
+    finally { setPrintingItemId(null); }
+  };
   const [ask, setAsk] = useState<{ kind: "remove" | "lose"; item: any } | null>(null);
   const [lineEdit, setLineEdit] = useState<any>(null);
   // Removing or losing a line shows at once (the bill and the total follow); the server's answer then confirms it, or the line comes back.
@@ -1255,6 +1278,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
                       <div className="flex flex-wrap gap-1.5 pb-1">
                         {it.status === "ready" && <><span className="ml-1 text-[10px] text-pink-300">{t("pos.item.ready")}{it.readyByName ? ` · ${t("pos.item.by2", { n: it.readyByName })}` : ""}</span> <button onClick={() => itemStatus.mutate({ id: it.id, status: "served" })} className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-500 text-black">{t("pos.item.collected")}</button></>}
                         {it.status === "accepted" && <button onClick={() => itemStatus.mutate({ id: it.id, status: "served" })} className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white/10 text-white/70">{t("pos.item.markServed")}</button>}
+                        <button onClick={() => void printItem(it)} disabled={printingItemId === it.id} className="px-2 py-1 rounded-md text-[11px] font-bold bg-amber-400/20 text-amber-200 border border-amber-400/40 disabled:opacity-50">{t("pos.item.print")}</button>
                         <button onClick={() => setLineEdit(it)} className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white/10 text-white/60">{t("pos.line.edit")}</button>
                         <button onClick={() => { const tn = prompt(t("pos.item.movePrompt", { name: it.name }), ""); if (tn && tn.trim()) itemEdit.mutate({ id: it.id, op: "move", body: { tableNumber: tn.trim() } }); }} className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white/10 text-white/60">{t("pos.item.move")}</button>
                         <button onClick={() => setAsk({ kind: "remove", item: it })} className="px-2 py-1 rounded-md text-[11px] font-semibold bg-red-500/15 text-red-200">{t("pos.item.remove")}</button>
