@@ -20,7 +20,7 @@ import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError } from "@/lib/receipt";
-import { ACCEPT_PRINT_EVENT, cleanPrintCopies, createCoalescedRunner, printClaimedOrders, printOrderCopies, printRetryDelayMs, shouldPrintOnItemStatus, type ClaimedOrder } from "@shared/orderTicket";
+import { ACCEPT_PRINT_EVENT, cleanPrintCopies, createCoalescedRunner, printClaimedOrders, printOrderCopies, printRetryDelayMs, shortPrintError, shouldPrintOnItemStatus, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { parseFreeDrinkIds } from "@shared/freeDrinks";
 import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
@@ -756,7 +756,7 @@ function CounterAutoPrint() {
         }
       } catch (e: any) {
         // Offline / signed out / server error: show it here, keep trying every round.
-        setDiag({ at: Date.now(), kind: "error", detail: String(e?.message || e || "check failed").replace(/^\d{3}:\s*/, "") });
+        setDiag({ at: Date.now(), kind: "error", detail: shortPrintError(e) });
       } finally { busy.current = false; }
     };
     // Coalesced: an Accept tap during a running claim queues one re-run, never a pile-up.

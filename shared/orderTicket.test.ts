@@ -161,3 +161,10 @@ test("accept during a running claim queues exactly one re-run, force wins", asyn
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(runs, [false, true, false]);
 });
+
+test("diagnostic error is short, no raw SQL shown to staff", async () => {
+  const { shortPrintError } = await import("./orderTicket.ts");
+  assert.equal(shortPrintError("Failed query: UPDATE pos_ticket_items i SET printed_at=now() params: 1,all,all"), "server claim failed — update/redeploy needed");
+  assert.equal(shortPrintError("500: printer offline"), "printer offline");
+  assert.equal(shortPrintError(""), "check failed");
+});

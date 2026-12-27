@@ -191,3 +191,11 @@ export function createCoalescedRunner(run: (force: boolean) => Promise<void>): (
   };
   return trigger;
 }
+
+/** Staff-facing auto-print error: one short line, never raw SQL/params on the counter screen. */
+export function shortPrintError(message: unknown): string {
+  const text = String((message as any)?.message || message || "").replace(/^\d{3}:\s*/, "").trim();
+  if (/failed query|UPDATE pos_ticket_items|params:/i.test(text)) return "server claim failed — update/redeploy needed";
+  const first = text.split("\n")[0].slice(0, 120);
+  return first || "check failed";
+}
