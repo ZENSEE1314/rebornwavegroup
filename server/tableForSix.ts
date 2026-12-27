@@ -114,11 +114,11 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     const myBookings = [];
     for (const b of mine) {
       const reveal = !!b.table_no && isRevealDay(b.session_date, todayWib());
-      let tablemates: string[] = [];
+      let tablemates: { bookingId: number; firstName: string }[] = [];
       if (reveal) {
-        const mates = await rows(sql`SELECT member_name FROM t6_bookings WHERE session_id = ${b.session_id}
+        const mates = await rows(sql`SELECT id, member_name FROM t6_bookings WHERE session_id = ${b.session_id}
           AND table_no = ${b.table_no} AND id <> ${b.id} AND status IN ('matched','checked_in') ORDER BY id`);
-        tablemates = mates.map((m) => firstNameOf(m.member_name));
+        tablemates = mates.map((m) => ({ bookingId: m.id, firstName: firstNameOf(m.member_name) }));
       }
       myBookings.push({
         ...bookingView(b), sessionDate: b.session_date, startTime: b.start_time, sessionTitle: b.session_title,
