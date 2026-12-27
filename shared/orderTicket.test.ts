@@ -139,3 +139,25 @@ test("ready/served items still claim a docket; pending/rejected/old backlog do n
   assert.equal(isClaimableItem("lost", now - 60_000, now), false);
   assert.equal(isClaimableItem("served", now - AUTO_PRINT_WINDOW_MS - 1, now), false);
 });
+
+test("counter Accept triggers an immediate print; other statuses do not", async () => {
+  const { shouldPrintOnItemStatus, ACCEPT_PRINT_EVENT } = await import("./orderTicket.ts");
+  assert.equal(shouldPrintOnItemStatus("accepted"), true);
+  for (const s of ["pending", "ready", "served", "rejected", "lost"]) assert.equal(shouldPrintOnItemStatus(s), false);
+  assert.ok(ACCEPT_PRINT_EVENT.length > 0);
+});
+
+test("accept during a running claim queues exactly one re-run, force wins", async () => {
+  const { createCoalescedRunner } = await import("./orderTicket.ts");
+  const runs: boolean[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const trigger = createCoalescedRunner(async (force) => { runs.push(force); if (runs.length === 1) await gate; });
+  trigger(); trigger(true); trigger(); trigger(true);
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(runs, [false, true]);
+  trigger();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(runs, [false, true, false]);
+});

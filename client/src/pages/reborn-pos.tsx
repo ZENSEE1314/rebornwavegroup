@@ -20,7 +20,7 @@ import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError } from "@/lib/receipt";
-import { cleanPrintCopies, printClaimedOrders, printOrderCopies, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
+import { ACCEPT_PRINT_EVENT, cleanPrintCopies, createCoalescedRunner, printClaimedOrders, printOrderCopies, printRetryDelayMs, shouldPrintOnItemStatus, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { parseFreeDrinkIds } from "@shared/freeDrinks";
 import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
@@ -727,8 +727,9 @@ function CounterAutoPrint() {
 
   useEffect(() => {
     if (!isDesktop || !isOn) return;
-    const claimOnce = async () => {
-      if (busy.current || Date.now() < retryAt.current) return;
+    const claimOnce = async (force = false) => {
+      // A counter Accept tap forces a claim right now, even inside a printer-failure backoff.
+      if (busy.current || (!force && Date.now() < retryAt.current)) return;
       busy.current = true;
       try {
         // A hung request must not kill the poll for the whole visit (busy stuck on, no warning).
@@ -758,9 +759,14 @@ function CounterAutoPrint() {
         setDiag({ at: Date.now(), kind: "error", detail: String(e?.message || e || "check failed").replace(/^\d{3}:\s*/, "") });
       } finally { busy.current = false; }
     };
-    void claimOnce(); // straight away on open / turn-on, then every 4s — a confirmed order never waits for a press
-    const timer = setInterval(() => { void claimOnce(); }, 4000);
-    return () => clearInterval(timer);
+    // Coalesced: an Accept tap during a running claim queues one re-run, never a pile-up.
+    const trigger = createCoalescedRunner(claimOnce);
+    trigger(); // straight away on open / turn-on
+    const timer = setInterval(() => trigger(), 4000); // poll: accepts from a phone/browser print within seconds
+    // Counter Accept on this screen prints immediately, no waiting for the poll.
+    const onAccept = () => trigger(true);
+    window.addEventListener(ACCEPT_PRINT_EVENT, onAccept);
+    return () => { clearInterval(timer); window.removeEventListener(ACCEPT_PRINT_EVENT, onAccept); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop, isOn]);
 
@@ -1122,7 +1128,11 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
       }));
       return { ticketsBefore };
     },
-    onSuccess: (d: any) => { toast({ title: d.message }); },
+    onSuccess: (d: any, v) => {
+      toast({ title: d.message });
+      // Accept by counter = print the item receipt now (2 copies, claim keeps it exactly once).
+      if (shouldPrintOnItemStatus(v.status)) window.dispatchEvent(new Event(ACCEPT_PRINT_EVENT));
+    },
     onError: (e: any, _v, context) => {
       if (context?.ticketsBefore) qc.setQueryData(OPEN_TICKETS, context.ticketsBefore);
       toast({ title: t("pos.failed"), description: e.message, variant: "destructive" });
