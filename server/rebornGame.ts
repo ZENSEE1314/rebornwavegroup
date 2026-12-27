@@ -57,6 +57,7 @@ import { breakEvenSales, cleanFixedCosts, dailyCosts, daysInMonth, type MonthlyA
 import { COST_SECTIONS, classifyLine, monthlyReports, periodReport } from "@shared/accountingReport";
 import { matchesAccountQuery, itemNamesText } from "@shared/accountSearch";
 import { keptBottleTotals } from "@shared/keptBottles";
+import { mergeRedemptionQueue, redemptionSourceOf } from "@shared/prizeRedemptions";
 import { withDrinkCostOnly } from "@shared/closingKind";
 import { baseUnits, costOfLine } from "@shared/lineCosts";
 import { stockBoughtByKind } from "../shared/profitShare";
@@ -120,7 +121,7 @@ import {
   appSettings, kosGiftTypes, adminLogs, topUpRequests, events,
   posProducts, referrals, posTickets, posTicketItems, stockMovements, ledgerEntries, receiptMemory, staffCharges, staffAdvances, staffItemCommissions, bottleKeeps, gameRanks, crmContacts, crmMessages, appointments,
   staffAttendance, workerShifts, leaveRequests, bridgeCompanies, bridgeCompanyMembers, bridgePositions, bridgeStaffProfiles, bridgeStaffReviews, commissionHistory, expenseUploads, expenseVendors, supplierPayables, cashDrawerSessions,
-  venueCheckins, memberWalletTransactions, memberPackages,
+  venueCheckins, memberWalletTransactions, memberPackages, puzzleWins, puzzlePrizes,
 } from "@shared/schema";
 import { ilike, or } from "drizzle-orm";
 import { registerFaqFiles, removeFilesOf, withFileViews, filesOf as faqFilesOf } from "./faqFiles";
@@ -3338,20 +3339,46 @@ export function registerRebornRoutes(app: Express) {
     res.json({ spins: Number(row.spins), message: tr(req, { en: "Gave {n} lucky spin(s) to {who}", zh: "已给 {who} {n} 次幸运转盘", id: "Memberi {n} putaran ke {who}" }, { n: String(count), who: u.username || u.email || u.id }) });
   }));
 
+  // One queue for every prize waiting to be handed over: Lucky Spin "Use" requests AND
+  // Puzzle & Telur event wins (pending from the moment they are won, so wins from before
+  // this queue existed — e.g. a Heineken won yesterday — appear here with no backfill).
   app.get("/api/reborn/admin/redemptions", requireStaff(async (req, res) => {
-    const rows = await db.select().from(spinResults).where(eq(spinResults.status, "redeeming")).orderBy(desc(spinResults.createdAt)).limit(200);
-    const ids = Array.from(new Set(rows.map((r) => r.userId).filter(Boolean))) as string[];
+    const [spin, puzzle] = await Promise.all([
+      db.select().from(spinResults).where(eq(spinResults.status, "redeeming")).orderBy(desc(spinResults.createdAt)).limit(200),
+      db.select().from(puzzleWins).where(eq(puzzleWins.status, "pending")).orderBy(desc(puzzleWins.createdAt)).limit(200),
+    ]);
+    const ids = Array.from(new Set([...spin, ...puzzle].map((r) => r.userId).filter(Boolean))) as string[];
     const us = ids.length ? await db.select().from(users).where(inArray(users.id, ids)) : [];
     const nameOf = new Map(us.map((u: any) => [u.id, [u.firstName, u.lastName].filter(Boolean).join(" ") || u.username || u.email || u.id]));
-    res.json(rows.map((r) => ({ ...r, memberName: nameOf.get(r.userId) || tr(req, { en: "Member", zh: "会员", id: "Member" }) })));
+    res.json(mergeRedemptionQueue(spin, puzzle, (id) => nameOf.get(id) || tr(req, { en: "Member", zh: "会员", id: "Member" })));
   }));
   app.post("/api/reborn/admin/redemptions/:id", requireStaff(async (req, res) => {
     const adminId = getUserId(req)!;
     const id = Number(req.params.id);
     const approve = req.body?.approve !== false;
+    if (redemptionSourceOf(req.body?.source) === "puzzle") {
+      // Event win: pending-only update is the double-redeem guard. Approving hands the prize
+      // over (stock -1 + cost booked, same as the puzzle redeem endpoint); rejecting closes it.
+      const [win] = await db.update(puzzleWins).set({
+        status: approve ? "redeemed" : "rejected", redeemedAt: new Date(), adminId,
+      }).where(and(eq(puzzleWins.id, id), eq(puzzleWins.status, "pending"))).returning();
+      if (!win) return res.status(400).json({ message: tr(req, { en: "This prize was already handed over.", zh: "这个奖品已经兑换过了。", id: "Hadiah ini sudah diserahkan." }) });
+      if (approve) {
+        const [prize] = await db.select().from(puzzlePrizes).where(eq(puzzlePrizes.id, win.prizeId));
+        if (prize?.productId) {
+          const moved = await moveStock(prize.productId, -1, "adjustment", `Puzzle prize: ${prize.name}`, adminId);
+          const [product] = await db.select({ cost: posProducts.cost }).from(posProducts).where(eq(posProducts.id, prize.productId));
+          const cost = Number(product?.cost) || 0;
+          if (moved && cost > 0) await db.insert(ledgerEntries).values({ kind: "expense", category: "loss", amount: String(cost), note: `Puzzle prize handed over: ${prize.name}`, refType: "puzzle_prize", refId: String(win.id), userId: adminId });
+        }
+      }
+      await logAdmin(req, { targetUserId: win.userId, targetType: "puzzle_win", targetId: String(win.id), action: approve ? "approve" : "reject", entityType: "redemption", description: `${approve ? "Approved" : "Rejected"} event prize "${win.prizeName}"` });
+      return res.json({ ...win, source: "puzzle", prizeLabel: win.prizeName });
+    }
     const [row] = await db.update(spinResults).set({
       status: approve ? "redeemed" : "rejected", redeemedAt: new Date(), adminId,
-    }).where(eq(spinResults.id, id)).returning();
+    }).where(and(eq(spinResults.id, id), eq(spinResults.status, "redeeming"))).returning();
+    if (!row) return res.status(400).json({ message: tr(req, { en: "This prize was already handed over.", zh: "这个奖品已经兑换过了。", id: "Hadiah ini sudah diserahkan." }) });
     await logAdmin(req, { targetUserId: row?.userId, targetType: "prize", targetId: id, action: approve ? "approve" : "reject", entityType: "redemption", description: `${approve ? "Approved" : "Rejected"} prize "${row?.prizeLabel}"` });
     res.json(row);
   }));
@@ -4349,9 +4376,10 @@ export function registerRebornRoutes(app: Express) {
   app.get("/api/reborn/admin/overview", requireStaff(async (_req, res) => {
     const n = async (q: any) => { const [r] = await q; return Number((r as any)?.c || 0); };
     const cnt = (tbl: any, where?: any) => n((where ? db.select({ c: sql`count(*)` }).from(tbl).where(where) : db.select({ c: sql`count(*)` }).from(tbl)));
-    const [songReq, redemptions, topups, openTickets, appOrders, bottles, users_, products, lowStock] = await Promise.all([
+    const [songReq, spinRedemptions, puzzleRedemptions, topups, openTickets, appOrders, bottles, users_, products, lowStock] = await Promise.all([
       cnt(songRequests, eq(songRequests.status, "pending")),
-      cnt(spinResults, eq(spinResults.status, "unused")),
+      cnt(spinResults, eq(spinResults.status, "redeeming")),
+      cnt(puzzleWins, eq(puzzleWins.status, "pending")),
       cnt(topUpRequests, eq(topUpRequests.status, "pending")),
       cnt(posTickets, eq(posTickets.status, "open")),
       cnt(posTickets, and(eq(posTickets.status, "open"), eq(posTickets.source, "app"))),
@@ -4360,7 +4388,7 @@ export function registerRebornRoutes(app: Express) {
       cnt(posProducts),
       n(db.select({ c: sql`count(*)` }).from(posProducts).where(sql`${posProducts.stock} <= 5 AND ${posProducts.archived} = false`)),
     ]);
-    res.json({ songRequests: songReq, redemptions, topups, openTickets, appOrders, bottles, users: users_, products, lowStock });
+    res.json({ songRequests: songReq, redemptions: spinRedemptions + puzzleRedemptions, topups, openTickets, appOrders, bottles, users: users_, products, lowStock });
   }));
 
   // Broadcast a message + email to all members (admin only)

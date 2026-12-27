@@ -353,7 +353,7 @@ function MineTab({ data }: { data: Mine }) {
           : <div className="space-y-2">{data.wins.map((win) => (
             <div key={win.id} className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
               <div className="min-w-0"><p className="truncate text-sm font-bold">🏆 {win.name}</p><p className="text-[11px] text-white/45">{new Date(win.createdAt).toLocaleDateString()}</p></div>
-              <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${win.status === "pending" ? "bg-amber-300/20 text-amber-200" : "bg-emerald-400/15 text-emerald-200"}`}>{win.status === "pending" ? t("pz.winPending") : t("pz.winDone")}</span>
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${win.status === "pending" ? "bg-amber-300/20 text-amber-200" : win.status === "rejected" ? "bg-rose-400/15 text-rose-200" : "bg-emerald-400/15 text-emerald-200"}`}>{win.status === "pending" ? t("pz.winPending") : win.status === "rejected" ? t("pz.winRejected") : t("pz.winDone")}</span>
             </div>))}</div>}
       </section>
 
