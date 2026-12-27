@@ -19,7 +19,7 @@ import { LineCommissionPick } from "@/components/LineCommissionPick";
 import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently } from "@/lib/receipt";
+import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError } from "@/lib/receipt";
 import { cleanPrintCopies, printClaimedOrders, printOrderCopies, printRetryDelayMs, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { parseFreeDrinkIds } from "@shared/freeDrinks";
@@ -706,6 +706,10 @@ function CounterAutoPrint() {
   const copiesRef = useRef(copies);
   copiesRef.current = copies;
   const [warning, setWarning] = useState(false);
+  // Visible proof of what the poll is doing: last check time, waiting items, last print, last error.
+  // "ON but nothing prints" must say why on this card, not need a guess.
+  const [diag, setDiag] = useState<{ at: number; kind: "waiting" | "printed" | "error"; detail: string } | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
   const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
   const [stockBusy, setStockBusy] = useState(false);
   const busy = useRef(false);
@@ -727,19 +731,32 @@ function CounterAutoPrint() {
       if (busy.current || Date.now() < retryAt.current) return;
       busy.current = true;
       try {
-        const res = await apiRequest("POST", "/api/reborn/kitchen/claim", { station: "all" });
-        const { orders: fresh } = await res.json() as { orders: ClaimedOrder[] };
+        // A hung request must not kill the poll for the whole visit (busy stuck on, no warning).
+        const res = await Promise.race([
+          apiRequest("POST", "/api/reborn/kitchen/claim", { station: "all" }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("claim check timed out (15s)")), 15_000)),
+        ]);
+        const { orders: fresh, waiting } = await res.json() as { orders: ClaimedOrder[]; waiting?: Array<{ status: string; n: number }> };
+        const waitingText = (waiting || []).filter((w) => w.n > 0).map((w) => `${w.status} ${w.n}`).join(", ");
+        if (!fresh.length) setDiag({ at: Date.now(), kind: "waiting", detail: waitingText });
         if (fresh.length) {
           const run = await printClaimedOrders(fresh, (order) => printOrder(order));
-          if (run.printedOrders.length) { setLastOrders(run.printedOrders); setWarning(false); }
+          if (run.printedOrders.length) {
+            setLastOrders(run.printedOrders); setWarning(false);
+            setDiag({ at: Date.now(), kind: "printed", detail: run.printedOrders.map((o) => `${o.tableNumber || "-"} ${o.orderNo}`).join(", ") });
+          }
           if (run.failedItemIds.length) {
             failures.current += 1;
             retryAt.current = Date.now() + printRetryDelayMs(failures.current);
             setWarning(true);
+            setDiag({ at: Date.now(), kind: "error", detail: lastPrintError() || "printer refused the job" });
             await apiRequest("POST", "/api/reborn/kitchen/unclaim", { itemIds: run.failedItemIds }).catch(() => {});
           } else failures.current = 0;
         }
-      } catch { /* offline or signed out: the next round tries again */ } finally { busy.current = false; }
+      } catch (e: any) {
+        // Offline / signed out / server error: show it here, keep trying every round.
+        setDiag({ at: Date.now(), kind: "error", detail: String(e?.message || e || "check failed").replace(/^\d{3}:\s*/, "") });
+      } finally { busy.current = false; }
     };
     void claimOnce(); // straight away on open / turn-on, then every 4s — a confirmed order never waits for a press
     const timer = setInterval(() => { void claimOnce(); }, 4000);
@@ -755,6 +772,16 @@ function CounterAutoPrint() {
     const next = cleanPrintCopies(value);
     setCopies(next);
     try { localStorage.setItem(ITEM_PRINT_COPIES_KEY, String(next)); } catch { /* choice lasts this visit */ }
+  };
+  // One tap proves the printer path itself: if this slip comes out, claim/order state is the issue;
+  // if it does not, the error text says what the printer/app answered.
+  const testPrint = async () => {
+    setTestBusy(true);
+    try {
+      const ok = await printKitchen({ orderNo: "TEST", tableNumber: "TEST", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"));
+      setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? t("pos.counter.testOk") : (lastPrintError() || "printer refused the job") });
+      if (!ok) setWarning(true);
+    } finally { setTestBusy(false); }
   };
   // End of day: per item only in today / out today / left.
   const printStock = async () => {
@@ -788,10 +815,22 @@ function CounterAutoPrint() {
         </select>
       </label>
       {warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
+      {isDesktop && diag && (
+        <p className={`mt-2 rounded-xl border px-3 py-2 text-xs ${diag.kind === "error" ? "border-red-400/40 bg-red-500/10 text-red-100" : "border-white/10 bg-black/30 text-white/60"}`}>
+          {diag.kind === "printed" ? t("pos.counter.diagPrinted", { time: new Date(diag.at).toLocaleTimeString(), detail: diag.detail })
+            : diag.kind === "error" ? t("pos.counter.diagError", { time: new Date(diag.at).toLocaleTimeString(), detail: diag.detail })
+            : t("pos.counter.diagWaiting", { time: new Date(diag.at).toLocaleTimeString(), detail: diag.detail || "0" })}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         {lastOrders.length > 0 && (
           <button type="button" onClick={() => { void (async () => { for (const order of lastOrders) await printOrder(order, true); })(); }} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80">
             <Printer className="h-3.5 w-3.5" /> {t("pos.counter.reprintLast")}
+          </button>
+        )}
+        {isDesktop && (
+          <button type="button" disabled={testBusy} onClick={() => void testPrint()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
+            <Printer className="h-3.5 w-3.5" /> {t("pos.counter.testPrint")}
           </button>
         )}
         <button type="button" disabled={stockBusy} onClick={() => void printStock()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">

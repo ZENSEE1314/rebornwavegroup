@@ -215,13 +215,22 @@ function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies
 
 // True only when the slip really went to a printer: the Windows POS app answers ok/error, so an auto-printed
 // item receipt that failed can be handed back and tried again instead of being lost.
+// Why the last print failed, in the printer/app's own words, for the auto-print status line.
+// A silent false left staff with "ON but nothing prints" and no clue which step broke.
+let lastPrintErrorText = "";
+export function lastPrintError(): string { return lastPrintErrorText; }
+
 async function printDoc(inner: string, fileName?: string, fullWidth = false): Promise<boolean> {
   const title = fileName || tr("pos.rc.docTitle");
   const fullHtml = `<!doctype html><html lang="${localeTag()}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${buildCss(fullWidth)}</style></head><body>${inner}</body></html>`;
   // The Windows POS app (pos-desktop/) prints with no dialog on the printer chosen in its settings.
   const desktop = (window as any).rebornDesktop;
   if (desktop?.printHtml) {
-    try { const result = await desktop.printHtml(fullHtml); return result?.ok !== false; } catch { return false; }
+    try {
+      const result = await desktop.printHtml(fullHtml);
+      lastPrintErrorText = result?.ok === false ? String(result?.error || "printer refused the job") : "";
+      return result?.ok !== false;
+    } catch (e: any) { lastPrintErrorText = String(e?.message || e || "desktop print failed"); return false; }
   }
   const nativeBridge = (window as any).ReactNativeWebView;
   if (nativeBridge?.postMessage) {
