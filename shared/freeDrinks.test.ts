@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds, withFreeIdsPicked } from "./freeDrinks";
+import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds, withFreeIdsPicked, isFreeDrinkChoice, freeDrinkCategories, freeIdsInCategory } from "./freeDrinks";
 
 describe("free drinks with a bottle", () => {
   test("allowance scales with bottles ordered", () => {
@@ -89,6 +89,32 @@ describe("free drinks with a bottle", () => {
       { productId: 1, freeDrinkQty: 0, freeDrinkItemIds: null },
       { productId: 2, freeDrinkQty: 0, freeDrinkItemIds: null },
     ]);
+  });
+
+  test("free choices are drinks only: food, services, packages, bundles and self are out", () => {
+    expect(isFreeDrinkChoice({ id: 1, category: "Soft Drink" })).toBe(true);
+    expect(isFreeDrinkChoice({ id: 2, category: "Beer" })).toBe(true);
+    expect(isFreeDrinkChoice({ id: 3, category: "Hard Liquor" })).toBe(true);
+    expect(isFreeDrinkChoice({ id: 4, category: "Food" })).toBe(false); // Buffalo Wings
+    expect(isFreeDrinkChoice({ id: 5, category: "Food", station: "bar" })).toBe(true); // admin set it to bar
+    expect(isFreeDrinkChoice({ id: 6, category: "Soft Drink", isService: true })).toBe(false);
+    expect(isFreeDrinkChoice({ id: 7, category: "Soft Drink", packageKind: "uses" })).toBe(false);
+    expect(isFreeDrinkChoice({ id: 8, category: "Soft Drink", bundleItemId: 1 })).toBe(false);
+    expect(isFreeDrinkChoice({ id: 9, category: "Soft Drink" }, 9)).toBe(false);
+  });
+
+  test("select all in a category picks that category only", () => {
+    const choices = [
+      { id: 1, category: "Soft Drink" }, { id: 2, category: "Soft Drink" },
+      { id: 3, category: "Beer" }, { id: 4, category: "Hard Liquor" },
+    ].filter((p) => isFreeDrinkChoice(p));
+    expect(freeDrinkCategories(choices)).toEqual([
+      { category: "Soft Drink", ids: [1, 2] },
+      { category: "Beer", ids: [3] },
+      { category: "Hard Liquor", ids: [4] },
+    ]);
+    expect(withFreeIdsPicked([], freeIdsInCategory(choices, "Soft Drink"))).toEqual([1, 2]);
+    expect(freeIdsInCategory(choices, "Food")).toEqual([]);
   });
 
   test("bulk apply: a product whose only choice is itself is invalid, others still planned", () => {
