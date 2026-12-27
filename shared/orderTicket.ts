@@ -161,3 +161,33 @@ export function stockDaySections(rows: StockDayRow[]): StockDaySection[] {
     totalOut: section.items.reduce((sum, r) => sum + r.outToday, 0),
   }));
 }
+
+/**
+ * Counter Accept prints at once: tapping Accept on a pending app/QR item fires this event on the
+ * same screen, and the counter auto-print card claims + prints immediately instead of waiting for
+ * its next poll. Accept on another phone/browser still lands via the poll (seconds). Exactly-once
+ * stays with the server claim (printed_at), so an immediate claim racing the poll cannot double-print.
+ */
+export const ACCEPT_PRINT_EVENT = "rw:item-accepted-print";
+export function shouldPrintOnItemStatus(status: string): boolean {
+  return status === "accepted";
+}
+
+/**
+ * Coalescing runner for claim checks: a trigger while one is already running queues exactly one
+ * re-run (the just-accepted item may not have been in the running claim), never a pile-up.
+ */
+export function createCoalescedRunner(run: (force: boolean) => Promise<void>): (force?: boolean) => void {
+  let running = false;
+  let queued: boolean | null = null;
+  const trigger = (force = false) => {
+    if (running) { queued = queued || force; return; }
+    running = true;
+    void (async () => {
+      try { await run(force); } catch { /* run reports its own errors */ }
+      running = false;
+      if (queued !== null) { const next = queued; queued = null; trigger(next); }
+    })();
+  };
+  return trigger;
+}
