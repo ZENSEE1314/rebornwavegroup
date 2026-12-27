@@ -111,7 +111,20 @@ export default function RebornTableSix() {
             {b.status === "checked_in" ? L("checkedIn") : b.reveal ? `${L("yourTable")} ${b.tableNo}` : b.tableNo || b.status === "matched" ? L("matched") : L("waiting")}
             {b.firstDrinkIncluded ? ` · 🍹 ${L("firstDrink")}` : ""}
           </p>
-          {b.reveal && b.tablemates?.length > 0 && <p className="text-sm mt-1">👋 {L("tablemates")}: {b.tablemates.join(", ")}</p>}
+          {b.reveal && b.tablemates?.length > 0 && (
+            <div className="mt-2">
+              <p className="text-sm">👋 {L("tablemates")}:</p>
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {b.tablemates.map((m: any) => (
+                  <span key={m.bookingId} className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/15 px-2.5 py-1 text-xs font-bold">
+                    {m.firstName}
+                    <button aria-label={`${L("report")} ${m.firstName}`} title={L("report")} className="text-red-300"
+                      onClick={() => { const reason = window.prompt(`${L("report")}: ${m.firstName}`) || ""; act.mutate({ url: "/api/reborn/table-six/report", body: { bookingId: m.bookingId, reason, block: true } }); }}>⚠️</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {b.reveal && b.topicCards?.length > 0 && (
             <div className="mt-3 space-y-2">
               <p className="text-xs font-bold text-amber-300">🦖 {L("topicCards")}</p>
@@ -123,12 +136,6 @@ export default function RebornTableSix() {
           <div className="flex flex-wrap gap-2 mt-3">
             <button className="rounded-xl bg-red-500/20 border border-red-400/40 px-3 py-2 text-xs font-bold"
               onClick={() => act.mutate({ url: "/api/reborn/table-six/sos", body: { sessionId: b.sessionId } })}>{L("sos")}</button>
-            {b.reveal && (
-              <button className="rounded-xl border border-white/20 bg-white/5 px-3 py-2 text-xs font-bold"
-                onClick={() => { const reason = window.prompt(L("report")) || ""; act.mutate({ url: "/api/reborn/table-six/report", body: { sessionId: b.sessionId, reason, block: true } }); }}>
-                {L("report")}
-              </button>
-            )}
             {["booked", "matched"].includes(b.status) && (
               <button className="rounded-xl border border-white/20 bg-white/5 px-3 py-2 text-xs font-bold"
                 onClick={() => act.mutate({ url: `/api/reborn/table-six/bookings/${b.id}/cancel`, body: {} })}>{L("cancelSeat")}</button>
