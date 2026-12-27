@@ -4,6 +4,8 @@
 // (2 Coke + 2 Sprite), take fewer, or take none. The allowance scales with
 // the quantity ordered: 2 bottles × 4 = 8 free drinks.
 
+import { stationFor } from "./station";
+
 export const MAX_FREE_DRINK_QTY = 50;
 
 export interface FreeChoice { productId: number; qty: number }
@@ -85,4 +87,38 @@ export function bulkFreeDrinkPlan(productIds: unknown, qty: unknown, choiceIds: 
     updates.push({ productId, ...config });
   }
   return { updates, invalidIds };
+}
+
+export interface FreeChoiceProduct {
+  id: number;
+  category?: string | null;
+  station?: string | null;
+  packageKind?: string | null;
+  isService?: boolean | null;
+  bundleItemId?: number | null;
+}
+
+/**
+ * A product guests may pick as a free drink: drinks only (bar station, by the
+ * product's own station choice or its category), never food, services,
+ * packages, bundles, or the product itself.
+ */
+export function isFreeDrinkChoice(p: FreeChoiceProduct, selfId?: number): boolean {
+  if (!p || p.id === selfId || p.packageKind || p.isService || p.bundleItemId) return false;
+  return stationFor(p.category, p.station) === "bar";
+}
+
+/** Drink categories present in the picker, in first-seen order, with their ids. */
+export function freeDrinkCategories<T extends FreeChoiceProduct>(choices: T[]): { category: string; ids: number[] }[] {
+  const byCategory = new Map<string, number[]>();
+  for (const p of choices) {
+    const category = (p.category || "").trim() || "General";
+    byCategory.set(category, [...(byCategory.get(category) || []), p.id]);
+  }
+  return Array.from(byCategory, ([category, ids]) => ({ category, ids }));
+}
+
+/** Ids of one category only — "Select all in Soft Drink", never everything. */
+export function freeIdsInCategory<T extends FreeChoiceProduct>(choices: T[], category: string): number[] {
+  return choices.filter((p) => ((p.category || "").trim() || "General") === category).map((p) => p.id);
 }

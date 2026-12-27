@@ -27,7 +27,7 @@ import { RECEIPT_QR_KINDS, receiptQrText } from "@shared/receiptQr";
 import { parseReceiptText } from "@shared/receiptText";
 import { MAX_PERCENT, canEarn, commissionFor, commissionForPart, eligibleStaffOf, ruleOf, splitPartsOf } from "@shared/itemCommission";
 import { cleanDays, clockInZone, dealOf, freeUnitsFor, freeUnitsGiven, type DealState, hasHappyWindow, inHappyHours, isHappyNow, isOffHours, isValidClock, MAX_DEAL_QTY, salePriceNow } from "@shared/happyHour";
-import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, parseFreeDrinkIds } from "@shared/freeDrinks";
+import { bulkFreeDrinkPlan, cleanBulkProductIds, cleanFreeChoices, freeAllowance, freeDrinkConfig, isFreeDrinkChoice, parseFreeDrinkIds } from "@shared/freeDrinks";
 import { CUSTOM_PALETTE, DEFAULT_APP_SKIN, DEFAULT_CUSTOM_COLOURS, cleanAppColours, isAppFont, isAppSkin, isPaletteChoice } from "@shared/appSkins";
 import { cleanPayrollRules, computeContributions, defaultPayrollRules, asResidency } from "@shared/payrollRules";
 import { storage } from "./storage";
@@ -4637,9 +4637,10 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const config = freeDrinkConfig(b.freeDrinkQty, b.freeDrinkItemIds, selfId);
     if (!config.freeDrinkQty) return config;
     const ids = parseFreeDrinkIds(config.freeDrinkItemIds);
-    const rows = await db.select({ id: posProducts.id }).from(posProducts)
-      .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), isNull(posProducts.packageKind), eq(posProducts.isService, false), inArray(posProducts.id, ids)));
-    const valid = ids.filter((id) => rows.some((r) => r.id === id));
+    const rows = await db.select({ id: posProducts.id, category: posProducts.category, station: posProducts.station, packageKind: posProducts.packageKind, isService: posProducts.isService, bundleItemId: posProducts.bundleItemId }).from(posProducts)
+      .where(and(eq(posProducts.companyId, cid), eq(posProducts.archived, false), inArray(posProducts.id, ids)));
+    // Drinks only: a food/service/package choice saved by an older picker is dropped.
+    const valid = ids.filter((id) => rows.some((r) => r.id === id && isFreeDrinkChoice(r, selfId)));
     if (!valid.length) return { error: "Pick at least one drink guests can choose as their free drink, or set the free-drink number to 0." };
     return { freeDrinkQty: config.freeDrinkQty, freeDrinkItemIds: JSON.stringify(valid) };
   };

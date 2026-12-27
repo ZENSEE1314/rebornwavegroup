@@ -41,7 +41,7 @@ import { DuplicateLines } from "@/components/DuplicateLines";
 import { PRICE_POSTER_QUESTION } from "@shared/priceAsk";
 import { SALE_REF, findDuplicates, groupByDay } from "@shared/accountingEntries";
 import { matchesAccountQuery } from "@shared/accountSearch";
-import { withFreeIdsPicked } from "@shared/freeDrinks";
+import { withFreeIdsPicked, isFreeDrinkChoice, freeDrinkCategories, freeIdsInCategory } from "@shared/freeDrinks";
 import type { KeptBottleTotals } from "@shared/keptBottles";
 import SortableTh from "@/components/SortableTh";
 import { matchesSearch, sortRows, type SortState } from "@/lib/table-sort";
@@ -2710,6 +2710,17 @@ function Products() {
   const bulkEligible = shown.filter((p) => !p.packageKind);
   const bulkCategories = Array.from(new Set(bulkEligible.map((p) => p.category).filter(Boolean)));
   const toggleBulk = (id: number) => setBulkIds((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  // From one product's edit form: jump to the bulk flow with it ticked, so the
+  // same free-drinks setting goes on many drinks at once, not 1 by 1.
+  const startBulkFree = (productId?: number) => {
+    setBulkMode(true);
+    if (productId) {
+      setBulkIds((ids) => Array.from(new Set([...ids, productId])));
+      const src = products.find((p) => p.id === productId);
+      if (src?.freeDrinkQty > 0) setBulkCfg({ freeDrinkQty: src.freeDrinkQty, freeDrinkItemIds: parseIds(src.freeDrinkItemIds) });
+    }
+    setTimeout(() => document.getElementById("free-drinks-bulk")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
   const addBulk = (ids: number[]) => setBulkIds((cur) => Array.from(new Set([...cur, ...ids])));
   const bulkApply = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reborn/admin/pos/products/free-drinks-bulk", { productIds: bulkIds, freeDrinkQty: bulkCfg.freeDrinkQty, freeDrinkItemIds: bulkCfg.freeDrinkItemIds }).then((r) => r.json()),
@@ -2749,7 +2760,7 @@ function Products() {
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={n.salesCommissionOk !== false} onChange={(e) => setN({ ...n, salesCommissionOk: e.target.checked })} /> {t("admin.prod.salesCommissionOk")} <span className="text-white/40 text-xs">{t("admin.prod.salesCommissionOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={n.referralOk !== false} onChange={(e) => setN({ ...n, referralOk: e.target.checked })} /> {t("admin.prod.referralOk")} <span className="text-white/40 text-xs">{t("admin.prod.referralOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={!!n.claimQr} onChange={(e) => setN({ ...n, claimQr: e.target.checked })} /> 🎟 {t("admin.prod.claimQr")} <span className="text-white/40 text-xs">{t("admin.prod.claimQrHint")}</span></label>
-        <FreeDrinkFields value={n} onChange={setN} />
+        <FreeDrinkFields value={n} onChange={setN} onBulkFree={canEdit ? () => startBulkFree() : undefined} />
         <div className="mb-3"><p className="text-xs text-white/50 mb-1">{t("admin.prod.photo")}</p><ImageUpload value={n.imageUrl} onChange={(v) => setN({ ...n, imageUrl: v })} label={t("admin.c.uploadPhoto")} /></div>
         <button onClick={() => create.mutate()} disabled={!n.name.trim() || create.isPending} className={btn + " disabled:opacity-50"}><Plus className="w-4 h-4" /> {t("admin.c.add")}</button>
         </> : <>
@@ -2768,14 +2779,13 @@ function Products() {
       {canEdit && <InventoryImport industries={industries} onMessage={(text, isError) => toast({ title: text, variant: isError ? "destructive" : undefined })} onDone={() => { qc.invalidateQueries({ queryKey: ["/api/reborn/pos/products"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/inventory"] }); }} />}
       {industries.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-xs text-white/50">{t("admin.c.industry")}</span>{["", ...industries].map((d) => <button key={d || "all"} onClick={() => setIndustry(d)} className={`rounded-full px-3 py-1 text-xs ${industry === d ? "bg-amber-400 text-black font-bold" : "bg-white/5 text-white/60"}`}>{d ? indLabel(d) : t("admin.c.all")}</button>)}</div>}
       {canEdit && <Card>
-        <div className="flex flex-wrap items-center gap-2">
+        <div id="free-drinks-bulk" className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => { setBulkMode(!bulkMode); if (bulkMode) { setBulkIds([]); setBulkOpen(false); } }} className="min-h-[40px] rounded-full bg-emerald-400 px-4 text-sm font-bold text-black">{bulkMode ? t("admin.free.bulkDone") : t("admin.free.bulkSelect")}</button>
           {bulkMode && <span className="text-sm font-bold text-emerald-300">{t("admin.free.bulkSelected", { n: bulkIds.length })}</span>}
         </div>
         {bulkMode && <>
           <p className="mt-1.5 text-xs text-white/50">{t("admin.free.bulkHint")}</p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <button type="button" disabled={bulkEligible.length === 0} onClick={() => addBulk(bulkEligible.map((p) => p.id))} className="min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35">{t("admin.free.bulkSelectShown", { n: bulkEligible.length })}</button>
             <button type="button" disabled={bulkIds.length === 0} onClick={() => setBulkIds([])} className="min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35">{t("admin.free.clearAll")}</button>
           </div>
           {bulkCategories.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -2801,7 +2811,7 @@ function Products() {
       {/* Desktop: editable spreadsheet view */}
       {shown.length > 0 && <div className="hidden lg:block"><ProductsTable products={shown} industryOptions={industryOptions} bulkMode={bulkMode} bulkIds={bulkIds} onToggleBulk={toggleBulk} /></div>}
       {/* Mobile / tablet: card view */}
-      <div className="lg:hidden space-y-3">{shown.map((p) => <ProductRow key={p.id} p={p} bulkMode={bulkMode} bulkSelected={bulkIds.includes(p.id)} onToggleBulk={toggleBulk} />)}</div>
+      <div className="lg:hidden space-y-3">{shown.map((p) => <ProductRow key={p.id} p={p} bulkMode={bulkMode} bulkSelected={bulkIds.includes(p.id)} onToggleBulk={toggleBulk} onBulkFree={canEdit ? () => startBulkFree(p.id) : undefined} />)}</div>
       {shown.length === 0 && <Empty text={t("admin.prod.emptyInd")} />}
     </div>
   );
@@ -2951,18 +2961,23 @@ function ProductTableRow({ p, industryOptions, bulkMode = false, bulkSelected = 
 
 // Free drinks with this item: how many per unit, and which drinks guests may
 // choose from (mixing allowed). E.g. a hard-liquor bottle → 4 soft drinks.
-function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v: any) => void; selfId?: number }) {
+function FreeDrinkFields({ value, onChange, selfId, onBulkFree }: { value: any; onChange: (v: any) => void; selfId?: number; onBulkFree?: () => void }) {
   const { t } = useTranslation();
   const { data: products = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/pos/products"], queryFn: () => apiRequest("GET", "/api/reborn/pos/products").then((r) => r.json()) });
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const picked: number[] = Array.isArray(value.freeDrinkItemIds) ? value.freeDrinkItemIds : parseIds(value.freeDrinkItemIds);
   const qty = Number(value.freeDrinkQty) || 0;
   const toggle = (id: number) => onChange({ ...value, freeDrinkItemIds: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
-  const choices = products.filter((x) => x.id !== selfId && !x.packageKind && !x.isService && !x.bundleItemId);
-  const matching = choices.filter((x) => matchesSearch(`${x.name} ${x.category || ""}`, query));
-  // Picked drinks stay visible even when the search filters them out.
-  const shown = choices.filter((x) => picked.includes(x.id) || matching.includes(x));
-  const pickedNames = choices.filter((x) => picked.includes(x.id)).map((x) => x.name);
+  // Drinks only: food (Buffalo Wings), services, packages and bundles are not
+  // free-drink choices. Already-picked non-drinks stay visible so they can be unticked.
+  const choices = products.filter((x) => isFreeDrinkChoice(x, selfId));
+  const categories = freeDrinkCategories(choices);
+  const inCategory = category ? choices.filter((x) => freeIdsInCategory(choices, category).includes(x.id)) : choices;
+  const matching = inCategory.filter((x) => matchesSearch(`${x.name} ${x.category || ""}`, query));
+  // Picked drinks stay visible even when the search/category filters them out.
+  const shown = products.filter((x) => picked.includes(x.id) || matching.includes(x));
+  const pickedNames = products.filter((x) => picked.includes(x.id)).map((x) => x.name);
   const selectIds = (ids: number[]) => onChange({ ...value, freeDrinkItemIds: withFreeIdsPicked(picked, ids) });
   const btn = "min-h-[36px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white/85 disabled:opacity-35";
   return (
@@ -2977,12 +2992,22 @@ function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v
       {qty > 0 && (
         <>
           <p className="mt-2 text-xs text-white/60">{t("admin.free.chooseFrom")}</p>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("vn.order.searchPh")} className={inp + " mt-1 w-full"} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.free.searchPh")} className={inp + " mt-1 w-full"} />
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <button type="button" className={btn} disabled={matching.length === 0 || matching.every((x) => picked.includes(x.id))}
-              onClick={() => selectIds(matching.map((x) => x.id))}>{t("admin.free.selectAllShown", { n: matching.length })}</button>
-            <button type="button" className={btn} disabled={choices.length === 0 || choices.every((x) => picked.includes(x.id))}
-              onClick={() => selectIds(choices.map((x) => x.id))}>{t("admin.free.selectAllDrinks", { n: choices.length })}</button>
+            <button type="button" onClick={() => setCategory("")} className={`min-h-[36px] rounded-full px-3 text-xs border ${!category ? "bg-amber-400 font-bold text-black border-amber-400" : "bg-white/5 text-white/70 border-white/10"}`}>{t("admin.c.all")}</button>
+            {categories.map((c) => (
+              <button type="button" key={c.category} onClick={() => setCategory(category === c.category ? "" : c.category)}
+                className={`min-h-[36px] rounded-full px-3 text-xs border ${category === c.category ? "bg-amber-400 font-bold text-black border-amber-400" : "bg-white/5 text-white/70 border-white/10"}`}>{c.category} ({c.ids.length})</button>
+            ))}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {category ? (
+              <button type="button" className={btn} disabled={inCategory.length === 0 || inCategory.every((x) => picked.includes(x.id))}
+                onClick={() => selectIds(freeIdsInCategory(choices, category))}>{t("admin.free.selectAllInCategory", { category, n: inCategory.length })}</button>
+            ) : (
+              <button type="button" className={btn} disabled={matching.length === 0 || matching.every((x) => picked.includes(x.id))}
+                onClick={() => selectIds(matching.map((x) => x.id))}>{t("admin.free.selectAllShown", { n: matching.length })}</button>
+            )}
             <button type="button" className={btn} disabled={picked.length === 0}
               onClick={() => onChange({ ...value, freeDrinkItemIds: [] })}>{t("admin.free.clearAll")}</button>
             <span className="text-xs font-bold text-emerald-300">{t("admin.free.selectedCount", { n: picked.length })}</span>
@@ -3000,6 +3025,7 @@ function FreeDrinkFields({ value, onChange, selfId }: { value: any; onChange: (v
         </>
       )}
       <p className="mt-1.5 text-[11px] text-white/40">{t("admin.free.hint")}</p>
+      {onBulkFree && <button type="button" onClick={onBulkFree} className="mt-2 min-h-[40px] w-full rounded-xl bg-emerald-400 px-3 text-xs font-bold text-black">{t("admin.free.applyMultiple")}</button>}
     </div>
   );
 }
@@ -3039,7 +3065,7 @@ function SellOptions({ value, onChange }: { value: any; onChange: (v: any) => vo
   );
 }
 
-function ProductRow({ p, inventory = false, bulkMode = false, bulkSelected = false, onToggleBulk }: { p: any; inventory?: boolean; bulkMode?: boolean; bulkSelected?: boolean; onToggleBulk?: (id: number) => void }) {
+function ProductRow({ p, inventory = false, bulkMode = false, bulkSelected = false, onToggleBulk, onBulkFree }: { p: any; inventory?: boolean; bulkMode?: boolean; bulkSelected?: boolean; onToggleBulk?: (id: number) => void; onBulkFree?: () => void }) {
   const { toast } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -3094,7 +3120,7 @@ function ProductRow({ p, inventory = false, bulkMode = false, bulkSelected = fal
           <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={f.salesCommissionOk !== false} onChange={(e) => setF({ ...f, salesCommissionOk: e.target.checked })} /> {t("admin.prod.salesCommissionOk")} <span className="text-white/40 text-xs">{t("admin.prod.salesCommissionOkHint")}</span></label>
           <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={f.referralOk !== false} onChange={(e) => setF({ ...f, referralOk: e.target.checked })} /> {t("admin.prod.referralOk")} <span className="text-white/40 text-xs">{t("admin.prod.referralOkHint")}</span></label>
         <label className="mb-2 flex items-center gap-2 rounded-xl border border-white/10 p-2.5 text-sm"><input type="checkbox" checked={!!f.claimQr} onChange={(e) => setF({ ...f, claimQr: e.target.checked })} /> 🎟 {t("admin.prod.claimQr")} <span className="text-white/40 text-xs">{t("admin.prod.claimQrHint")}</span></label>
-          {!p.packageKind && <FreeDrinkFields value={f} onChange={setF} selfId={p.id} />}
+          {!p.packageKind && <FreeDrinkFields value={f} onChange={setF} selfId={p.id} onBulkFree={onBulkFree ? () => { setEdit(false); onBulkFree(); } : undefined} />}
           {inventory && !p.packageKind && !p.bundleItemId && <SellOptions value={f} onChange={setF} />}
           <div className="mb-2 grid grid-cols-1 sm:grid-cols-2 gap-2"><input value={f.supplierName} onChange={(e)=>setF({...f,supplierName:e.target.value})} placeholder={t("admin.prod.supName")} className={inp}/><input value={f.supplierPhone} onChange={(e)=>setF({...f,supplierPhone:e.target.value})} placeholder={t("admin.prod.supPhone")} className={inp}/><input value={f.supplierAddress} onChange={(e)=>setF({...f,supplierAddress:e.target.value})} placeholder={t("admin.prod.supAddr")} className={inp+" sm:col-span-2"}/></div>
           <div className="mb-2"><p className="text-xs text-white/50 mb-1">{t("admin.prod.photo")}</p><ImageUpload value={f.imageUrl} onChange={(v) => setF({ ...f, imageUrl: v })} label={t("admin.c.uploadPhoto")} /></div>
