@@ -5764,9 +5764,25 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   app.post("/api/reborn/kitchen/claim", requireStaff(async (req, res) => {
     const cid = await rebornCompanyId(req);
     const station = stationOf(req.body?.station);
-    const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t LEFT JOIN pos_products p ON p.id = i.product_id
-      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status IN ('accepted', 'ready', 'served') AND i.added_at >= now() - interval '18 hours' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
-      RETURNING i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
+    // Claim ids atomically first, then read the docket details with a plain SELECT. The old single
+    // UPDATE ... FROM t LEFT JOIN p ON p.id = i.product_id ... RETURNING p./t. columns failed on
+    // Postgres (join/RETURNING referencing the update target), so nothing ever claimed.
+    const stationClause = station === "all" ? sql`` : sql`AND i.station = ${station}::text`;
+    const result = await db.execute(sql`WITH claimed AS (
+        UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t
+        WHERE t.id = i.order_id AND t.company_id = ${cid}::int AND t.status = 'open'
+          AND i.status IN ('accepted', 'ready', 'served') AND i.added_at >= now() - interval '18 hours'
+          AND i.printed_at IS NULL ${stationClause}
+        RETURNING i.id
+      )
+      SELECT i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.added_at, i.added_by_name,
+        p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name,
+        t.created_at AS order_created
+      FROM pos_ticket_items i
+      JOIN claimed c ON c.id = i.id
+      JOIN pos_tickets t ON t.id = i.order_id
+      LEFT JOIN pos_products p ON p.id = i.product_id
+      ORDER BY i.id`);
     const orders = groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id));
     // Diagnostic for the counter card: how many recent items are still unprinted, by status, so a
     // silent no-print is visible on screen instead of guessed at (pending = waiting for Accept).
