@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrintCopies, groupByKind, printClaimedOrders, printOrderCopies, printRetryDelayMs, receiptKind, stockDayRows, stockDaySections, type ClaimedOrder } from "./orderTicket.ts";
+import { cleanPrintCopies, formatReceiptDateTime, groupByKind, printClaimedOrders, printOrderCopies, printRetryDelayMs, receiptKind, stockDayRows, stockDaySections, type ClaimedOrder } from "./orderTicket.ts";
 
 const order = (orderId: number, itemIds: number[]): ClaimedOrder => ({
   orderId, orderNo: `RW-${orderId}`, tableNumber: "5",
@@ -117,4 +117,13 @@ test("grouping: food only, drink only, mixed with other — empty sections hidde
     ["other", ["Corkage"]],
   ]);
   assert.equal(sections.flatMap((s) => s.items).length, mixed.length);
+});
+
+test("receipt date + time is always Batam time (WIB), whatever the device timezone", () => {
+  // 10:46 UTC = 17:46 in Batam the same day; 17:05 UTC is already 00:05 next day in Batam.
+  assert.equal(formatReceiptDateTime("2026-12-27T10:46:00.000Z"), "Sun 27 Dec 2026, 17:46 WIB");
+  assert.equal(formatReceiptDateTime("2026-12-27T17:05:00.000Z"), "Mon 28 Dec 2026, 00:05 WIB");
+  assert.equal(formatReceiptDateTime("not-a-date"), "");
+  assert.equal(formatReceiptDateTime(null), "");
+  assert.equal(formatReceiptDateTime(undefined), "");
 });

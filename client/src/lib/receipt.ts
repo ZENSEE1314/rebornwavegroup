@@ -6,7 +6,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { qrSvgNow } from "@/lib/qr-download";
 import { itemsOfKind, kindTotals } from "@shared/closingKind";
 import { readSplit } from "@shared/payments";
-import { groupByKind, receiptKind, stockDaySections, type MenuKind } from "@shared/orderTicket";
+import { formatReceiptDateTime, groupByKind, receiptKind, stockDaySections, type MenuKind } from "@shared/orderTicket";
 import { percentOf } from "@shared/taxFees";
 
 interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; isFree?: boolean; commissionStaffName?: string | null; commissionPercent?: string | number | null; station?: string | null; kind?: MenuKind; productId?: number | null; category?: string | null; }
@@ -20,7 +20,7 @@ interface Order {
   paymentReference?: string;
   cashReceived?: string | number; changeGiven?: string | number; status?: string;
   topupCash?: string | number; topupCredit?: string | number; // a top-up on this bill: kept as the member's credits / spending credit
-  serviceFee?: string | number; tax?: string | number; total?: string | number; items?: Item[]; createdAt?: string; paidAt?: string;
+  serviceFee?: string | number; tax?: string | number; total?: string | number; items?: Item[]; createdAt?: string; addedAt?: string | null; paidAt?: string;
   packageCreditUsed?: string | number; discountReason?: string | null;
   extraMoney?: string | number | null; // cash handed to the customer against their card: on top of the total, not part of the sale
   receiptSeq?: number; receiptDay?: string; // the paid bill's number within its venue day (1, 2, 3 ...) and that day's date
@@ -132,7 +132,7 @@ function topUpLine(o: Order) {
 }
 
 function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false, showCommission = false, duplicate = false) {
-  const when = new Date(o.paidAt || o.createdAt || Date.now()).toLocaleString(localeTag());
+  const when = formatReceiptDateTime(o.paidAt || o.createdAt || Date.now(), localeTag());
   const items = (o.items || []).filter((it) => !OFF_RECEIPT.includes(String(it.status))).map((it) => it.isFree
     ? `<div class="row"><span>&nbsp;&nbsp;↳ ${it.qty}× ${esc(it.name)} — ${esc(tr("pos.rc.free"))}</span><span>${esc(tr("pos.rc.free"))} ${rp(0)}</span></div>`
     : `<div class="row"><span>${it.qty}× ${esc(it.name)}</span><span>${rp(it.lineTotal)}</span></div>${lineCommission(it, showCommission)}`).join("");
@@ -159,7 +159,7 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
       ${m.logoUrl ? `<img class="logo" src="${m.logoUrl}" />` : ""}
       <div class="name">${esc(m.clubName || "Reborn Wave Group")}</div>
       <div class="mode">${mode(o.orderMode)}</div>
-      ${duplicate ? `<div class="mode" style="letter-spacing:2px;">${esc(tr("pos.rc.duplicate"))}</div><div class="muted">${esc(tr("pos.rc.reprinted", { when: new Date().toLocaleString(localeTag()) }))}</div>` : ""}
+      ${duplicate ? `<div class="mode" style="letter-spacing:2px;">${esc(tr("pos.rc.duplicate"))}</div><div class="muted">${esc(tr("pos.rc.reprinted", { when: formatReceiptDateTime(Date.now(), localeTag()) }))}</div>` : ""}
     </div>
     <hr/>
     ${o.receiptSeq ? `<div class="row"><span>${tr("pos.rc.no")}</span><span class="b">${esc(receiptNumber(o))}</span></div>` : ""}
@@ -192,21 +192,21 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
   `;
 }
 
-// The item receipt staff serve from: big table, time, who ordered, then items big, split FOOD / DRINK / OTHER. No prices.
+// The item receipt staff serve from: big table, date + time, who ordered, then items big, split FOOD / DRINK / OTHER. No prices.
 const kindLabel = (kind: MenuKind) => tr(kind === "food" ? "pos.rc.food" : kind === "drink" ? "pos.rc.drink" : "pos.rc.otherKind");
 function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies = 1) {
-  const when = new Date(o.createdAt || Date.now()).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
+  const when = formatReceiptDateTime(o.addedAt || o.createdAt || Date.now(), localeTag());
   const items = groupByKind(o.items || [], (it) => receiptKind(it))
     .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}${it.isFree ? ` — ${esc(tr("pos.rc.free"))}` : ""}</div>`).join(""))
     .join("");
   return `
     <h1 class="k">${esc(title || tr("pos.rc.kitchen"))}</h1>
-    ${reprint ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.reprint"))}</div>` : ""}
+    ${reprint ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.reprint"))}</div><div class="c muted">${esc(tr("pos.rc.reprinted", { when: formatReceiptDateTime(Date.now(), localeTag()) }))}</div>` : ""}
     ${copies > 1 ? `<div class="c mode" style="letter-spacing:2px;">${esc(tr("pos.rc.copyOf", { copy, copies }))}</div>` : ""}
     <div class="c" style="font-size:30px;font-weight:bold;line-height:1.2;">${esc(tr("pos.rc.tableN", { n: o.tableNumber || "-" }))}</div>
     <div class="c mode">${mode(o.orderMode)}</div>
     <hr/>
-    <div class="row b" style="font-size:15px;"><span>${esc(when)}</span><span>${esc(o.orderNo)}</span></div>
+    <div class="row b" style="font-size:14px;"><span>${esc(when)}</span><span>${esc(o.orderNo)}</span></div>
     ${o.memberName || o.orderedByName ? `<div class="row muted"><span>${esc(o.memberName || "")}</span><span>${esc(o.orderedByName || "")}</span></div>` : ""}
     <hr/>
     ${items}
@@ -274,7 +274,7 @@ export function printQrSlip(title: string, subtitle: string, parts: Array<{ svg:
 export interface BottleSlip { slipNo: string; name: string; quantity: number; memberName?: string | null; type?: string | null; note?: string | null; storedAt?: string | null; expiresAt?: string | null }
 // The slip the customer keeps for a bottle left with us: what, whose, until when, and the number (also as a QR) that staff type or scan to find the bottle and redeem it.
 export function printBottleSlip(b: BottleSlip, meta: ReceiptMeta = {}) {
-  const day = (value?: string | null) => (value ? new Date(value).toLocaleDateString(localeTag()) : "");
+  const day = (value?: string | null) => formatReceiptDateTime(value, localeTag());
   const row = (label: string, value: string) => (value ? `<div class="row"><span>${esc(label)}</span><span class="b">${esc(value)}</span></div>` : "");
   const body = `
     <div class="c"><div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${esc(tr("pos.bk.title"))}</div></div>
@@ -329,7 +329,7 @@ export function printStockDay(day: string, rows: StockDayPrintRow[]) {
   ).join("");
   return printDoc(`
     <h1 class="k">${esc(tr("pos.rc.stockDay"))}</h1>
-    <div class="c muted b">${esc(day)}</div>
+    <div class="c muted b">${esc(day)} · ${esc(formatReceiptDateTime(Date.now(), localeTag()))}</div>
     <hr/>
     <div class="row muted"><span>${esc(tr("pos.rc.stockItem"))}</span><span>${esc(tr("pos.rc.stockIn"))} / ${esc(tr("pos.rc.stockOut"))} / ${esc(tr("pos.rc.stockLeft"))}</span></div>
     <hr/>
@@ -344,7 +344,7 @@ export function printStockList(title: string, rows: { category: string; name: st
   const units = rows.reduce((sum, row) => sum + row.stock, 0);
   const value = rows.reduce((sum, row) => sum + row.value, 0);
   const css = "table.stock{width:100%;border-collapse:collapse;font-size:12px}table.stock th,table.stock td{border:1px solid #999;padding:4px 6px;text-align:left}table.stock .n{text-align:right;white-space:nowrap}table.stock td.count{width:90px}table.stock tr{page-break-inside:avoid}";
-  return printDoc(`<style>${css}</style><div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${esc(title)} · ${esc(new Date().toLocaleDateString(localeTag()))}</div><table class="stock"><thead><tr><th>${esc(labels.category)}</th><th>${esc(labels.item)}</th><th>${esc(labels.stock)}</th><th>${esc(labels.cost)}</th><th>${esc(labels.value)}</th><th>${esc(labels.counted)}</th></tr></thead><tbody>${body}</tbody><tfoot><tr><th colspan="2">${esc(labels.total)}</th><th class="n">${units}</th><th></th><th class="n">${rp(value)}</th><th></th></tr></tfoot></table>`, `${title}_${new Date().toISOString().slice(0, 10)}`, true);
+  return printDoc(`<style>${css}</style><div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${esc(title)} · ${esc(formatReceiptDateTime(Date.now(), localeTag()))}</div><table class="stock"><thead><tr><th>${esc(labels.category)}</th><th>${esc(labels.item)}</th><th>${esc(labels.stock)}</th><th>${esc(labels.cost)}</th><th>${esc(labels.value)}</th><th>${esc(labels.counted)}</th></tr></thead><tbody>${body}</tbody><tfoot><tr><th colspan="2">${esc(labels.total)}</th><th class="n">${units}</th><th></th><th class="n">${rp(value)}</th><th></th></tr></tfoot></table>`, `${title}_${new Date().toISOString().slice(0, 10)}`, true);
 }
 
 // The cash drawer counts of the day on the closing report.
@@ -361,8 +361,8 @@ export function printClosingReport(report: any, meta: ReceiptMeta = {}, only: "f
   const items = shown.map((item: any) => `<div class="row"><span>${item.quantity}× ${esc(item.name)}</span><span>${rp(item.sales)}</span></div>`).join("");
   if (only) {
     const { sales, cost, profit } = kindTotals(shown);
-    return printDoc(`<div class="c">${meta.logoUrl ? `<img class="logo" src="${meta.logoUrl}" />` : ""}<div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${tr("pos.rc.endOfDay")} · ${tr(only === "food" ? "pos.rc.foodOnly" : "pos.rc.drinksOnly")}</div><div class="muted">${esc(report.day || "")}</div></div><hr/>${items || `<div class="c muted">${tr("pos.rc.noItems")}</div>`}<hr/><div class="row big"><span>${tr("pos.rc.itemSales")}</span><span>${rp(sales)}</span></div>${only === "drink" ? `<div class="row"><span>${tr("pos.rc.productCost")}</span><span>- ${rp(cost)}</span></div><div class="row big"><span>${tr("pos.rc.grossProfit")}</span><span>${rp(profit)}</span></div>` : ""}<hr/><div class="c muted">${esc(tr("pos.rc.closed", { when: new Date(report.closedAt || Date.now()).toLocaleString(localeTag()) }))}</div>`);
+    return printDoc(`<div class="c">${meta.logoUrl ? `<img class="logo" src="${meta.logoUrl}" />` : ""}<div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${tr("pos.rc.endOfDay")} · ${tr(only === "food" ? "pos.rc.foodOnly" : "pos.rc.drinksOnly")}</div><div class="muted">${esc(report.day || "")}</div></div><hr/>${items || `<div class="c muted">${tr("pos.rc.noItems")}</div>`}<hr/><div class="row big"><span>${tr("pos.rc.itemSales")}</span><span>${rp(sales)}</span></div>${only === "drink" ? `<div class="row"><span>${tr("pos.rc.productCost")}</span><span>- ${rp(cost)}</span></div><div class="row big"><span>${tr("pos.rc.grossProfit")}</span><span>${rp(profit)}</span></div>` : ""}<hr/><div class="c muted">${esc(tr("pos.rc.closed", { when: formatReceiptDateTime(report.closedAt || Date.now(), localeTag()) }))}</div>`);
   }
   const t = report.totals || {};
-  return printDoc(`<div class="c">${meta.logoUrl ? `<img class="logo" src="${meta.logoUrl}" />` : ""}<div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${tr("pos.rc.endOfDay")}</div><div class="muted">${esc(report.day || "")}</div></div><hr/><div class="row"><span>${tr("pos.rc.paidOrders")}</span><span>${Number(report.ticketCount || 0)}</span></div><hr/>${items || `<div class="c muted">${tr("pos.rc.noItems")}</div>`}<hr/><div class="row"><span>${tr("pos.rc.grossSales")}</span><span>${rp(t.subtotal)}</span></div>${Number(t.commission) > 0 ? `<div class="row"><span>${tr("pos.rc.commissionBase")}</span><span>${rp(t.salesNet)}</span></div><div class="row"><span>${tr("pos.rc.commission")}</span><span>- ${rp(t.commission)}</span></div>` : ""}<div class="row"><span>${tr("pos.rc.discounts")}</span><span>- ${rp(t.discount)}</span></div><div class="row"><span>${tr("pos.rc.serviceFee")}</span><span>${rp(t.serviceFee)}</span></div><div class="row"><span>${tr("pos.rc.tax")}</span><span>${rp(t.tax)}</span></div><div class="row big"><span>${tr("pos.rc.totalRevenue")}</span><span>${rp(t.revenue)}</span></div><div class="row"><span>${tr("pos.rc.cash")}</span><span>${rp(t.cash)}</span></div><div class="row"><span>${tr("pos.rc.card")}</span><span>${rp(t.card)}</span></div>${drawerRows(report.drawer)}${Number(t.credits) ? `<div class="row"><span>${tr("pos.pay.credits")}</span><span>${rp(t.credits)}</span></div>` : ""}${Number(t.packageCredit) ? `<div class="row"><span>${tr("pos.rc.packageCredit")}</span><span>${rp(t.packageCredit)}</span></div>` : ""}<hr/><div class="row"><span>${tr("pos.rc.productCost")}</span><span>- ${rp(t.cost)}</span></div><div class="row big"><span>${tr("pos.rc.grossProfit")}</span><span>${rp(t.profit)}</span></div>${Number(report.onAccount?.count) > 0 ? `<hr/><div class="row big"><span>${esc(tr("pos.acct.carried", { n: report.onAccount.count }))}</span><span>${rp(report.onAccount.total)}</span></div>${(report.onAccount.bills || []).map((b: any) => `<div class="row"><span>${esc(b.customer || b.orderNo)}${b.since ? ` · ${esc(b.since)}` : ""}</span><span>${rp(b.total)}</span></div>`).join("")}` : ""}<hr/><div class="c muted">${esc(tr("pos.rc.closed", { when: new Date(report.closedAt || Date.now()).toLocaleString(localeTag()) }))}</div>`);
+  return printDoc(`<div class="c">${meta.logoUrl ? `<img class="logo" src="${meta.logoUrl}" />` : ""}<div class="name">${esc(meta.clubName || "Reborn Wave Group")}</div><div class="mode">${tr("pos.rc.endOfDay")}</div><div class="muted">${esc(report.day || "")}</div></div><hr/><div class="row"><span>${tr("pos.rc.paidOrders")}</span><span>${Number(report.ticketCount || 0)}</span></div><hr/>${items || `<div class="c muted">${tr("pos.rc.noItems")}</div>`}<hr/><div class="row"><span>${tr("pos.rc.grossSales")}</span><span>${rp(t.subtotal)}</span></div>${Number(t.commission) > 0 ? `<div class="row"><span>${tr("pos.rc.commissionBase")}</span><span>${rp(t.salesNet)}</span></div><div class="row"><span>${tr("pos.rc.commission")}</span><span>- ${rp(t.commission)}</span></div>` : ""}<div class="row"><span>${tr("pos.rc.discounts")}</span><span>- ${rp(t.discount)}</span></div><div class="row"><span>${tr("pos.rc.serviceFee")}</span><span>${rp(t.serviceFee)}</span></div><div class="row"><span>${tr("pos.rc.tax")}</span><span>${rp(t.tax)}</span></div><div class="row big"><span>${tr("pos.rc.totalRevenue")}</span><span>${rp(t.revenue)}</span></div><div class="row"><span>${tr("pos.rc.cash")}</span><span>${rp(t.cash)}</span></div><div class="row"><span>${tr("pos.rc.card")}</span><span>${rp(t.card)}</span></div>${drawerRows(report.drawer)}${Number(t.credits) ? `<div class="row"><span>${tr("pos.pay.credits")}</span><span>${rp(t.credits)}</span></div>` : ""}${Number(t.packageCredit) ? `<div class="row"><span>${tr("pos.rc.packageCredit")}</span><span>${rp(t.packageCredit)}</span></div>` : ""}<hr/><div class="row"><span>${tr("pos.rc.productCost")}</span><span>- ${rp(t.cost)}</span></div><div class="row big"><span>${tr("pos.rc.grossProfit")}</span><span>${rp(t.profit)}</span></div>${Number(report.onAccount?.count) > 0 ? `<hr/><div class="row big"><span>${esc(tr("pos.acct.carried", { n: report.onAccount.count }))}</span><span>${rp(report.onAccount.total)}</span></div>${(report.onAccount.bills || []).map((b: any) => `<div class="row"><span>${esc(b.customer || b.orderNo)}${b.since ? ` · ${esc(b.since)}` : ""}</span><span>${rp(b.total)}</span></div>`).join("")}` : ""}<hr/><div class="c muted">${esc(tr("pos.rc.closed", { when: formatReceiptDateTime(report.closedAt || Date.now(), localeTag()) }))}</div>`);
 }
