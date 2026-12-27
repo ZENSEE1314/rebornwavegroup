@@ -127,3 +127,15 @@ test("receipt date + time is always Batam time (WIB), whatever the device timezo
   assert.equal(formatReceiptDateTime(null), "");
   assert.equal(formatReceiptDateTime(undefined), "");
 });
+
+test("ready/served items still claim a docket; pending/rejected/old backlog do not", async () => {
+  const { isClaimableItem, AUTO_PRINT_WINDOW_MS } = await import("./orderTicket.ts");
+  const now = Date.parse("2026-12-27T18:31:00+07:00");
+  assert.equal(isClaimableItem("accepted", now - 60_000, now), true);
+  assert.equal(isClaimableItem("ready", now - 60_000, now), true);
+  assert.equal(isClaimableItem("served", now - 60_000, now), true);
+  assert.equal(isClaimableItem("pending", now - 60_000, now), false);
+  assert.equal(isClaimableItem("rejected", now - 60_000, now), false);
+  assert.equal(isClaimableItem("lost", now - 60_000, now), false);
+  assert.equal(isClaimableItem("served", now - AUTO_PRINT_WINDOW_MS - 1, now), false);
+});

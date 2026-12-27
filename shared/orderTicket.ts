@@ -56,6 +56,21 @@ export function groupByKind<T>(items: T[], kindOfItem: (item: T) => MenuKind): K
     .filter((section) => section.items.length > 0);
 }
 
+/**
+ * Which item statuses may still claim an auto-print docket. Staff often tap Ready/Served within
+ * seconds of confirming (drinks go straight out), and a claim that only took "accepted" then never
+ * printed those orders at all — the counter saw ON and nothing came out. Recent ready/served items
+ * therefore still print; the age window stops an old unprinted backlog flooding the printer.
+ */
+export const CLAIMABLE_ITEM_STATUSES = ["accepted", "ready", "served"] as const;
+export const AUTO_PRINT_WINDOW_MS = 18 * 60 * 60 * 1000;
+export function isClaimableItem(status: string, addedAt: string | number | Date | null | undefined, now = Date.now()): boolean {
+  if (!(CLAIMABLE_ITEM_STATUSES as readonly string[]).includes(status)) return false;
+  if (addedAt === null || addedAt === undefined || addedAt === "") return true;
+  const at = addedAt instanceof Date ? addedAt.getTime() : new Date(addedAt).getTime();
+  return Number.isNaN(at) || now - at <= AUTO_PRINT_WINDOW_MS;
+}
+
 export interface PrintRun {
   printedItemIds: number[];
   // The order that failed plus every order after it: these go back to the server (unclaim) so nothing is lost.

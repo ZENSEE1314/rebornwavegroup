@@ -5737,9 +5737,14 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const cid = await rebornCompanyId(req);
     const station = stationOf(req.body?.station);
     const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t LEFT JOIN pos_products p ON p.id = i.product_id
-      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
+      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status IN ('accepted', 'ready', 'served') AND i.added_at >= now() - interval '18 hours' AND i.printed_at IS NULL AND (${station} = 'all' OR i.station = ${station})
       RETURNING i.id, i.order_id, i.product_id, i.name, i.qty, i.station, i.is_free, i.added_at, i.added_by_name, p.category, p.is_service, p.package_kind, t.order_no, t.table_number, t.order_mode, t.member_name, t.created_at AS order_created`);
-    res.json({ orders: groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id)) });
+    const orders = groupByOrder(((result.rows || result) as any[]).sort((a, b) => a.id - b.id));
+    // Diagnostic for the counter card: how many recent items are still unprinted, by status, so a
+    // silent no-print is visible on screen instead of guessed at (pending = waiting for Accept).
+    const waiting = await db.execute(sql`SELECT i.status, count(*)::int AS n FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id
+      WHERE t.company_id = ${cid} AND t.status = 'open' AND i.printed_at IS NULL AND i.added_at >= now() - interval '18 hours' GROUP BY i.status`);
+    res.json({ orders, waiting: ((waiting.rows || waiting) as any[]).map((r) => ({ status: r.status, n: Number(r.n) })), checkedAt: new Date().toISOString() });
   }));
   // The printer failed: hand those dockets back so they print on the next try instead of being lost.
   app.post("/api/reborn/kitchen/unclaim", requireStaff(async (req, res) => {
@@ -5747,7 +5752,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const ids = (Array.isArray(req.body?.itemIds) ? req.body.itemIds : []).map(Number).filter((id: number) => Number.isInteger(id) && id > 0).slice(0, 500);
     if (!ids.length) return res.json({ ok: true, returned: 0 });
     const result = await db.execute(sql`UPDATE pos_ticket_items i SET printed_at = NULL FROM pos_tickets t
-      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})
+      WHERE t.id = i.order_id AND t.company_id = ${cid} AND t.status = 'open' AND i.status IN ('accepted', 'ready', 'served') AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})
       RETURNING i.id`);
     res.json({ ok: true, returned: ((result.rows || result) as any[]).length });
   }));
