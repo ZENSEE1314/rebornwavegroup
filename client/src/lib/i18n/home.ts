@@ -665,6 +665,7 @@ export const homeT: Record<string, { en: string; zh: string; id: string }> = {
   'pz.noWins': { en: "No prizes won yet.", zh: "还没有赢得奖品。", id: "Belum ada hadiah yang dimenangkan." },
   'pz.winPending': { en: "Show to staff to redeem", zh: "向员工出示以兑换", id: "Tunjukkan ke staf untuk ditukar" },
   'pz.winDone': { en: "Redeemed", zh: "已兑换", id: "Sudah ditukar" },
+  'pz.winRejected': { en: "Not honoured — ask our staff", zh: "无法兑换——请咨询员工", id: "Tidak dapat ditukar — tanya staf kami" },
   'pz.history': { en: "Opened eggs", zh: "已开的蛋", id: "Telur yang sudah dibuka" },
   'pz.histPiece': { en: "Piece {n} · {name}", zh: "{name} 第 {n} 块", id: "Kepingan {n} · {name}" },
   'pz.histNone': { en: "Nothing inside", zh: "没有内容", id: "Tidak ada isi" },

@@ -1740,25 +1740,36 @@ function PrizeRow({ p, totalWeight, onSave, onDelete }: any) {
 function Redemptions() {
   const qc = useQueryClient();
   const { t } = useTranslation();
+  const { toast } = useToast();
+  const [q, setQ] = useState("");
   const { data: rows = [] } = useQuery<any[]>({ queryKey: ["/api/reborn/admin/redemptions"], queryFn: () => apiRequest("GET", "/api/reborn/admin/redemptions").then((r) => r.json()) });
-  const act = useMutation({ mutationFn: ({ id, approve }: any) => apiRequest("POST", `/api/reborn/admin/redemptions/${id}`, { approve }), onSuccess: () => qc.invalidateQueries({ queryKey: ["/api/reborn/admin/redemptions"] }) });
+  const act = useMutation({
+    mutationFn: ({ id, approve, source }: any) => apiRequest("POST", `/api/reborn/admin/redemptions/${id}`, { approve, source }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.message || t("admin.c.failed")); return d; }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/reborn/admin/redemptions"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/overview"] }); },
+    onError: (e: any) => { toast({ title: e.message || t("admin.c.failed"), variant: "destructive" }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/redemptions"] }); },
+  });
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? rows.filter((r) => `${r.prizeLabel || ""} ${r.memberName || ""}`.toLowerCase().includes(needle)) : rows;
   return (
     <div className="space-y-2">
       <Card>
-        <p className="font-bold text-sm flex items-center gap-2"><Gift className="w-4 h-4 text-amber-300" /> {t("admin.ov.redemptions")}</p>
+        <p className="font-bold text-sm flex items-center gap-2"><Gift className="w-4 h-4 text-amber-300" /> {t("admin.ov.redemptions")}{rows.length > 0 && <span className="rounded-full bg-rose-500/20 text-rose-200 px-2 py-0.5 text-[11px] font-bold">{rows.length}</span>}</p>
         <p className="text-[11px] text-white/50 mt-1">{t("admin.red.hint")}</p>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("admin.red.search")} className={inp + " mt-3 w-full"} />
       </Card>
-      {rows.length === 0 && <Empty text={t("admin.red.empty")} />}
-      {rows.map((r) => (
-        <Card key={r.id}>
+      {shown.length === 0 && <Empty text={t("admin.red.empty")} />}
+      {shown.map((r) => (
+        <Card key={r.key || `${r.source || "spin"}-${r.id}`}>
           <div className="flex items-center gap-3">
-            <Gift className="w-5 h-5 text-amber-300" />
+            <Gift className="w-5 h-5 text-amber-300 shrink-0" />
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm">{tData(r.prizeLabel)}</p>
+              <p className="font-semibold text-sm flex items-center gap-2 flex-wrap">{tData(r.prizeLabel)}
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.source === "puzzle" ? "bg-violet-500/25 text-violet-200" : "bg-amber-400/20 text-amber-200"}`}>{r.source === "puzzle" ? t("admin.red.sourcePuzzle") : t("admin.red.sourceSpin")}</span>
+              </p>
               <p className="text-xs text-white/40">{r.memberName || t("admin.c.member")} · {new Date(r.createdAt).toLocaleString(localeTag())}</p>
             </div>
-            <button onClick={() => act.mutate({ id: r.id, approve: true })} className={btnSave}><Check className="w-4 h-4" /> {t("admin.c.approve")}</button>
-            <button onClick={() => act.mutate({ id: r.id, approve: false })} className={btnDel}><X className="w-4 h-4" /></button>
+            <button onClick={() => act.mutate({ id: r.id, approve: true, source: r.source })} disabled={act.isPending} className={btnSave}><Check className="w-4 h-4" /> {t("admin.c.approve")}</button>
+            <button onClick={() => act.mutate({ id: r.id, approve: false, source: r.source })} disabled={act.isPending} className={btnDel}><X className="w-4 h-4" /></button>
           </div>
         </Card>
       ))}
