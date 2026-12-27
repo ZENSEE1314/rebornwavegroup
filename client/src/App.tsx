@@ -154,6 +154,7 @@ const CustomerDisplay      = lazy(() => import("@/pages/customer-display"));
 const RebornSong           = lazy(() => import("@/pages/reborn-song"));
 const RebornEvents         = lazy(() => import("@/pages/reborn-events"));
 const RebornQuests         = lazy(() => import("@/pages/reborn-quests"));
+const RebornTableSix       = lazy(() => import("@/pages/reborn-table-six"));
 const RebornEmployment     = lazy(() => import("@/pages/reborn-employment"));
 const RebornChat           = lazy(() => import("@/pages/reborn-chat"));
 const RebornOrder          = lazy(() => import("@/pages/reborn-order"));
@@ -438,7 +439,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/reborn", "/kos", "/songs", "/events", "/quests", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/reborn", "/kos", "/songs", "/events", "/quests", "/table-six", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
@@ -458,6 +459,7 @@ function Router() {
             <Route path="/songs" component={GatedRebornSong} />
             <Route path="/events" component={RebornEvents} />
             <Route path="/quests" component={GatedRebornQuests} />
+            <Route path="/table-six" component={RebornTableSix} />
             <Route path="/employment" component={RebornEmployment} />
             <Route path="/chat" component={GatedRebornChat} />
             <Route path="/order" component={GatedRebornOrder} />

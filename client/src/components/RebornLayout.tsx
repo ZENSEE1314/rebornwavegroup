@@ -54,6 +54,7 @@ export const MENU_ITEMS: NavItem[] = [
   { label: "Order to Table", tkey: "nav.order", icon: <Utensils className="w-5 h-5" />, path: "/order" },
   { label: "Bookings", tkey: "nav.bookings", icon: <Calendar className="w-5 h-5" />, path: "/bookings" },
   { label: "Events", tkey: "nav.events", icon: <Megaphone className="w-5 h-5" />, path: "/events" },
+  { label: "Table for Six", tkey: "nav.tableSix", icon: <Users className="w-5 h-5" />, path: "/table-six" },
   { label: "Loyalty Program", tkey: "nav.loyalty", icon: <Trophy className="w-5 h-5" />, path: "/loyalty-program" },
   { label: "Kings of Singers", tkey: "nav.kingsOfSingers", icon: <Mic2 className="w-5 h-5" />, path: "/kos" },
   { label: "Song Request", tkey: "nav.songRequest", icon: <Music className="w-5 h-5" />, path: "/songs" },

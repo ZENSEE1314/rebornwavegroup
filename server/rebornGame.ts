@@ -78,6 +78,7 @@ import { registerDrawerRoutes } from "./drawerRoutes";
 import { registerItemClaimRoutes, issueItemClaims, voidItemClaims, restoreItemClaims } from "./itemClaims";
 import { createRunOnce } from "./runOnce";
 import { registerQuestRoutes } from "./quests";
+import { registerTableSixRoutes } from "./tableForSix";
 import { registerStaffContractRoutes } from "./staffContracts";
 import { cleanBankDetails, type BankCheck } from "@shared/staffBank";
 import { stationFor, STATIONS } from "@shared/station";
@@ -9585,6 +9586,15 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     notifyMember: (userId, text, path) => notifyUserI18n(userId, "quest", text, { path }),
     notifyStaff: (text, path) => notifyStaffI18n("quest", text, { path }),
     log: (req, entry) => logAdmin(req, { ...entry, targetType: "quest", entityType: "quest" }),
+  });
+  registerTableSixRoutes(app, {
+    requireStaff,
+    requireAdmin,
+    companyId: (req) => rebornCompanyId(req),
+    nameOf: (user) => nameOf(user),
+    notifyMember: (userId, text, path) => notifyUserI18n(userId, "table_six", text, { path }),
+    notifyStaff: (text, path) => notifyStaffI18n("table_six", text, { path }),
+    log: (req, entry) => logAdmin(req, { ...entry, targetType: "table_six", entityType: "table_six" }),
   });
   registerDrawerRoutes(app, {
     requireStaff,
