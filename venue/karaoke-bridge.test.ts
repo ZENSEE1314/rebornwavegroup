@@ -611,6 +611,27 @@ describe("app songs cut in front of songs ordered on the box", () => {
     assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "c1", "c2", "h2", "h3"]);
   });
 
+  it("should append a new order behind the box queue instead of cutting the song playing (A, B, then WhatsApp C)", async () => {
+    const world = playlistWorld({ nowPlaying: null, queue: [req(3, "C")], lookahead: 3 });
+    world.state.playlist.push(byHand("1"), byHand("2")); // A playing, B waiting on the box
+    await rounds(world.bridge, 3);
+    assert.deepEqual(world.state.playlist.map((x) => x.sONGBM), ["h1", "h2", "c3"], "C joins the back: A, B, C");
+    assert.ok(!world.state.commands.includes("Skip:"), "current song never cut");
+    assert.ok(!world.state.commands.some((c) => c.startsWith("Pro2")), "C is not moved in front of B");
+    assert.deepEqual(world.state.nextCalls, [], "C does not start in the app while A/B are ahead");
+  });
+
+  it("should append and never reorder while the box hides the playing song", async () => {
+    const world = playlistWorld({ nowPlaying: null, queue: [req(3, "C")], lookahead: 3 });
+    world.state.playlist.push(byHand("2")); // B waiting; A playing but hidden from the list
+    world.state.countOverride = 2;
+    await rounds(world.bridge, 3);
+    assert.deepEqual(world.state.playlist.map((x) => x.sONGBM), ["h2", "c3"]);
+    assert.ok(!world.state.commands.includes("Skip:"));
+    assert.ok(!world.state.commands.some((c) => c.startsWith("Pro2")));
+    assert.deepEqual(world.state.nextCalls, []);
+  });
+
   it("should never interrupt the song playing", async () => {
     const { bridge, state } = busyBox();
     await rounds(bridge, 3);

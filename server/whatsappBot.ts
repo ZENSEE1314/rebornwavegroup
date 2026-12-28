@@ -2255,8 +2255,11 @@ async function finishWhatsAppSongRequest(c: Contact, lang: Lang, selected: SongS
   } catch (e) { waError("song upsert", e); }
   // No staff approval: the song joins the fair queue straight away.
   const cid = await defaultCompanyId();
-  const { queueSongOnce, songQueuePosition } = await import("./rebornGame");
-  const { request: reqRow, isRepeat } = await queueSongOnce({ companyId: cid, userId: c.userId!, songId, title, artist, performanceMode, status: "pending" });
+  const { queueSongOnce, songQueuePosition, songTableLabel } = await import("./rebornGame");
+  // Append to the queue like an app order from the same table: pending only, never
+  // play-now / bumped, so ordering from WhatsApp cannot cut the song playing.
+  const tableLabel = await songTableLabel(c.userId!).catch(() => null);
+  const { request: reqRow, isRepeat } = await queueSongOnce({ companyId: cid, userId: c.userId!, songId, title, artist, performanceMode, tableLabel, status: "pending" });
   emitLiveUpdate("/api/reborn/admin/song-requests", { action: "WHATSAPP_SONG_REQUEST" });
   emitLiveUpdate("/api/reborn/song-queue", { action: "QUEUED" });
   let pos = "";

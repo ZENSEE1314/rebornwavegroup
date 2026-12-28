@@ -426,12 +426,15 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     codeOfSong.set(song.id, code);
     return code;
   };
-  async function loadAhead(board, wanted) {
+  async function loadAhead(board, wanted, list = [], playingHidden = false) {
     const desired = [board.nowPlaying, ...(board.queue || [])].filter(Boolean).slice(0, wanted);
     let same = board.nowPlaying ? 1 : 0; // the song on now is already on the box
     while (same < ahead.length && same < desired.length && ahead[same].id === desired[same].id) same++;
     const wrong = ahead.slice(same);
     if (wrong.some((e) => !e.xH)) return; // just ordered and not in the box's list yet: it can be taken off next round
+    // A song missing from the list while the box hides the one playing may BE the one playing: never take it off
+    // (Del1/Skip there cuts the current song — a new WhatsApp/app order must only join the back of the queue).
+    if (playingHidden && wrong.some((e) => e.isLive || !list.some((x) => String(x.xH) === e.xH))) return;
     for (const entry of wrong) { await boxDelete(entry, false); log(`song ${entry.id} taken off the box: it waits for its turn`); }
     ahead = ahead.slice(0, same);
     for (const song of desired.slice(ahead.length)) {
@@ -442,7 +445,9 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       log(`loaded "${song.title}" (${code}) on the box`);
     }
   }
-  const isOnAir = (list, entry) => !!entry?.xH && String(list[0]?.xH ?? "") === entry.xH;
+  // When the box hides the playing song, list[0] is only the first WAITING song — treating it as on air
+  // made the bridge Skip/Pro2 against the wrong song and cut the current one when a new order arrived.
+  const isOnAir = (list, entry, playingHidden = false) => !playingHidden && !!entry?.xH && String(list[0]?.xH ?? "") === entry.xH;
   // The order the waiting songs should be in. By itself: the app's songs first (in the app's order), then the songs ordered by hand on the box.
   // After staff re-ordered the list: their order, with the app's songs keeping the app's order among themselves and new app songs right behind the last of them.
   function wantedOrder(waiting, ours) {
@@ -474,7 +479,12 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     }
     return wanted.length;
   };
-  async function moveAhead(list, board) {
+  async function moveAhead(list, board, playingHidden = false) {
+    if (playingHidden) return; // playing song hidden: append only (Add1), never Pro2 — reordering now can cut it
+    // No app song on now: the box queue already has an order (A playing, B waiting).
+    // A new WhatsApp/app order appends behind B — do not Pro2 it in front of songs
+    // that were already waiting. Staff re-order and taking-turns mode still reorder.
+    if (!isTakingTurns() && !board.nowPlaying && !staffOrder.length && !staffNext) return;
     const waiting = list.slice(1).map((x) => String(x.xH ?? ""));
     const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
     const wanted = isTakingTurns() ? turnsWanted(waiting, ours, board) : wantedOrder(waiting, ours);
@@ -500,21 +510,21 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     if (ours) served.add(who); else served.clear();
   }
   // Nothing is on in the app while the box takes turns: our songs wait on the box among its own songs and the app is told when one starts.
-  async function waitForOurTurn(board, list) {
+  async function waitForOurTurn(board, list, playingHidden = false) {
     if (ahead[0]?.isLive) { // the app moved on without it (skipped / done there): cut it
       if (!ahead[0].xH) return "starting";
-      await boxDelete(ahead[0], isOnAir(list, ahead[0]));
+      await boxDelete(ahead[0], isOnAir(list, ahead[0], playingHidden));
       log(`song ${ahead[0].id} left the app's queue: cut on the box`);
       ahead.shift();
       return "cut";
     }
     if (board.paused) {
       // Paused takes our waiting songs off, never the one playing: a stale paused board must not skip a song halfway.
-      for (const entry of ahead) if (entry.xH && !isOnAir(list, entry)) await boxDelete(entry, false);
-      ahead = ahead.filter((e) => !e.xH || isOnAir(list, e));
+      for (const entry of ahead) if (entry.xH && !isOnAir(list, entry, playingHidden)) await boxDelete(entry, false);
+      ahead = ahead.filter((e) => !e.xH || isOnAir(list, e, playingHidden));
       return "idle";
     }
-    const onAir = ahead.find((e) => isOnAir(list, e));
+    const onAir = ahead.find((e) => isOnAir(list, e, playingHidden));
     if (onAir) {
       if (!(board.queue || []).some((song) => song.id === onAir.id)) { // cancelled just as it started
         await boxDelete(onAir, true);
@@ -533,8 +543,8 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       log("started the first waiting song");
       return "started";
     }
-    await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)));
-    await moveAhead(list, board);
+    await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)), list, playingHidden);
+    await moveAhead(list, board, playingHidden);
     return ahead.length ? "waiting for a turn" : "box busy";
   }
   async function tickAhead(board) {
@@ -558,12 +568,13 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     }
     staffOrder = staffOrder.filter((id) => onBox.has(id));
     if (current) for (const entry of ahead) if (entry.id === current.id) entry.isLive = true;
-    countTurn(list);
+    // The box counts more songs than it lists: the playing song is hidden and list[0] is only waiting.
+    let playingHidden = false;
+    try { playingHidden = (await boxCount()) > list.length; } catch { /* no count: the time guard below still applies */ }
+    if (!playingHidden) countTurn(list); // hidden: list[0] is waiting, not a turn starting
     const first = ahead[0];
     const lostFirst = first && !first.xH && now() - first.at > NOT_STARTED_MS;
     // Missing once is not finished: a list can come back stale, truncated, or without the song playing (the box counts more songs than it lists), and finishing here makes the app move on and the next round cut the song that is still playing. It must be missing GONE_CONFIRM_ROUNDS rounds in a row.
-    let playingHidden = false;
-    try { playingHidden = (await boxCount()) > list.length; } catch { /* no count: the time guard below still applies */ }
     for (const entry of ahead) {
       if (entry.xH && !onBox.has(entry.xH)) { entry.missingRounds = (entry.missingRounds || 0) + 1; if (!entry.missingSince) entry.missingSince = now(); }
       else { entry.missingRounds = 0; entry.missingSince = 0; }
@@ -572,24 +583,44 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
     ahead = ahead.filter((e) => !gone.includes(e));
     if (first && gone.includes(first) && (first.isLive || !isTakingTurns())) {
       // The box moved on. Taking turns, the app only starts our next song if that is what the box plays now.
-      const next = ahead.find((e) => isOnAir(list, e));
+      const next = ahead.find((e) => isOnAir(list, e, playingHidden));
       await finish(first.id, !!lostFirst, isTakingTurns() ? (next ? { startId: next.id } : { hold: true }) : {});
       log(lostFirst ? `song ${first.id} never started on the box: skipped` : `song ${first.id} finished on the box (missing ${first.missingRounds || 0} rounds / ${Math.round((now() - (first.missingSince || now())) / 1000)}s, playingHidden=${playingHidden}, ordered ${Math.round((now() - first.at) / 1000)}s ago, box list: ${list.map((x) => x.xH).join(",") || "empty"})`);
       return lostFirst ? "lost" : "finished";
     }
-    if (!current && isTakingTurns()) return waitForOurTurn(board, list);
-    await moveAhead(list, board);
+    if (!current && isTakingTurns()) return waitForOurTurn(board, list, playingHidden);
+    await moveAhead(list, board, playingHidden);
     if (!current) {
+      const queuedIds = new Set((board.queue || []).map((song) => song.id));
+      const onAir = ahead.find((e) => isOnAir(list, e, playingHidden));
+      if (onAir && queuedIds.has(onAir.id)) { // our appended song reached the top of the box: start it in the app now
+        await cloudCall("POST", "/api/karaoke/next", { startId: onAir.id });
+        onAir.isLive = true;
+        ahead = [onAir, ...ahead.filter((e) => e !== onAir)];
+        log(`song ${onAir.id} is playing on the box`);
+        return "started";
+      }
+      // Box busy with someone else's song (playing, maybe hidden, plus waiting): a new
+      // WhatsApp/app order only appends to the back of the box queue. Never start it
+      // in the app yet and never cut the song playing to make room for it.
+      if ((list.length || playingHidden) && board.queue?.length && ahead.every((e) => queuedIds.has(e.id))) {
+        if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)), list, playingHidden);
+        return "waiting for a turn";
+      }
       if (ahead.length) { // the app has nothing on now (skipped / done there): cut what the box still plays of ours
         if (!ahead[0].xH) return "starting"; // its box number is not known yet: it can be taken off next round
-        await boxDelete(ahead[0], isOnAir(list, ahead[0]));
+        await boxDelete(ahead[0], isOnAir(list, ahead[0], playingHidden));
         for (const entry of ahead.slice(1)) if (entry.xH) await boxDelete(entry, false);
         log(`song ${ahead[0].id} left the app's queue: cut on the box`);
         ahead = [];
         return "cut";
       }
       if (board.paused || !board.queue?.length) return "idle";
-      await cloudCall("POST", "/api/karaoke/next", {}); // even while songs ordered on the box are waiting: ours goes in front of them
+      if (list.length || playingHidden) { // box busy, nothing of ours loaded yet: append and wait
+        await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)), list, playingHidden);
+        return "waiting for a turn";
+      }
+      await cloudCall("POST", "/api/karaoke/next", {});
       log("started the first waiting song");
       return "started";
     }
@@ -597,7 +628,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       if (!ahead[0].xH) return "starting";
       const at = ahead.findIndex((e) => e.id === current.id);
       const drop = at > 0 ? ahead.slice(0, at) : ahead;
-      await boxDelete(drop[0], isOnAir(list, drop[0]));
+      await boxDelete(drop[0], isOnAir(list, drop[0], playingHidden));
       for (const entry of drop.slice(1)) if (entry.xH) await boxDelete(entry, false);
       ahead = at > 0 ? ahead.slice(at) : [];
       log("the box was playing another song than the app's: cut");
@@ -612,12 +643,12 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       await addToBox(code);
       ahead.push({ id: current.id, code, xH: null, at: now(), repeatDone: current.repeat || 0, group: groupOf(current), isLive: true });
       log(`ordered "${current.title}" (${code}) on the box`);
-    } else if (isOnAir(list, ahead[0])) { // repeat and voice act on the song playing: only when that is ours
+    } else if (isOnAir(list, ahead[0], playingHidden)) { // repeat and voice act on the song playing: only when that is ours
       if ((current.repeat || 0) > ahead[0].repeatDone) { await boxCall("CommandServlet", { cmd: "Reset", cmdValue: "" }); ahead[0].repeatDone = current.repeat; log(`song ${current.id} played again`); return "repeated"; }
       const wantVoice = current.vocal === "original" ? "original" : "karaoke";
       if (wantVoice !== boxVocal) { await pressVoice(wantVoice, current); log(`singer's voice ${wantVoice === "original" ? "on" : "off"} while "${current.title}" plays`); }
     }
-    if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)));
+    if (!board.paused) await loadAhead(board, Math.min(MAX_LOOKAHEAD, Math.max(MIN_LOOKAHEAD, Number(board.lookahead) || 0)), list, playingHidden);
     return ahead.length > 1 ? "loaded ahead" : "playing";
   }
   // Back to one song at a time (the setting was turned off): keep the song that plays, take the waiting ones off the box.
