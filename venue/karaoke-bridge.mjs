@@ -163,6 +163,9 @@ export function turnOrder({ systemIds, appSongs, perTurn, turn, served }) {
 
 export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fetch, log = console.log, now = () => Date.now(), catalog: givenCatalog = null, catalogFile = CATALOG_FILE, singers: givenSingers = null, singersFile = SINGERS_FILE, showCloud = true }) {
   const box = boxUrl.replace(/\/+$/, "");
+  // This copy's name tag on every call: Admin shows how many bridges are alive (2 copies = every song twice, Analog twice).
+  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let bridgeHost = ""; try { bridgeHost = os.hostname(); } catch { /* no host name: the id alone still counts the copy */ }
   const cloud = cloudUrl.replace(/\/+$/, "");
   let sent = null; // { id, code, at, seenBusy, repeatDone } the app's song that is on the box now
   // Loading ahead: the app's songs ordered on the box, in the order the box plays them (the first is playing): { id, code, xH, at, repeatDone }. xH is the box's own number of the song, known once it shows in the box's list.
@@ -222,7 +225,7 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
       try {
         const res = await fetchImpl(`${cloud}${path}`, {
           method, signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
-          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, ...(tenantSlug ? { "x-tenant-slug": tenantSlug } : {}) },
+          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, "x-bridge-id": bridgeClaimId, ...(bridgeHost ? { "x-bridge-host": bridgeHost } : {}), ...(tenantSlug ? { "x-tenant-slug": tenantSlug } : {}) },
           body: body ? JSON.stringify(body) : undefined,
         });
         if (!res.ok) { const failure = new Error(`${path}: ${res.status}`); failure.retry = res.status >= 500; throw failure; }
@@ -241,7 +244,6 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   // press MuOr: the voice flips twice and lands back where it was ("Analog double-clicks"). So the change is claimed
   // on the server first; the bridge that loses stands down and trusts the winner pressed it. If the claim cannot be
   // read (old server / line down), press as before rather than never.
-  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const pressVoice = async (want, song) => {
     if (want === boxVocal) return false;
     let granted = true;

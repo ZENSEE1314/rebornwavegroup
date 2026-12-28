@@ -113,3 +113,26 @@ describe("one Analog tap = one press", () => {
     assert.equal(claim.claim("1", 7, "original", "bridge-b", 1000 + 16_000), true); // claim window over
   });
 });
+
+describe("VocalFlipGuard + BridgeRegistry", () => {
+  it("should ignore a blind Analog flip double-sent inside 3 s", async () => {
+    const { VocalFlipGuard } = await import("./boxControls");
+    const guard = new VocalFlipGuard();
+    assert.equal(guard.claim("1", 7, 100000), true);
+    assert.equal(guard.claim("1", 7, 100800), false); // same tap again: must not flip back
+    assert.equal(guard.claim("1", 8, 100800), true); // next song
+    assert.equal(guard.claim("1", 7, 100000 + 3001), true); // a real later press
+  });
+  it("should count live bridge copies by id, host and version", async () => {
+    const { BridgeRegistry } = await import("./boxControls");
+    const reg = new BridgeRegistry();
+    reg.note("1", "a", "POS-PC", "2", 1000);
+    reg.note("1", "a", "POS-PC", "2", 2000); // same copy calling again
+    assert.equal(reg.list("1", 3000).length, 1);
+    reg.note("1", "b", "BOX-APP", "2", 3000); // second copy: the double-order cause, now visible
+    assert.deepEqual(reg.list("1", 4000).map((b) => b.host), ["POS-PC", "BOX-APP"]);
+    assert.equal(reg.list("1", 3000 + 121_000).length, 0); // gone quiet: no longer counted
+    reg.note("1", "", "X", "2", 5000); // old bridge without id: not counted, never crashes
+    assert.equal(reg.list("2", 5000).length, 0);
+  });
+});

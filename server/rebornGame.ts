@@ -111,7 +111,7 @@ import { deliverySource, purchaseEntryFromDelivery } from "./accountingReset";
 import { readReceiptPhoto, receiptAiReady, ReceiptReadError } from "./receiptAi";
 import { karaokeSetupBat, karaokeSetupLegacyBat } from "./karaokeSetup";
 import { cameraSetupBat, cleanSetupCameras } from "./cameraSetup";
-import { BoxControlQueue, PressDedupe, VocalPressClaim, desiredVocal, isBoxControl, isBoxSongAction, isBoxSongId, extraCopies } from "./boxControls";
+import { BoxControlQueue, BridgeRegistry, PressDedupe, VocalFlipGuard, VocalPressClaim, desiredVocal, isBoxControl, isBoxSongAction, isBoxSongId, extraCopies } from "./boxControls";
 import { isYoutubeConfigured, searchYoutubeKaraoke } from "./youtubeSearch";
 import { cleanReceipt, type ReadReceipt, cleanSaveLines, matchProduct, receiptNote, payableDupKey, payableItemsOf, parseReceiptHead, splitPaidSuffix, PACK_UNIT_RE, expenseCategoryOf, applyMemory, supplierKeyOf, lineKeyOf, expenseKeyOf } from "./receiptLogic";
 const RECEIPT_TIME_SUFFIX = "T05:00:00Z"; // noon in Jakarta / Singapore: a receipt has a day, not a time
@@ -1304,18 +1304,19 @@ const FEATURE_API: Array<[string, RegExp]> = [
   ["support", /^\/api\/reborn\/support\/ask/],
 ];
 
-// A person has each song in the queue once: a second tap (slow network) gets the request that is already there.
+// A table has each song in the queue once, whichever path picked it (app, WhatsApp, box screen, another member
+// at the same table): a second tap / second path gets the request that is already there, never a double order.
 export async function queueSongOnce(values: typeof songRequests.$inferInsert) {
   const since = venueDayStart((await ensureVenueSession()).day);
   return db.transaction(async (tx: any) => {
-    // Two taps can arrive together: the second waits here until the first is saved, then sees it.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`song:${values.companyId}:${values.userId}`}))`);
+    // Two taps can arrive together, on different paths: the second waits here until the first is saved, then sees it.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`songqueue:${values.companyId}`}))`);
     const waiting: (typeof songRequests.$inferSelect)[] = await tx.select().from(songRequests).where(and(
-      eq(songRequests.userId, values.userId),
       or(eq(songRequests.status, "playing"), and(eq(songRequests.status, "pending"), sql`${songRequests.createdAt} >= ${since}`)),
       ...(values.companyId == null ? [] : [eq(songRequests.companyId, values.companyId)]),
     ));
-    const already = waiting.find((row) => isSameSong(row, values));
+    const myTable = values.tableLabel ? tableKey(values.tableLabel) : "";
+    const already = waiting.find((row) => isSameSong(row, values) && (row.userId === values.userId || (!!myTable && !!row.tableLabel && tableKey(row.tableLabel) === myTable)));
     if (already) return { request: already, isRepeat: true };
     const [request]: (typeof songRequests.$inferSelect)[] = await tx.insert(songRequests).values(values).returning();
     return { request, isRepeat: false };
@@ -3560,6 +3561,8 @@ export function registerRebornRoutes(app: Express) {
   });
   // The bridge reports what is on the song system itself (songs ordered there by hand are not in our queue): admin and members see it next to the queue.
   const boxStates = new Map<string, { at: number; hidden?: boolean; songs: Array<{ id: string; title: string; artist: string; app?: boolean }> }>();
+  const bridgeRegistry = new BridgeRegistry(); // every bridge copy that calls in, so Admin can show "2 bridges" instead of guessing
+  const noteBridge = (req: any, key: string) => bridgeRegistry.note(key, req.get("x-bridge-id"), req.get("x-bridge-host"), req.get("x-bridge-version"));
   const BOX_STATE_FRESH_MS = 30_000;
   const boxHiddenOf = (key: string) => { const st = boxStates.get(key); return !!st && Date.now() - st.at < BOX_STATE_FRESH_MS && st.hidden === true; }; // the song playing on the system is not in its list
   const boxStateOf = (key: string) => { const st = boxStates.get(key); return st && Date.now() - st.at < BOX_STATE_FRESH_MS ? st.songs : []; };
@@ -3567,6 +3570,7 @@ export function registerRebornRoutes(app: Express) {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
     const songsOnBox = (Array.isArray(req.body?.songs) ? req.body.songs : []).slice(0, 50).map((x: any) => ({ id: isBoxSongId(String(x?.id ?? "")) ? String(x.id) : "", title: clean(x?.title), artist: clean(x?.artist), app: x?.app === true })).filter((x: any) => x.title);
     const key = String(await rebornCompanyId(req));
+    noteBridge(req, key);
     boxStates.set(key, { at: Date.now(), hidden: req.body?.playingHidden === true, songs: songsOnBox });
     // The same song chosen again (on the box's screen or a phone): the bridge takes the extra copies off.
     for (const id of extraCopies(songsOnBox)) boxControls.pushSong(key, "remove", id);
@@ -3576,6 +3580,7 @@ export function registerRebornRoutes(app: Express) {
   const boxControls = new BoxControlQueue();
   const pressDedupe = new PressDedupe(); // one tap = one press, even when the request is retried / double-sent
   const vocalPressClaim = new VocalPressClaim(); // two bridges must not both press the voice button for one change
+  const vocalFlipGuard = new VocalFlipGuard(); // a blind Analog flip double-sent must not flip back
   app.post("/api/reborn/admin/karaoke/control", requireStaff(async (req, res) => {
     const control = req.body?.action;
     if (!isBoxControl(control)) return res.status(400).json({ message: tr(req, { en: "Unknown button", zh: "未知按钮", id: "Tombol tidak dikenal" }) });
@@ -3586,7 +3591,7 @@ export function registerRebornRoutes(app: Express) {
     const current = control === "voice" || control === "repeat" || control === "skip" ? await songNowPlaying(cid) : null;
     if (current && control === "skip") await advanceSongQueue(cid, "skip", getUserId(req)); // an app song is on: skip it in the queue (the bridge then cuts it on the box)
     else if (current && control === "repeat") await db.update(songRequests).set({ repeatCount: sql`${songRequests.repeatCount} + 1` }).where(eq(songRequests.id, current.id)); // the bridge replays it on the box
-    else if (current && control === "voice") { if (pressDedupe.claim(`${key}:admin`, req.body?.commandId)) await db.update(songRequests).set({ vocal: desiredVocal(current.vocal, req.body?.vocal) }).where(eq(songRequests.id, current.id)); }
+    else if (current && control === "voice") { const blind = req.body?.vocal !== "original" && req.body?.vocal !== "karaoke"; if (pressDedupe.claim(`${key}:admin`, req.body?.commandId) && (!blind || vocalFlipGuard.claim(key, current.id))) await db.update(songRequests).set({ vocal: desiredVocal(current.vocal, req.body?.vocal) }).where(eq(songRequests.id, current.id)); }
     else if (current) await db.update(songRequests).set({ vocal: current.vocal === "original" ? "karaoke" : "original" }).where(eq(songRequests.id, current.id));
     else if (!boxControls.push(key, control)) return res.status(429).json({ message: tr(req, { en: "Too many presses are waiting: the venue program is not taking them.", zh: "等待的按键过多：场地程序没有在处理。", id: "Terlalu banyak tekanan menunggu: program venue tidak mengambilnya." }) });
     await logAdmin(req, { targetType: "system", action: "karaoke_control", entityType: "settings", description: `Song system button: ${control}` });
@@ -3670,10 +3675,12 @@ export function registerRebornRoutes(app: Express) {
     let [song] = await db.select().from(songs).where(eq(songs.karaokeCode, code)).limit(1);
     if (song) await db.update(songs).set({ requestCount: (song.requestCount || 0) + 1 }).where(eq(songs.id, song.id));
     else [song] = await db.insert(songs).values({ title, titlePinyin: textPinyin(title), artist, artistPinyin: textPinyin(artist), karaokeCode: code, isHit: false, requestCount: 1, createdBy: BOX_REQUESTER }).returning();
-    const [request] = await db.insert(songRequests).values({ companyId: cid, userId: BOX_REQUESTER, songId: song.id, title: song.title, artist: song.artist || "", performanceMode: "self", tableLabel: table, vocal: "karaoke", status: "pending" }).returning();
+    // Same dedupe as app/WhatsApp: this table already has this song waiting (picked on a phone first, or a double-tap
+    // on the box screen) → the one already queued is the answer, no second copy joins the queue.
+    const { request, isRepeat } = await queueSongOnce({ companyId: cid, userId: BOX_REQUESTER, songId: song.id, title: song.title, artist: song.artist || "", performanceMode: "self", tableLabel: table, vocal: "karaoke", status: "pending" });
     emitLiveUpdate("/api/reborn/song-queue", { action: "QUEUED" });
     emitLiveUpdate("/api/reborn/admin/song-requests", { action: "QUEUED" });
-    res.json({ id: request.id, position: await songQueuePosition(cid, request.id) });
+    res.json({ id: request.id, repeat: isRepeat, position: await songQueuePosition(cid, request.id) });
   });
   // Before a bridge presses the box's voice button it claims the change: if a second bridge is also running
   // (POS PC + the box's own app), only the first presses — two presses flip the voice twice, back to where it was.
@@ -3683,11 +3690,14 @@ export function registerRebornRoutes(app: Express) {
   });
   app.get("/api/karaoke/controls", async (req, res) => {
     if (!(await karaokeAuth(req))) return res.status(401).json({ message: "Bad karaoke token" });
-    res.set("Cache-Control", "no-store").json({ commands: boxControls.take(String(await rebornCompanyId(req))) });
+    const key = String(await rebornCompanyId(req));
+    noteBridge(req, key);
+    res.set("Cache-Control", "no-store").json({ commands: boxControls.take(key) });
   });
   app.get("/api/reborn/admin/karaoke/box-playlist", requireStaff(async (req, res) => {
     const key = String(await rebornCompanyId(req));
-    res.set("Cache-Control", "no-store").json({ online: isBoxOnline(key), songs: boxStateOf(key) });
+    const bridges = bridgeRegistry.list(key);
+    res.set("Cache-Control", "no-store").json({ online: isBoxOnline(key) || bridges.length > 0, songs: boxStateOf(key), bridges, bridgeCount: bridges.length });
   }));
   // The bridge matches the app's library against the box's whole list and links the songs the box has (library song -> its number on the box).
   app.get("/api/karaoke/library", async (req, res) => {
