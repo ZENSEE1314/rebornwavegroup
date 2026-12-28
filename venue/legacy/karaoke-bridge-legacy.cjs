@@ -298,25 +298,8 @@ function indexSong(song) {
 }
 var SYSTEM_TURN = "system";
 var groupOf = (song) => song.table || song.name || String(song.id);
-function turnOrder({ systemIds, appSongs, perTurn, turn, served }) {
-  const waiting = [...systemIds];
-  const order = turn.who === SYSTEM_TURN ? waiting.splice(0, Math.max(0, perTurn - turn.count)) : [];
-  const seen = new Set(turn.who === SYSTEM_TURN ? [] : served);
-  let block = null;
-  for (const [i, song] of appSongs.entries()) {
-    const key = `${song.group}|${song.round}`;
-    if (key !== block) {
-      const isSameTurn = i === 0 && turn.who === song.group && turn.count < perTurn;
-      if (!isSameTurn && seen.has(song.group) && waiting.length) {
-        order.push(...waiting.splice(0, perTurn));
-        seen.clear();
-      }
-      seen.add(song.group);
-      block = key;
-    }
-    order.push(song.id);
-  }
-  return [...order, ...waiting];
+function turnOrder({ systemIds, appSongs }) {
+  return [...systemIds, ...appSongs.map((song) => song.id)];
 }
 function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fetch, log = console.log, now = () => Date.now(), catalog: givenCatalog = null, catalogFile = CATALOG_FILE, singers: givenSingers = null, singersFile = SINGERS_FILE, showCloud = true }) {
   const box = boxUrl.replace(/\/+$/, "");
@@ -666,33 +649,10 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     var _a, _b;
     return !playingHidden && !!(entry == null ? void 0 : entry.xH) && String((_b = (_a = list[0]) == null ? void 0 : _a.xH) != null ? _b : "") === entry.xH;
   };
-  function wantedOrder(waiting, ours) {
-    const kept = staffOrder.filter((id) => waiting.includes(id));
-    const oursKept = ours.filter((id) => kept.includes(id));
-    const placed = kept.map((id) => ours.includes(id) ? oursKept.shift() : id);
-    const after = placed.reduce((end, id, i) => ours.includes(id) ? i + 1 : end, 0);
-    placed.splice(after, 0, ...ours.filter((id) => !kept.includes(id)));
-    return [...placed, ...waiting.filter((id) => !placed.includes(id))];
-  }
   let lastMove = { key: "", tries: 0 };
-  function turnsWanted(waiting, ours, board) {
-    const queued = new Map((board.queue || []).map((song) => [song.id, song]));
-    const loaded = ours.map((xH) => ahead.find((e) => e.xH === xH));
-    const live = loaded.filter((e) => {
-      var _a;
-      return e.id === ((_a = board.nowPlaying) == null ? void 0 : _a.id);
-    }).map((e) => e.xH);
-    const appSongs = loaded.filter((e) => {
-      var _a;
-      return e.id !== ((_a = board.nowPlaying) == null ? void 0 : _a.id);
-    }).map((e) => {
-      var _a;
-      return { id: e.xH, group: e.group, round: (_a = queued.get(e.id)) == null ? void 0 : _a.round };
-    });
-    const picked = waiting.filter((id) => !ours.includes(id));
-    const kept = staffOrder.filter((id) => picked.includes(id));
-    const systemIds = [...kept, ...picked.filter((id) => !kept.includes(id))];
-    const order = [...live, ...turnOrder({ systemIds, appSongs, perTurn: perTurn(), turn, served })];
+  function wantedOrder(waiting) {
+    const kept = staffOrder.filter((id) => waiting.includes(id));
+    const order = [...kept, ...waiting.filter((id) => !kept.includes(id))];
     return staffNext && order.includes(staffNext) ? [staffNext, ...order.filter((id) => id !== staffNext)] : order;
   }
   const movesNeeded = (waiting, wanted) => {
@@ -704,13 +664,13 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
   };
   async function moveAhead(list, board, playingHidden = false) {
     if (playingHidden) return;
-    if (!isTakingTurns() && !board.nowPlaying && !staffOrder.length && !staffNext) return;
+    if (!staffOrder.length && !staffNext) return;
     const waiting = list.slice(1).map((x) => {
       var _a;
       return String((_a = x.xH) != null ? _a : "");
     });
     const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
-    const wanted = isTakingTurns() ? turnsWanted(waiting, ours, board) : wantedOrder(waiting, ours);
+    const wanted = wantedOrder(waiting);
     const moves = movesNeeded(waiting, wanted);
     if (!moves) return;
     const key = wanted.join();

@@ -1323,14 +1323,10 @@ export async function queueSongOnce(values: typeof songRequests.$inferInsert) {
   });
 }
 
-// Fair song queue. The admin picks who takes turns — each member ("user") or
-// each table ("table", from the table QR / booking check-in) — and how many
-// songs a turn is (1–3). A group's round = floor((songs it already had
-// confirmed this venue day + this request's place among its pending ones) /
-// songs per turn). Rounds go first come, first served: within a round the
-// group that asked first sings first, and all its songs for that turn go
-// together. A1 A2 A3 then B1 with 2 per turn → A1 A2 B1 A3.
-// Songs the admin moved up ("Play next", bumped_at) go before everyone, the latest move first.
+// Strict FIFO song queue (Zen, 2026-12-28): songs play in the order they were
+// picked — app, WhatsApp and box screen alike. No table/member rounds and no
+// source priority: a new pick never jumps songs other people queued earlier.
+// Only an explicit staff "Play next" (bumped_at) moves a song up.
 async function fairSongQueue(cid: number | null) {
   const session = await ensureVenueSession();
   const since = venueDayStart(session.day);
@@ -1339,35 +1335,19 @@ async function fairSongQueue(cid: number | null) {
   const pending = await db.select().from(songRequests).where(where).orderBy(songRequests.createdAt, songRequests.id).limit(300);
   type Q = typeof pending[number] & { position: number; round: number; table: string | null; group: string };
   if (!pending.length) return [] as Q[];
-  const s = await getSettings();
-  const byTable = s.songQueueMode === "table";
-  const perTurn = s.songsPerTurn;
   const ids = Array.from(new Set(pending.map((r) => r.userId)));
   // Where each requester is sitting right now (falls back to the table saved on the request).
   const seats = await db.select({ userId: venueCheckins.userId, table: venueCheckins.tableLabel }).from(venueCheckins)
     .where(and(inArray(venueCheckins.userId, ids), eq(venueCheckins.venueDay, session.day), eq(venueCheckins.sessionCode, session.code), sql`${venueCheckins.checkedOutAt} IS NULL`));
   const seatOf = new Map(seats.map((x) => [x.userId, x.table || null]));
   const tableOf = (r: { userId: string; tableLabel: string | null }) => seatOf.get(r.userId) || r.tableLabel || null;
-  const groupOf = (userId: string, table: string | null) => (byTable && table ? `t:${table}` : `u:${userId}`);
-  // Songs already sung / on now / skipped tonight use up that member's (or table's) turns.
-  const doneWhere = and(inArray(songRequests.status, ["confirmed", "playing", "skipped"]), sql`${songRequests.confirmedAt} >= ${since}`, ...(cid == null ? [] : [eq(songRequests.companyId, cid)]));
-  const done = await db.select({ userId: songRequests.userId, table: songRequests.tableLabel }).from(songRequests).where(doneWhere).limit(2000);
-  const sung = new Map<string, number>();
-  for (const d of done) { const g = groupOf(d.userId, d.table); sung.set(g, (sung.get(g) || 0) + 1); }
   const bumped = pending.filter((r) => r.bumpedAt)
-    .sort((a, b) => new Date(b.bumpedAt!).getTime() - new Date(a.bumpedAt!).getTime())
-    .map((r) => { const table = tableOf(r); return { ...r, table, group: groupOf(r.userId, table), round: 0 }; });
-  const seen = new Map<string, number>();
-  const ranked = pending.filter((r) => !r.bumpedAt).map((r, i) => {
-    const table = tableOf(r); const group = groupOf(r.userId, table);
-    const k = seen.get(group) || 0; seen.set(group, k + 1);
-    return { ...r, table, group, round: Math.floor(((sung.get(group) || 0) + k) / perTurn), order: i };
-  });
-  // When a group first asked within each round — that decides who goes first.
-  const firstAsk = new Map<string, number>();
-  for (const r of ranked) { const key = `${r.round}|${r.group}`; if (!firstAsk.has(key)) firstAsk.set(key, r.order); }
-  ranked.sort((a, b) => a.round - b.round || firstAsk.get(`${a.round}|${a.group}`)! - firstAsk.get(`${b.round}|${b.group}`)! || a.order - b.order);
-  return [...bumped, ...ranked.map(({ order, ...r }) => r)].map((r, i) => ({ ...r, position: i + 1 })) as Q[];
+    .sort((a, b) => new Date(b.bumpedAt!).getTime() - new Date(a.bumpedAt!).getTime());
+  const rest = pending.filter((r) => !r.bumpedAt); // already oldest first: strict FIFO
+  return [...bumped, ...rest].map((r, i) => {
+    const table = tableOf(r);
+    return { ...r, table, group: table ? `t:${table}` : `u:${r.userId}`, round: 0, position: i + 1 };
+  }) as Q[];
 }
 
 // ── Song queue: now playing + advance (no staff approval) ───────────────────
