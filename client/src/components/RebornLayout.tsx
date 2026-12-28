@@ -32,7 +32,7 @@ import {
 const GX_ACCENT: Record<string, string> = {
   "/chat": "#22d3ee", "/profile": "#a855f7", "/order": "#f97316", "/loyalty-program": "#f3c14b",
   "/my-referral": "#22c55e", "/bookings": "#8b5cf6", "/songs": "#ec4899", "/pos": "#14b8a6",
-  "/spin": "#f59e0b", "/bottles": "#e11d48", "/support": "#60a5fa", "/reborn-admin": "#f3c14b", "staff-feedback": "#fb7185",
+  "/spin": "#f59e0b", "/bottles": "#e11d48", "/support": "#60a5fa", "/reborn-admin": "#f3c14b", "staff-feedback": "#fb7185", "/table-six": "#f59e0b",
 };
 
 interface NavItem { label: string; tkey: string; icon: ReactNode; path: string; }
@@ -54,7 +54,7 @@ export const MENU_ITEMS: NavItem[] = [
   { label: "Order to Table", tkey: "nav.order", icon: <Utensils className="w-5 h-5" />, path: "/order" },
   { label: "Bookings", tkey: "nav.bookings", icon: <Calendar className="w-5 h-5" />, path: "/bookings" },
   { label: "Events", tkey: "nav.events", icon: <Megaphone className="w-5 h-5" />, path: "/events" },
-  { label: "Table for Six", tkey: "nav.tableSix", icon: <Users className="w-5 h-5" />, path: "/table-six" },
+  { label: "Buddy Table", tkey: "nav.tableSix", icon: <Users className="w-5 h-5" />, path: "/table-six" },
   { label: "Loyalty Program", tkey: "nav.loyalty", icon: <Trophy className="w-5 h-5" />, path: "/loyalty-program" },
   { label: "Kings of Singers", tkey: "nav.kingsOfSingers", icon: <Mic2 className="w-5 h-5" />, path: "/kos" },
   { label: "Song Request", tkey: "nav.songRequest", icon: <Music className="w-5 h-5" />, path: "/songs" },

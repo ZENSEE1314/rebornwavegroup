@@ -117,6 +117,8 @@ export default function RebornAdmin() {
     <RebornLayout active="/reborn-admin" title={t("admin.title")} wide>
       {isFullAdmin && !isWhiteLabel && <a href="/bridgex" className="mb-4 flex items-center justify-between rounded-2xl border border-cyan-400/25 bg-cyan-400/10 p-4 text-cyan-100"><span><b className="block">{t("admin.companySetup")}</b><span className="text-xs text-cyan-100/60">{t("admin.companySetupHint")}</span></span><span className="rounded-lg bg-cyan-300 px-3 py-2 text-xs font-bold text-slate-950">{t("admin.c.open")}</span></a>}
       {isViewOnly && <p role="status" className="mb-3 rounded-xl border border-sky-400/30 bg-sky-400/10 p-3 text-xs text-sky-100">{t("admin.viewOnly")}</p>}
+      {/* Buddy Table 拼桌 admin lives on its own page; keep the entry here always visible. */}
+      <a href="/table-six" className="mb-4 flex items-center justify-between rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 text-amber-100"><span><b className="block">🍻 {t("hm.dash.buddyAdmin")}</b><span className="text-xs text-amber-100/60">{t("hm.dash.buddyAdminDesc")}</span></span><span className="rounded-lg bg-amber-300 px-3 py-2 text-xs font-bold text-slate-950">{t("admin.c.open")}</span></a>
       <div className="flex gap-1 p-1 rounded-2xl bg-white/5 border border-white/10 mb-5 overflow-x-auto">
         {TABS.map((tb) => (
           <button key={tb} onClick={() => go(tb)} className={`flex-1 min-w-[92px] py-2 px-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1.5 ${tab === tb ? "text-black" : "text-white/60"}`} style={tab === tb ? { background: "linear-gradient(90deg,#c9a84c,#f0d787)" } : undefined}>{TAB_ICON[tb]}{t(tabKey(tb))}</button>

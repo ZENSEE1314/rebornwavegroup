@@ -1,12 +1,13 @@
-// Table for Six routes: members book one seat, the matcher (shared/tableForSix.ts)
-// seats six strangers at a table, staff run sessions / check-in / safety from
+// Buddy Table 拼桌 routes (route kept /table-six): members book one seat, the
+// matcher (shared/tableForSix.ts) seats 2/4/6 strangers at a table (admin picks
+// per session, default 4; old sessions stay 6), staff run sessions / check-in / safety from
 // the same page, and a counter (POS) seat sale joins the same pool.
 // Tables are created in ensureBridgeXSchema (server/bridgeX.ts), like quest_claims.
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import {
-  cleanQuestionnaire, cleanSessionInput, firstNameOf, isRevealDay, isWeekdayFocus,
-  matchTables, pairKey, topicCardsFor, T6_TABLE_SIZE, T6_WHATSAPP,
+  cleanQuestionnaire, cleanSessionInput, cleanTableSize, firstNameOf, isRevealDay, isWeekdayFocus,
+  matchTables, pairKey, sessionCapacity, topicCardsFor, T6_TABLE_SIZE, T6_WHATSAPP,
   type T6Candidate,
 } from "@shared/tableForSix";
 import { db } from "./db";
@@ -34,9 +35,10 @@ const ACTIVE = sql`status IN ('booked','matched','checked_in')`;
 const sessionView = (s: any, booked: number) => ({
   id: s.id, title: s.title, sessionDate: s.session_date, startTime: s.start_time,
   price: Number(s.price) || 0, firstDrinkIncluded: !!s.first_drink_included,
-  capacityTables: s.capacity_tables, status: s.status, note: s.note || "",
+  capacityTables: s.capacity_tables, tableSize: cleanTableSize(s.table_size, T6_TABLE_SIZE),
+  status: s.status, note: s.note || "",
   weekdayFocus: isWeekdayFocus(s.session_date),
-  seatsLeft: Math.max(0, s.capacity_tables * T6_TABLE_SIZE - booked),
+  seatsLeft: Math.max(0, sessionCapacity(s.capacity_tables, s.table_size) - booked),
 });
 const bookingView = (b: any) => ({
   id: b.id, sessionId: b.session_id, status: b.status, tableNo: b.table_no,
@@ -69,8 +71,9 @@ async function runMatching(deps: TableSixDeps, companyId: number, session: any):
   if (!waitingRows.length) return 0;
   const byTable = new Map<number, T6Candidate[]>();
   for (const b of seated) byTable.set(b.table_no, [...(byTable.get(b.table_no) || []), candidateOf(b)]);
+  const tableSize = cleanTableSize(session.table_size, T6_TABLE_SIZE);
   const { tables } = matchTables(waitingRows.map(candidateOf), {
-    capacityTables: session.capacity_tables,
+    capacityTables: session.capacity_tables, tableSize,
     existingTables: Array.from(byTable.entries()).map(([tableNo, members]) => ({ tableNo, members })),
     blocked: await blockedPairs(companyId),
   });
@@ -78,7 +81,7 @@ async function runMatching(deps: TableSixDeps, companyId: number, session: any):
   let nextTableNo = Math.max(0, ...Array.from(byTable.keys())) + 1;
   let newlySeated = 0;
   for (const table of tables) {
-    if (table.members.length < T6_TABLE_SIZE) continue; // part-filled: nobody new is confirmed yet
+    if (table.members.length < tableSize) continue; // part-filled: nobody new is confirmed yet
     const tableNo = table.tableNo ?? nextTableNo++;
     for (const member of table.members) {
       if (!waitingIds.has(member.id)) continue;
@@ -87,7 +90,7 @@ async function runMatching(deps: TableSixDeps, companyId: number, session: any):
       newlySeated++;
       if (member.userId) {
         deps.notifyMember(member.userId, (lang) => ({
-          title: pick(lang, { en: "🍻 Table for Six: you're matched!", zh: "🍻 六人拼桌：配桌成功！", id: "🍻 Meja Berenam: kamu sudah dipasangkan!" }),
+          title: pick(lang, { en: "🍻 Buddy Table: you're matched!", zh: "🍻 拼桌：配桌成功！", id: "🍻 Meja Teman: kamu sudah dipasangkan!" }),
           body: pick(lang, { en: "Your table and tablemates are revealed on the day. See you at Level 1!", zh: "当天揭晓你的桌号和同桌朋友。一楼见！", id: "Meja dan teman semejamu diumumkan di hari H. Sampai jumpa di Lantai 1!" }),
         }), "/table-six").catch((e) => console.error("[table-six] notify", e));
       }
@@ -107,7 +110,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     const sessions = await rows(sql`SELECT s.*, (SELECT count(*)::int FROM t6_bookings b WHERE b.session_id = s.id AND b.status IN ('booked','matched','checked_in')) AS booked
       FROM t6_sessions s WHERE s.company_id = ${companyId} AND s.status = 'open' AND s.session_date >= ${todayWib()}
       ORDER BY s.session_date, s.start_time LIMIT 30`);
-    const mine = await rows(sql`SELECT b.*, s.session_date, s.start_time, s.title AS session_title, s.first_drink_included
+    const mine = await rows(sql`SELECT b.*, s.session_date, s.start_time, s.title AS session_title, s.first_drink_included, s.table_size
       FROM t6_bookings b JOIN t6_sessions s ON s.id = b.session_id
       WHERE b.company_id = ${companyId} AND b.user_id = ${userId} AND b.status NOT IN ('cancelled','refunded')
       ORDER BY s.session_date DESC LIMIT 10`);
@@ -122,6 +125,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       }
       myBookings.push({
         ...bookingView(b), sessionDate: b.session_date, startTime: b.start_time, sessionTitle: b.session_title,
+        tableSize: cleanTableSize(b.table_size, T6_TABLE_SIZE),
         firstDrinkIncluded: !!b.first_drink_included, reveal,
         tableNo: reveal ? b.table_no : null, tablemates,
         topicCards: reveal ? topicCardsFor(b.session_id, b.table_no) : [],
@@ -145,7 +149,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       if (dupe) return bad(res, req, 409, "You already have a seat in this session.", "你已经订了这个场次的座位。", "Kamu sudah punya kursi di sesi ini.");
     }
     const [{ n }] = await rows(sql`SELECT count(*)::int AS n FROM t6_bookings WHERE session_id = ${sessionId} AND ${ACTIVE}`);
-    if (n >= session.capacity_tables * T6_TABLE_SIZE) return bad(res, req, 409, "This session is full.", "该场次已满。", "Sesi ini sudah penuh.");
+    if (n >= sessionCapacity(session.capacity_tables, session.table_size)) return bad(res, req, 409, "This session is full.", "该场次已满。", "Sesi ini sudah penuh.");
     const price = Number(session.price) || 0;
     const paymentState = price <= 0 ? "free" : opts.paidAtCounter ? "paid_at_counter" : "unpaid";
     const [booking] = await rows(sql`INSERT INTO t6_bookings
@@ -156,7 +160,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       RETURNING *`);
     const seated = await runMatching(deps, companyId, session).catch((e) => { console.error("[table-six] match", e); return 0; });
     deps.notifyStaff((lang) => ({
-      title: pick(lang, { en: "🍻 New Table for Six seat", zh: "🍻 新的六人拼桌预订", id: "🍻 Kursi Meja Berenam baru" }),
+      title: pick(lang, { en: "🍻 New Buddy Table seat", zh: "🍻 新的拼桌预订", id: "🍻 Kursi Meja Teman baru" }),
       body: pick(lang, { en: "{name} booked {date} {time} ({source}).", zh: "{name} 预订了 {date} {time}（{source}）。", id: "{name} memesan {date} {time} ({source})." },
         { name: opts.name, date: session.session_date, time: session.start_time, source: opts.source === "pos" ? "POS" : "app" }),
     }), "/table-six").catch((e) => console.error("[table-six] staff notify", e));
@@ -199,8 +203,8 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
         ON CONFLICT DO NOTHING`);
     }
     deps.notifyStaff((lang) => ({
-      title: pick(lang, { en: "⚠️ Table for Six report", zh: "⚠️ 六人拼桌举报", id: "⚠️ Laporan Meja Berenam" }),
-      body: pick(lang, { en: "A guest reported a tablemate. Check Table for Six admin.", zh: "有客人举报同桌朋友，请查看拼桌管理。", id: "Tamu melaporkan teman semeja. Cek admin Meja Berenam." }),
+      title: pick(lang, { en: "⚠️ Buddy Table report", zh: "⚠️ 拼桌举报", id: "⚠️ Laporan Meja Teman" }),
+      body: pick(lang, { en: "A guest reported a tablemate. Check Buddy Table admin.", zh: "有客人举报同桌朋友，请查看拼桌管理。", id: "Tamu melaporkan teman semeja. Cek admin Meja Teman." }),
     }), "/table-six").catch(() => {});
     res.json({ ok: true, message: tr(req, { en: "Thanks — our team will check. You won't be matched together again.", zh: "谢谢——我们会核查。你们不会再被拼到同一桌。", id: "Terima kasih — tim kami akan mengecek. Kalian tidak akan dipasangkan lagi." }) });
   });
@@ -213,7 +217,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     await db.execute(sql`INSERT INTO t6_reports (company_id, session_id, reporter_user_id, reported_booking_id, kind, reason)
       VALUES (${companyId}, ${mine?.session_id || null}, ${userId}, ${mine?.id || null}, 'sos', ${note || null})`);
     deps.notifyStaff((lang) => ({
-      title: pick(lang, { en: "🆘 Table for Six SOS", zh: "🆘 六人拼桌 SOS", id: "🆘 SOS Meja Berenam" }),
+      title: pick(lang, { en: "🆘 Buddy Table SOS", zh: "🆘 拼桌 SOS", id: "🆘 SOS Meja Teman" }),
       body: pick(lang, { en: "{name} at table {table} asks staff for help now.", zh: "{name}（{table} 号桌）现在需要员工帮忙。", id: "{name} di meja {table} minta bantuan staf sekarang." },
         { name: mine?.member_name || "Guest", table: mine?.table_no || "-" }),
     }), "/table-six").catch(() => {});
@@ -243,21 +247,22 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     const input = cleanSessionInput(req.body);
     if (!input) return bad(res, req, 400, "Pick a valid date.", "请选择有效日期。", "Pilih tanggal yang valid.");
     const [session] = await rows(sql`INSERT INTO t6_sessions
-      (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, status, note, created_by)
+      (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, table_size, status, note, created_by)
       VALUES (${companyId}, ${input.title}, ${input.sessionDate}, ${input.startTime}, ${input.price},
-        ${input.firstDrinkIncluded}, ${input.capacityTables}, ${input.status}, ${input.note || null}, ${getUserId(req)})
+        ${input.firstDrinkIncluded}, ${input.capacityTables}, ${input.tableSize}, ${input.status}, ${input.note || null}, ${getUserId(req)})
       RETURNING *`);
-    await deps.log(req, { targetId: String(session.id), action: "create", description: `Table for Six session ${input.sessionDate} ${input.startTime}, price ${input.price}/person, ${input.capacityTables} table(s)` });
+    await deps.log(req, { targetId: String(session.id), action: "create", description: `Buddy Table session ${input.sessionDate} ${input.startTime}, price ${input.price}/person, ${input.capacityTables} table(s) of ${input.tableSize}` });
     res.json({ session: sessionView(session, 0) });
   }));
 
   app.put("/api/reborn/admin/table-six/sessions/:id", deps.requireAdmin(async (req, res) => {
     const companyId = await deps.companyId(req);
-    const input = cleanSessionInput(req.body);
+    const existing = await one(sql`SELECT table_size FROM t6_sessions WHERE id = ${Number(req.params.id)} AND company_id = ${companyId}`);
+    const input = cleanSessionInput(req.body, cleanTableSize(existing?.table_size, T6_TABLE_SIZE));
     if (!input) return bad(res, req, 400, "Pick a valid date.", "请选择有效日期。", "Pilih tanggal yang valid.");
     const [session] = await rows(sql`UPDATE t6_sessions SET title = ${input.title}, session_date = ${input.sessionDate},
       start_time = ${input.startTime}, price = ${input.price}, first_drink_included = ${input.firstDrinkIncluded},
-      capacity_tables = ${input.capacityTables}, status = ${input.status}, note = ${input.note || null}, updated_at = now()
+      capacity_tables = ${input.capacityTables}, table_size = ${input.tableSize}, status = ${input.status}, note = ${input.note || null}, updated_at = now()
       WHERE id = ${Number(req.params.id)} AND company_id = ${companyId} RETURNING *`);
     if (!session) return bad(res, req, 404, "Session not found.", "找不到该场次。", "Sesi tidak ditemukan.");
     await runMatching(deps, companyId, session).catch(() => 0); // a bigger capacity may seat more guests
@@ -316,7 +321,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       payment_state = ${refund ? "refund_pending" : booking.payment_state}, updated_at = now() WHERE id = ${booking.id}`);
     const session = await one(sql`SELECT * FROM t6_sessions WHERE id = ${booking.session_id}`);
     if (session) await runMatching(deps, companyId, session).catch(() => 0);
-    await deps.log(req, { targetUserId: booking.user_id || undefined, targetId: String(booking.id), action: "cancel", description: `Table for Six seat cancelled for ${booking.member_name}${refund ? " (refund pending)" : ""}` });
+    await deps.log(req, { targetUserId: booking.user_id || undefined, targetId: String(booking.id), action: "cancel", description: `Buddy Table seat cancelled for ${booking.member_name}${refund ? " (refund pending)" : ""}` });
     res.json({ ok: true, refundPending: refund });
   }));
 
@@ -335,7 +340,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     if (!blockedUserId && !blockedPhone) return bad(res, req, 400, "Pick a member or phone to block.", "请选择要拉黑的会员或电话。", "Pilih anggota atau nomor untuk diblokir.");
     await db.execute(sql`INSERT INTO t6_blocks (company_id, blocked_user_id, blocked_phone, reason, created_by)
       VALUES (${companyId}, ${blockedUserId}, ${blockedPhone}, ${String(req.body?.reason || "").slice(0, 300) || null}, ${getUserId(req)})`);
-    await deps.log(req, { targetUserId: blockedUserId || undefined, targetId: blockedUserId || blockedPhone || "", action: "block", description: "Blocked from Table for Six" });
+    await deps.log(req, { targetUserId: blockedUserId || undefined, targetId: blockedUserId || blockedPhone || "", action: "block", description: "Blocked from Buddy Table" });
     res.json({ ok: true });
   }));
 
