@@ -1,5 +1,6 @@
 // Buddy Table 拼桌 (AI drinking-buddy table): strangers matched into one table
-// of 2, 4 or 6 (admin picks per session, default 4) at Reborn Wave House
+// of 2, 4 or 6 (admin picks per session, default 4; a logged-in member can
+// also host their own table and approve joiners) at Reborn Wave House
 // (Level 1 KTV lounge) from a short questionnaire. Route stays /table-six.
 // Pure logic only — the server (server/tableForSix.ts) and the page
 // (client/src/pages/reborn-table-six.tsx) share this file, and the matching
@@ -115,6 +116,112 @@ export function isWeekdayFocus(sessionDate: string): boolean {
 export const isRevealDay = (sessionDate: string, todayWib: string): boolean => todayWib >= sessionDate;
 
 export const firstNameOf = (name: unknown): string => String(name || "").trim().split(/\s+/)[0]?.slice(0, 30) || "Guest";
+
+// ── Member-hosted tables ────────────────────────────────────────────────────
+// Zen 2026-12-28: "Make the buddy table can create by user also". A member
+// hosts ONE table (2/4/6), takes the first seat, and shares an invite
+// code/link. Joiners answer the same questionnaire; the host approves or
+// rejects them (or picks open join). Hosted tables are free / pay at the
+// counter — the host never sets a price, so nobody can sell seats.
+export const T6_HOST_MAX_ACTIVE = 3; // open hosted tables per member
+export const T6_HOST_MAX_PER_DAY = 5; // hosted tables created per 24h (incl. cancelled)
+export const T6_HOST_MAX_DAYS_AHEAD = 60;
+export type T6JoinMode = "approve" | "open";
+export const cleanJoinMode = (raw: unknown): T6JoinMode => (raw === "open" ? "open" : "approve");
+
+/** Anti-spam: too many open tables, or too many created in the last 24h. */
+export const hostCreateAllowed = (activeCount: number, createdLast24h: number): boolean =>
+  activeCount < T6_HOST_MAX_ACTIVE && createdLast24h < T6_HOST_MAX_PER_DAY;
+
+/** Invite codes are short shareable tokens, e.g. "BUDDY7K2". */
+export function cleanInviteCode(raw: unknown): string {
+  const code = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return /^[A-Z0-9]{6,10}$/.test(code) ? code : "";
+}
+
+/**
+ * Is a start time inside Level 1 doors? Sun–Thu 17:00–02:00, Fri–Sat
+ * 17:00–03:00. An after-midnight start belongs to the previous evening
+ * (Sat 01:30 is Friday night), so the previous day decides the close.
+ * Starting exactly at close is too late.
+ */
+export function isWithinVenueHours(sessionDate: string, startTime: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) || !/^\d{2}:\d{2}$/.test(startTime)) return false;
+  const [hh, mm] = startTime.split(":").map(Number);
+  if (hh > 23 || mm > 59) return false;
+  const minutes = hh * 60 + mm;
+  if (minutes >= 17 * 60) return true; // doors open that evening
+  const prev = new Date(`${sessionDate}T00:00:00Z`);
+  prev.setUTCDate(prev.getUTCDate() - 1);
+  const prevDay = prev.getUTCDay(); // 5 = Fri, 6 = Sat
+  const close = prevDay === 5 || prevDay === 6 ? 3 * 60 : 2 * 60;
+  return minutes < close;
+}
+
+export interface T6HostSessionInput {
+  title: string;
+  sessionDate: string;
+  startTime: string;
+  tableSize: T6TableSize;
+  joinMode: T6JoinMode;
+  note: string;
+  questionnaire: T6Questionnaire;
+}
+export type T6HostError = "date" | "time" | "size" | "age" | "past" | "hours" | "too_far";
+
+/**
+ * Clean + validate a member's create-my-table form. `nowWib` is the current
+ * WIB wall clock as { date: "YYYY-MM-DD", time: "HH:MM" } so this stays pure.
+ * Price/capacity are NOT taken from the member: price 0, exactly one table.
+ */
+export function validateHostSession(
+  raw: unknown,
+  nowWib: { date: string; time: string },
+): { ok: true; input: T6HostSessionInput } | { ok: false; error: T6HostError } {
+  const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const questionnaire = cleanQuestionnaire(input);
+  if (!questionnaire) return { ok: false, error: "age" };
+  const sessionDate = String(input.sessionDate || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) || Number.isNaN(Date.parse(`${sessionDate}T00:00:00Z`))) {
+    return { ok: false, error: "date" };
+  }
+  const startTime = String(input.startTime || "").trim();
+  if (!/^\d{2}:\d{2}$/.test(startTime) || Number(startTime.slice(0, 2)) > 23 || Number(startTime.slice(3)) > 59) {
+    return { ok: false, error: "time" };
+  }
+  if (!(T6_TABLE_SIZES as readonly number[]).includes(Number(input.tableSize))) return { ok: false, error: "size" };
+  if (`${sessionDate} ${startTime}` < `${nowWib.date} ${nowWib.time}`) return { ok: false, error: "past" };
+  const daysAhead = (Date.parse(`${sessionDate}T00:00:00Z`) - Date.parse(`${nowWib.date}T00:00:00Z`)) / 86_400_000;
+  if (daysAhead > T6_HOST_MAX_DAYS_AHEAD) return { ok: false, error: "too_far" };
+  if (!isWithinVenueHours(sessionDate, startTime)) return { ok: false, error: "hours" };
+  return {
+    ok: true,
+    input: {
+      title: String(input.title || "Buddy Table").trim().slice(0, 80) || "Buddy Table",
+      sessionDate,
+      startTime,
+      tableSize: Number(input.tableSize) as T6TableSize,
+      joinMode: cleanJoinMode(input.joinMode),
+      note: String(input.note || "").trim().slice(0, 300),
+      questionnaire,
+    },
+  };
+}
+
+/** Host approve/reject decision for a pending joiner (pure; server applies it). */
+export function approveJoinDecision(opts: {
+  actorUserId: string; hostUserId: string | null; bookingStatus: string;
+  seatsTaken: number; tableSize: unknown;
+}): { ok: true } | { ok: false; error: "not_host" | "not_pending" | "full" } {
+  if (!opts.hostUserId || opts.actorUserId !== opts.hostUserId) return { ok: false, error: "not_host" };
+  if (opts.bookingStatus !== "pending") return { ok: false, error: "not_pending" };
+  if (opts.seatsTaken >= cleanTableSize(opts.tableSize, T6_TABLE_SIZE)) return { ok: false, error: "full" };
+  return { ok: true };
+}
+
+/** Who may cancel/remove a hosted table: its host, or staff/admin moderation. */
+export const canCancelHostedTable = (actorUserId: string, hostUserId: string | null, isStaff: boolean): boolean =>
+  isStaff || (!!hostUserId && actorUserId === hostUserId);
 
 // ── Matching ────────────────────────────────────────────────────────────────
 // Hard rules: a table holding anyone who asked for all-women is all women;
@@ -271,6 +378,36 @@ export const T6_LABELS = {
   noSessions: { en: "No Buddy Table sessions open yet — check back soon, or WhatsApp us and we'll tell you the next night!", zh: "暂时没有开放的拼桌场次——敬请期待，或 WhatsApp 我们问下一场！", id: "Belum ada sesi Meja Teman yang dibuka — cek lagi nanti, atau WhatsApp kami untuk jadwal berikutnya!" },
   weekdayFocus: { en: "Weeknight special (Sun–Thu)", zh: "平日晚间专场（周日至周四）", id: "Spesial malam biasa (Min–Kam)" },
   checkedIn: { en: "Checked in — enjoy your night!", zh: "已签到——祝今晚愉快！", id: "Sudah check-in — selamat bersenang-senang!" },
+  createMyTable: { en: "➕ Create my table", zh: "➕ 创建我的拼桌", id: "➕ Buat mejaku" },
+  createTableSub: { en: "Host your own table: pick the date, time and size, take the first seat, then share your invite code. Free — everyone pays at the counter.", zh: "自己开一桌：选日期、时间和人数，你坐第一个座位，再分享邀请码。免费——大家到柜台付款。", id: "Jadi tuan rumah mejamu: pilih tanggal, jam dan ukuran, ambil kursi pertama, lalu bagikan kode undanganmu. Gratis — semua bayar di kasir." },
+  myHosted: { en: "My hosted tables", zh: "我开的桌", id: "Meja yang kubuat" },
+  hostBadge: { en: "Member-hosted", zh: "会员开桌", id: "Dibuat anggota" },
+  hostedBy: { en: "Hosted by", zh: "桌主", id: "Tuan rumah" },
+  freePayCounter: { en: "Free — pay at the counter", zh: "免费——到柜台付款", id: "Gratis — bayar di kasir" },
+  tableTitle: { en: "Table title (optional)", zh: "桌名（可选）", id: "Judul meja (opsional)" },
+  date: { en: "Date", zh: "日期", id: "Tanggal" },
+  startTime: { en: "Start time", zh: "开始时间", id: "Jam mulai" },
+  tableSize: { en: "Table size", zh: "每桌人数", id: "Ukuran meja" },
+  joinMode: { en: "Who can join?", zh: "谁可以加入？", id: "Siapa yang bisa gabung?" },
+  joinApprove: { en: "I approve each joiner", zh: "我逐个批准加入者", id: "Saya setujui tiap yang gabung" },
+  joinOpen: { en: "Anyone can join", zh: "任何人可直接加入", id: "Siapa saja bisa gabung" },
+  note: { en: "Note (optional)", zh: "备注（可选）", id: "Catatan (opsional)" },
+  createTable: { en: "Create table + take my seat", zh: "创建并坐下我的座位", id: "Buat meja + ambil kursiku" },
+  inviteCode: { en: "Invite code", zh: "邀请码", id: "Kode undangan" },
+  copyLink: { en: "Copy invite link", zh: "复制邀请链接", id: "Salin tautan undangan" },
+  copyCode: { en: "Copy code", zh: "复制邀请码", id: "Salin kode" },
+  copied: { en: "Copied!", zh: "已复制！", id: "Tersalin!" },
+  joinByCode: { en: "Join with an invite code", zh: "用邀请码加入", id: "Gabung dengan kode undangan" },
+  joinTable: { en: "Join this table", zh: "加入这一桌", id: "Gabung meja ini" },
+  requestJoin: { en: "Request to join", zh: "申请加入", id: "Minta gabung" },
+  pendingJoiners: { en: "Waiting for your approval", zh: "等待你批准", id: "Menunggu persetujuanmu" },
+  approve: { en: "Approve", zh: "批准", id: "Setujui" },
+  reject: { en: "Reject", zh: "拒绝", id: "Tolak" },
+  members: { en: "At your table", zh: "同桌成员", id: "Di mejamu" },
+  youHost: { en: "You host this table", zh: "你是这桌的桌主", id: "Kamu tuan rumah meja ini" },
+  cancelTable: { en: "Cancel my table", zh: "取消我的桌", id: "Batalkan mejaku" },
+  pendingSeat: { en: "Request sent — waiting for the host to approve you.", zh: "申请已发送——等待桌主批准。", id: "Permintaan terkirim — menunggu tuan rumah menyetujui." },
+  venueHoursNote: { en: "Level 1 hours: Sun–Thu 5pm–2am, Fri–Sat 5pm–3am.", zh: "一楼营业时间：周日至周四 17:00–02:00，周五周六 17:00–03:00。", id: "Jam Lantai 1: Min–Kam 17.00–02.00, Jum–Sab 17.00–03.00." },
 } as const;
 export type T6LabelKey = keyof typeof T6_LABELS;
 export const t6Label = (key: T6LabelKey, lang: string): string =>
