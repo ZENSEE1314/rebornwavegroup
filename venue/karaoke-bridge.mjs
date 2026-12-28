@@ -143,22 +143,10 @@ const groupOf = (song) => song.table || song.name || String(song.id);
 
 // The order of the box's waiting songs when the box is one more table. `appSongs` are our loaded songs in the fair queue's order ({ id, group, round }),
 // `turn` is who has the turn now and for how many songs, `served` the tables that had a turn since the box last had one.
-export function turnOrder({ systemIds, appSongs, perTurn, turn, served }) {
-  const waiting = [...systemIds];
-  const order = turn.who === SYSTEM_TURN ? waiting.splice(0, Math.max(0, perTurn - turn.count)) : [];
-  const seen = new Set(turn.who === SYSTEM_TURN ? [] : served);
-  let block = null;
-  for (const [i, song] of appSongs.entries()) {
-    const key = `${song.group}|${song.round}`;
-    if (key !== block) {
-      const isSameTurn = i === 0 && turn.who === song.group && turn.count < perTurn;
-      if (!isSameTurn && seen.has(song.group) && waiting.length) { order.push(...waiting.splice(0, perTurn)); seen.clear(); }
-      seen.add(song.group);
-      block = key;
-    }
-    order.push(song.id);
-  }
-  return [...order, ...waiting];
+export function turnOrder({ systemIds, appSongs }) {
+  // Strict FIFO (Zen, 2026-12-28): no turn-taking reorder. Box songs already
+  // waiting stay ahead of app songs loaded after them; app songs keep pick order.
+  return [...systemIds, ...appSongs.map((song) => song.id)];
 }
 
 export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fetch, log = console.log, now = () => Date.now(), catalog: givenCatalog = null, catalogFile = CATALOG_FILE, singers: givenSingers = null, singersFile = SINGERS_FILE, showCloud = true }) {
@@ -450,27 +438,14 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   // When the box hides the playing song, list[0] is only the first WAITING song — treating it as on air
   // made the bridge Skip/Pro2 against the wrong song and cut the current one when a new order arrived.
   const isOnAir = (list, entry, playingHidden = false) => !playingHidden && !!entry?.xH && String(list[0]?.xH ?? "") === entry.xH;
-  // The order the waiting songs should be in. By itself: the app's songs first (in the app's order), then the songs ordered by hand on the box.
-  // After staff re-ordered the list: their order, with the app's songs keeping the app's order among themselves and new app songs right behind the last of them.
-  function wantedOrder(waiting, ours) {
-    const kept = staffOrder.filter((id) => waiting.includes(id));
-    const oursKept = ours.filter((id) => kept.includes(id));
-    const placed = kept.map((id) => (ours.includes(id) ? oursKept.shift() : id));
-    const after = placed.reduce((end, id, i) => (ours.includes(id) ? i + 1 : end), 0);
-    placed.splice(after, 0, ...ours.filter((id) => !kept.includes(id)));
-    return [...placed, ...waiting.filter((id) => !placed.includes(id))];
-  }
-  // The song playing is never interrupted; the waiting ones are moved with the box's "play next" (right behind the song playing).
+  // Strict FIFO: the box list order is the queue order — songs append at the
+  // back whichever source picked them (box screen, app, WhatsApp), and the
+  // bridge never Pro2-reorders on its own. Only an explicit staff re-order /
+  // play-next changes the waiting order.
   let lastMove = { key: "", tries: 0 };
-  function turnsWanted(waiting, ours, board) {
-    const queued = new Map((board.queue || []).map((song) => [song.id, song]));
-    const loaded = ours.map((xH) => ahead.find((e) => e.xH === xH));
-    const live = loaded.filter((e) => e.id === board.nowPlaying?.id).map((e) => e.xH); // the app already says it is on: it goes first
-    const appSongs = loaded.filter((e) => e.id !== board.nowPlaying?.id).map((e) => ({ id: e.xH, group: e.group, round: queued.get(e.id)?.round }));
-    const picked = waiting.filter((id) => !ours.includes(id));
-    const kept = staffOrder.filter((id) => picked.includes(id));
-    const systemIds = [...kept, ...picked.filter((id) => !kept.includes(id))];
-    const order = [...live, ...turnOrder({ systemIds, appSongs, perTurn: perTurn(), turn, served })];
+  function wantedOrder(waiting) {
+    const kept = staffOrder.filter((id) => waiting.includes(id));
+    const order = [...kept, ...waiting.filter((id) => !kept.includes(id))];
     return staffNext && order.includes(staffNext) ? [staffNext, ...order.filter((id) => id !== staffNext)] : order;
   }
   // How many songs from the front of the wanted order must be sent to "play next" for the box's list to match it.
@@ -483,13 +458,13 @@ export function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchIm
   };
   async function moveAhead(list, board, playingHidden = false) {
     if (playingHidden) return; // playing song hidden: append only (Add1), never Pro2 — reordering now can cut it
-    // No app song on now: the box queue already has an order (A playing, B waiting).
-    // A new WhatsApp/app order appends behind B — do not Pro2 it in front of songs
-    // that were already waiting. Staff re-order and taking-turns mode still reorder.
-    if (!isTakingTurns() && !board.nowPlaying && !staffOrder.length && !staffNext) return;
+    // Strict FIFO: never reorder on our own — a new app/WhatsApp pick appends
+    // behind other people's waiting songs, even while an app song is playing.
+    // Only explicit staff re-order / play-next moves waiting songs.
+    if (!staffOrder.length && !staffNext) return;
     const waiting = list.slice(1).map((x) => String(x.xH ?? ""));
     const ours = ahead.map((e) => e.xH).filter((xH) => xH && waiting.includes(xH));
-    const wanted = isTakingTurns() ? turnsWanted(waiting, ours, board) : wantedOrder(waiting, ours);
+    const wanted = wantedOrder(waiting);
     const moves = movesNeeded(waiting, wanted);
     if (!moves) return;
     const key = wanted.join();

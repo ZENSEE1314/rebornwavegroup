@@ -596,7 +596,7 @@ describe("loading songs ahead on the box", () => {
   });
 });
 
-describe("app songs cut in front of songs ordered on the box", () => {
+describe("app songs queue behind songs ordered on the box (strict FIFO)", () => {
   const byHand = (xH: string) => ({ xH, sONGBM: "h" + xH, sONGNAME: "by hand " + xH, sINGER: "x" });
   const busyBox = (extra: object = {}) => {
     const world = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "B")], lookahead: 2, ...extra });
@@ -605,10 +605,20 @@ describe("app songs cut in front of songs ordered on the box", () => {
   };
   const rounds = async (bridge: { tick: () => Promise<string> }, n: number) => { for (let i = 0; i < n; i++) await bridge.tick(); };
 
-  it("should put the app's songs right behind the song playing, in the app's order", async () => {
+  it("should append app songs behind other people's waiting box songs (strict FIFO, no jump)", async () => {
     const { bridge, state } = busyBox();
     await rounds(bridge, 3);
-    assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "c1", "c2", "h2", "h3"]);
+    assert.deepEqual(state.playlist.map((x) => x.sONGBM), ["h1", "h2", "h3", "c1", "c2"]);
+    assert.ok(!state.commands.some((c) => c.startsWith("Pro2")), "app pick never Pro2-jumps the queue");
+  });
+
+  it("should keep A other, B other, C mine in pick order when C is picked by app/WhatsApp", async () => {
+    const world = playlistWorld({ nowPlaying: req(1, "A"), queue: [req(2, "B"), req(3, "C")], lookahead: 3 });
+    world.state.playlist.push(byHand("1"), byHand("2")); // other people's songs already on the box
+    await rounds(world.bridge, 3);
+    assert.deepEqual(world.state.playlist.map((x) => x.sONGBM), ["h1", "h2", "c1", "c2", "c3"]);
+    assert.ok(!world.state.commands.some((c) => c.startsWith("Pro2")));
+    assert.ok(!world.state.commands.includes("Skip:"));
   });
 
   it("should append a new order behind the box queue instead of cutting the song playing (A, B, then WhatsApp C)", async () => {
@@ -681,7 +691,7 @@ describe("staff re-order the songs on the box", () => {
   });
 });
 
-describe("taking turns with the songs picked on the box", () => {
+describe("box songs and app songs in strict FIFO order", () => {
   const byHand = (xH: string) => ({ xH, sONGBM: "h" + xH, sONGNAME: "by hand " + xH, sINGER: "x" });
   const queued = (id: number, table: string, round: number) => req(id, table, { round });
   // The box plays 1 and holds 2..6; tables A (3 songs) and B (2 songs) wait in the app.
@@ -702,8 +712,8 @@ describe("taking turns with the songs picked on the box", () => {
     return played;
   };
 
-  it("should play two box songs, two of each table, and keep every box song", async () => {
-    assert.deepEqual(await playAll(turnsWorld(), 11), ["h1", "h2", "c1", "c2", "c3", "c4", "h3", "h4", "c5", "h5", "h6"]);
+  it("should play every earlier box song before later app picks, in pick order", async () => {
+    assert.deepEqual(await playAll(turnsWorld(), 11), ["h1", "h2", "h3", "h4", "h5", "h6", "c1", "c2", "c3", "c4", "c5"]);
   });
 
   it("should not start an app song while a box song is playing", async () => {
@@ -712,16 +722,16 @@ describe("taking turns with the songs picked on the box", () => {
     assert.deepEqual(world.state.nextCalls, []);
   });
 
-  it("should finish a table's song without starting another when a box song is next", async () => {
+  it("should start the earliest waiting app song next under strict FIFO", async () => {
     const world = turnsWorld();
-    await playAll(world, 6);
+    await playAll(world, 10);
     for (let r = 0; r < 4; r++) await world.bridge.tick();
-    assert.deepEqual(world.state.nextCalls.at(-1), { finishedId: 4, hold: true });
+    assert.deepEqual(world.state.nextCalls.at(-1), { finishedId: 4, startId: 5 });
   });
 
-  it("should keep two box songs in front of a table that has just asked", () => {
+  it("should keep both earlier box songs in front of a table that has just asked", () => {
     const order = turnOrder({ systemIds: ["s2", "s3"], appSongs: [{ id: "a1", group: "A", round: 1 }], perTurn: 2, turn: { who: "system", count: 1 }, served: new Set() });
-    assert.deepEqual(order, ["s2", "a1", "s3"]);
+    assert.deepEqual(order, ["s2", "s3", "a1"]);
   });
 });
 
