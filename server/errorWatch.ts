@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { inEveryDataSpace } from "./tenantSpace";
 import { getUserId } from "./multiAuth";
+import { clientErrorMessage } from "@shared/clientError";
 
 export type ErrorArea = "song" | "booking" | "pos" | "order" | "checkin" | "whatsapp" | "server";
 export const ERROR_AREAS: ErrorArea[] = ["song", "booking", "pos", "order", "checkin", "whatsapp", "server"];
@@ -116,7 +117,7 @@ export function registerClientErrorRoute(app: Express) {
   app.post("/api/client-error", (req, res) => {
     const path = String(req.body?.path || "").split("?")[0];
     const area = areaForPath(path);
-    if (area) void recordError({ area, source: "client", method: String(req.body?.method || "").slice(0, 8), path, status: 0, message: clip(req.body?.message || "Network error", 300), userId: getUserId(req), detail: clip(req.body?.agent || "", 200) });
+    if (area) void recordError({ area, source: "client", method: String(req.body?.method || "").slice(0, 8), path, status: 0, message: clientErrorMessage(String(req.body?.message || "Network error")), userId: getUserId(req), detail: clip(req.body?.detail || req.body?.agent || "", 800) });
     res.json({ ok: true });
   });
 }

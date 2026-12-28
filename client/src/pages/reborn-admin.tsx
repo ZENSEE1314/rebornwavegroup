@@ -647,10 +647,10 @@ function ErrorWatch({ canClear }: { canClear: boolean }) {
           {rows.map((e) => (
             <button key={e.id} onClick={() => setOpen(open === e.id ? null : e.id)} className="block w-full text-left px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs">
               <div className="flex items-start gap-2">
-                <span className={`shrink-0 px-1.5 py-0.5 rounded font-bold ${e.status >= 500 || e.status === 0 ? "bg-red-500/30 text-red-100" : "bg-amber-400/20 text-amber-100"}`}>{e.status || "!"}</span>
+                <span className={`shrink-0 px-1.5 py-0.5 rounded font-bold ${e.status >= 500 || e.status === 0 ? "bg-red-500/30 text-red-100" : "bg-amber-400/20 text-amber-100"}`}>{e.status || "NET"}</span>
                 <span className="flex-1 min-w-0">
                   <span className="block font-semibold text-white/90 break-words">{e.message}</span>
-                  <span className="block text-white/40 truncate">{t(`admin.err.area.${e.area}`)} · {e.method} {e.path}{e.source === "client" ? ` · ${t("admin.err.network")}` : ""}</span>
+                  <span className="block text-white/40 break-all">{t(`admin.err.area.${e.area}`)} · {e.method} {e.path}{e.source === "client" ? ` · ${t("admin.err.network")}` : ""}</span>
                   {(e.userName || e.userId) && <span className="block text-amber-300/80">{t("admin.err.by", { name: e.userName || e.userId })}</span>}
                 </span>
                 <span className="shrink-0 text-white/30">{new Date(e.createdAt).toLocaleString(localeTag(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>

@@ -3,6 +3,7 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 import { rememberedTenantSlug } from "@/hooks/useTenantBrand";
 import { reportNetwork } from "@/lib/offline-sales";
+import { formatClientErrorDetail } from "@shared/clientError";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -46,6 +47,7 @@ export async function apiRequest(
   }
   
   let res: Response;
+  const startedAt = Date.now();
   try {
     res = await fetch(url, {
       method,
@@ -54,7 +56,11 @@ export async function apiRequest(
       credentials: "include",
     });
   } catch (e: any) {
-    if (method !== "GET") reportClientError(method, url, e?.message || "Network error");
+    if (method !== "GET") reportClientError(method, url, e?.message || "Network error", formatClientErrorDetail({
+        agent: navigator.userAgent, errorName: e?.name || "", online: navigator.onLine,
+        visibility: document.visibilityState, durationMs: Date.now() - startedAt,
+        payloadBytes: data ? JSON.stringify(data).length : 0, occurredAt: new Date(startedAt).toISOString(),
+      }));
     reportNetwork(false);
     // Offline: say so in plain words (the page keeps what it was showing; a change needs the internet).
     throw new Error(translate("srv.err.offline"));
@@ -76,13 +82,13 @@ function flushClientErrors() {
 }
 const REPORT_AGAIN_AFTER_MS = 60_000;
 const lastReported = new Map<string, number>();
-function reportClientError(method: string, url: string, message: string) {
+function reportClientError(method: string, url: string, message: string, detail = "") {
   if (!/^\/api\/reborn\/(song|admin\/song|booking|my-bookings|admin\/bookings|pos|admin\/pos|shop|venue\/checkin)/.test(url)) return;
   const key = `${method} ${url.split("?")[0]} ${message}`;
   const last = lastReported.get(key) ?? 0;
   if (Date.now() - last < REPORT_AGAIN_AFTER_MS) return; // the same failing call is reported once a minute, not on every retry
   lastReported.set(key, Date.now());
-  if (pendingClientErrors.length < 20) pendingClientErrors.push({ method, path: url, message, agent: navigator.userAgent });
+  if (pendingClientErrors.length < 20) pendingClientErrors.push({ method, path: url, message, agent: navigator.userAgent, detail });
   if (navigator.onLine) setTimeout(flushClientErrors, 3000);
 }
 if (typeof window !== "undefined") window.addEventListener("online", () => setTimeout(flushClientErrors, 2000));
