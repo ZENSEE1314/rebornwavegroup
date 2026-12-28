@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   canJoinTable, cleanQuestionnaire, cleanSessionInput, firstNameOf, isRevealDay,
-  isWeekdayFocus, matchTables, pairKey, pairScore, topicCardsFor, type T6Candidate,
+  isWeekdayFocus, matchTables, pairKey, pairScore, sessionCapacity, topicCardsFor, type T6Candidate,
 } from "./tableForSix";
 
 let seq = 0;
@@ -119,4 +119,62 @@ test("should give a table three stable Doluruu cards in all languages", () => {
 test("should reveal first names only", () => {
   assert.equal(firstNameOf("Mei Ling Tan"), "Mei");
   assert.equal(firstNameOf(""), "Guest");
+});
+
+test("should default a new session to a table of 4, and only accept 2/4/6", () => {
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28" })?.tableSize, 4);
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28", tableSize: 2 })?.tableSize, 2);
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28", tableSize: 6 })?.tableSize, 6);
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28", tableSize: 5 })?.tableSize, 4);
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28", tableSize: "x" })?.tableSize, 4);
+  // Editing an old session without a size keeps its legacy 6.
+  assert.equal(cleanSessionInput({ sessionDate: "2026-12-28" }, 6)?.tableSize, 6);
+});
+
+test("should count capacity as tables x table size", () => {
+  assert.equal(sessionCapacity(1, 2), 2);
+  assert.equal(sessionCapacity(3, 4), 12);
+  assert.equal(sessionCapacity(2, 6), 12);
+  assert.equal(sessionCapacity(2, undefined), 12); // old rows: legacy 6
+});
+
+test("should match tables of 2 and leave the odd guest waiting", () => {
+  const { tables, waiting } = matchTables(guests(5), { capacityTables: 3, tableSize: 2 });
+  assert.equal(tables.length, 2);
+  assert.ok(tables.every((t) => t.members.length === 2));
+  assert.equal(waiting.length, 1);
+});
+
+test("should match tables of 4 within the table capacity", () => {
+  const { tables, waiting } = matchTables(guests(12), { capacityTables: 2, tableSize: 4 });
+  assert.equal(tables.length, 2);
+  assert.ok(tables.every((t) => t.members.length === 4));
+  assert.equal(waiting.length, 4);
+});
+
+test("should still match tables of 6 when the session asks for 6", () => {
+  const { tables, waiting } = matchTables(guests(13), { capacityTables: 3, tableSize: 6 });
+  assert.equal(tables.length, 2);
+  assert.ok(tables.every((t) => t.members.length === 6));
+  assert.equal(waiting.length, 1);
+});
+
+test("should top up a part-filled table of 4 after a cancellation", () => {
+  const existing = guests(3);
+  const { tables, waiting } = matchTables(guests(2), { capacityTables: 1, tableSize: 4, existingTables: [{ tableNo: 1, members: existing }] });
+  assert.equal(tables.length, 1);
+  assert.equal(tables[0].members.length, 4);
+  assert.equal(waiting.length, 1);
+});
+
+test("should keep an all-women table of 2 all women, and never seat a blocked pair of 2", () => {
+  const women = guests(2, { gender: "female", groupPref: "all_women" });
+  const men = guests(2, { gender: "male" });
+  const { tables } = matchTables([...women, ...men], { capacityTables: 2, tableSize: 2 });
+  const allWomen = tables.find((t) => t.members.some((g) => g.groupPref === "all_women"))?.members;
+  assert.ok(allWomen?.every((g) => g.gender === "female"));
+  const a = guest(); const b = guest();
+  const blocked = new Set([pairKey(a.userId!, b.userId!)]);
+  assert.equal(canJoinTable(b, [a], blocked, 2), false);
+  assert.equal(canJoinTable(b, [a, guest()], blocked, 2), false); // table of 2 is full
 });

@@ -439,7 +439,7 @@ function Router() {
         {!isAuthenticated ? (
           <>
             <Route path="/" component={onBridgeXItself ? BridgeXLanding : HomeRedirect} />
-            {["/reborn", "/kos", "/songs", "/events", "/quests", "/table-six", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
+            {["/reborn", "/kos", "/songs", "/events", "/quests", "/table-six", "/buddy-table", "/order", "/pet", "/puzzle", "/egg", "/bookings", "/chat", "/games", "/spin", "/bottles", "/profile", "/history", "/employment", ...STAFF_PAGES].map((p) => <Route key={p} path={p} component={LoginFirst} />)}
           </>
         ) : onBridgeXItself ? (
           <Route component={ToBridgeXConsole} />
@@ -460,6 +460,7 @@ function Router() {
             <Route path="/events" component={RebornEvents} />
             <Route path="/quests" component={GatedRebornQuests} />
             <Route path="/table-six" component={RebornTableSix} />
+            <Route path="/buddy-table" component={RebornTableSix} />
             <Route path="/employment" component={RebornEmployment} />
             <Route path="/chat" component={GatedRebornChat} />
             <Route path="/order" component={GatedRebornOrder} />

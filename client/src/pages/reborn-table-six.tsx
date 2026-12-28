@@ -1,4 +1,4 @@
-// Table for Six: book one seat, get matched with five drinking buddies.
+// Buddy Table 拼桌: book one seat, get matched with drinking buddies (table of 2/4/6).
 // Staff/admin see the session + POS counter-sale panel on the same page.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +8,7 @@ import { useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import {
-  t6Label, T6_AGE_RANGES, T6_DRINKS, T6_GENDERS, T6_LANGUAGES, T6_VENUE, T6_VIBES,
+  t6Label, T6_AGE_RANGES, T6_DEFAULT_TABLE_SIZE, T6_DRINKS, T6_GENDERS, T6_LANGUAGES, T6_TABLE_SIZES, T6_VENUE, T6_VIBES,
   type T6LabelKey,
 } from "@shared/tableForSix";
 
@@ -19,7 +19,9 @@ const inputCls = "w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2
 const labelCls = "block text-xs font-bold text-white/60 mb-1";
 
 const ADMIN = {
-  panel: { en: "Staff / Admin — Table for Six", zh: "员工 / 管理员 — 六人拼桌", id: "Staf / Admin — Meja Berenam" },
+  panel: { en: "Staff / Admin — Buddy Table", zh: "员工 / 管理员 — 拼桌", id: "Staf / Admin — Meja Teman" },
+  tableSize: { en: "People per table", zh: "每桌人数", id: "Orang per meja" },
+  seatsTotal: { en: "seats total", zh: "个座位总计", id: "kursi total" },
   newSession: { en: "New session", zh: "新建场次", id: "Sesi baru" },
   date: { en: "Date", zh: "日期", id: "Tanggal" },
   time: { en: "Start time", zh: "开始时间", id: "Jam mulai" },
@@ -70,7 +72,7 @@ export default function RebornTableSix() {
     onSuccess: (r) => { if (r?.message) toast({ title: r.message }); refresh(); }, onError: fail,
   });
 
-  const [sessionForm, setSessionForm] = useState({ title: "Table for Six", sessionDate: "", startTime: "20:00", price: 0, capacityTables: 1, firstDrinkIncluded: false, status: "open", note: "" });
+  const [sessionForm, setSessionForm] = useState({ title: "Buddy Table", sessionDate: "", startTime: "20:00", price: 0, capacityTables: 1, tableSize: T6_DEFAULT_TABLE_SIZE as number, firstDrinkIncluded: false, status: "open", note: "" });
   const [editId, setEditId] = useState<number | null>(null);
   const [pos, setPos] = useState({ sessionId: 0, name: "", phone: "", ageRange: "25-34", gender: "female", language: lang, vibe: "chill", drink: "beer", groupPref: "mixed", ageConfirmed: true, paidAtCounter: true });
 
@@ -106,7 +108,7 @@ export default function RebornTableSix() {
 
       {data?.myBookings?.map((b: any) => (
         <section key={b.id} className="rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 mb-3">
-          <h2 className="font-extrabold">🎟️ {L("mySeat")} · {b.sessionDate} {b.startTime}</h2>
+          <h2 className="font-extrabold">🎟️ {L("mySeat")} · {b.sessionDate} {b.startTime}{b.tableSize ? ` · 👥 ${b.tableSize} ${L("perTable")}` : ""}</h2>
           <p className="text-sm text-white/80 mt-1">
             {b.status === "checked_in" ? L("checkedIn") : b.reveal ? `${L("yourTable")} ${b.tableNo}` : b.tableNo || b.status === "matched" ? L("matched") : L("waiting")}
             {b.firstDrinkIncluded ? ` · 🍹 ${L("firstDrink")}` : ""}
@@ -153,7 +155,13 @@ export default function RebornTableSix() {
         </label>
       </section>
 
-      {!isLoading && !data?.sessions?.length && <p className="text-center py-10 text-white/40">{L("noSessions")}</p>}
+      {!isLoading && !data?.sessions?.length && (
+        <section className="rounded-2xl border border-dashed border-white/20 bg-white/5 px-4 py-10 text-center mb-3">
+          <p className="text-3xl mb-2">🍻</p>
+          <p className="font-bold">{L("title")}</p>
+          <p className="text-sm text-white/50 mt-1">{L("noSessions")}</p>
+        </section>
+      )}
       <div className="space-y-3">
         {data?.sessions?.map((s: any) => (
           <section key={s.id} className="rounded-2xl border border-white/10 bg-white/5 p-4">
@@ -165,7 +173,7 @@ export default function RebornTableSix() {
                   {s.price > 0 ? `${money(s.price)} / ${L("perPerson")}` : L("priceAtCounter")}
                   {s.firstDrinkIncluded ? ` · 🍹 ${L("firstDrink")}` : ""}
                 </p>
-                <p className="text-xs text-white/50">{s.seatsLeft > 0 ? `${s.seatsLeft} ${L("seatsLeft")}` : L("full")}</p>
+                <p className="text-xs text-white/50">👥 {s.tableSize || 6} {L("perTable")} · {s.seatsLeft > 0 ? `${s.seatsLeft} ${L("seatsLeft")}` : L("full")}</p>
               </div>
               <button disabled={!form.ageConfirmed || s.seatsLeft <= 0 || book.isPending} onClick={() => book.mutate(s.id)}
                 className="arc-play justify-center disabled:opacity-50 shrink-0" style={{ padding: "10px 14px", fontSize: 13 }}>
@@ -186,6 +194,16 @@ export default function RebornTableSix() {
               <div><label className={labelCls}>{A("time")}</label><input type="time" className={inputCls} value={sessionForm.startTime} onChange={(e) => setSessionForm({ ...sessionForm, startTime: e.target.value })} /></div>
               <div><label className={labelCls}>{A("price")}</label><input type="number" min={0} className={inputCls} value={sessionForm.price} onChange={(e) => setSessionForm({ ...sessionForm, price: Number(e.target.value) || 0 })} /></div>
               <div><label className={labelCls}>{A("tables")}</label><input type="number" min={1} max={50} className={inputCls} value={sessionForm.capacityTables} onChange={(e) => setSessionForm({ ...sessionForm, capacityTables: Number(e.target.value) || 1 })} /></div>
+              <div>
+                <label className={labelCls}>{A("tableSize")}</label>
+                <div className="flex gap-1.5">
+                  {T6_TABLE_SIZES.map((n) => (
+                    <button key={n} type="button" onClick={() => setSessionForm({ ...sessionForm, tableSize: n })}
+                      className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-extrabold border ${sessionForm.tableSize === n ? "bg-amber-400 text-black border-amber-400" : "border-white/20 bg-white/5 text-white/80"}`}>{n}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-end pb-2 text-sm font-bold text-amber-300">= {sessionForm.capacityTables * sessionForm.tableSize} {A("seatsTotal")}</div>
             </div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sessionForm.firstDrinkIncluded} onChange={(e) => setSessionForm({ ...sessionForm, firstDrinkIncluded: e.target.checked })} className="w-5 h-5" />{A("firstDrink")}</label>
             <div className="flex gap-2">
@@ -202,8 +220,8 @@ export default function RebornTableSix() {
             return (
               <div key={s.id} className="rounded-xl bg-black/25 border border-white/10 p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-bold text-sm flex-1">#{s.id} {s.sessionDate} {s.startTime} · {s.price > 0 ? money(s.price) : "RP 0"} · {s.capacityTables} 🪑 · {s.status} · {s.seatsLeft} {L("seatsLeft")}</p>
-                  <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold" onClick={() => { setEditId(s.id); setSessionForm({ title: s.title, sessionDate: s.sessionDate, startTime: s.startTime, price: s.price, capacityTables: s.capacityTables, firstDrinkIncluded: s.firstDrinkIncluded, status: s.status, note: s.note || "" }); }}>✏️</button>
+                  <p className="font-bold text-sm flex-1">#{s.id} {s.sessionDate} {s.startTime} · {s.price > 0 ? money(s.price) : "RP 0"} · {s.capacityTables} 🪑 × 👥{s.tableSize || 6} · {s.status} · {s.seatsLeft} {L("seatsLeft")}</p>
+                  <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold" onClick={() => { setEditId(s.id); setSessionForm({ title: s.title, sessionDate: s.sessionDate, startTime: s.startTime, price: s.price, capacityTables: s.capacityTables, tableSize: s.tableSize || 6, firstDrinkIncluded: s.firstDrinkIncluded, status: s.status, note: s.note || "" }); }}>✏️</button>
                   <button className="rounded-lg bg-emerald-500/25 px-2.5 py-1.5 text-xs font-bold" onClick={() => act.mutate({ url: `/api/reborn/admin/table-six/sessions/${s.id}/match`, body: {} })}>🧩 {A("runMatch")}</button>
                   <button className="rounded-lg bg-red-500/20 px-2.5 py-1.5 text-xs font-bold" onClick={() => act.mutate({ url: `/api/reborn/admin/table-six/sessions/${s.id}`, method: "DELETE" })}>🗑️</button>
                 </div>
@@ -231,7 +249,7 @@ export default function RebornTableSix() {
             <p className="text-sm font-bold">🧾 {A("posSale")}</p>
             <select className={inputCls} value={pos.sessionId} onChange={(e) => setPos({ ...pos, sessionId: Number(e.target.value) })}>
               <option value={0}>— {A("date")} —</option>
-              {(admin?.sessions || []).filter((s: any) => s.status === "open").map((s: any) => <option key={s.id} value={s.id}>#{s.id} {s.sessionDate} {s.startTime} · {money(s.price)}</option>)}
+              {(admin?.sessions || []).filter((s: any) => s.status === "open").map((s: any) => <option key={s.id} value={s.id}>#{s.id} {s.sessionDate} {s.startTime} · 👥{s.tableSize || 6} · {money(s.price)}</option>)}
             </select>
             <div className="grid grid-cols-2 gap-2">
               <div><label className={labelCls}>{A("guestName")}</label><input className={inputCls} value={pos.name} onChange={(e) => setPos({ ...pos, name: e.target.value })} /></div>

@@ -31,6 +31,7 @@ const TILES = [
   { label: "hm.tile.prizes", desc: "hm.tile.prizesDesc", icon: <Gift className="w-6 h-6" />, path: "/spin?tab=prizes", color: "#22c55e" },
   { label: "hm.tile.bookings", desc: "hm.tile.bookingsDesc", icon: <Calendar className="w-6 h-6" />, path: "/bookings", color: "#4ecdc4" },
   { label: "hm.tile.events", desc: "hm.tile.eventsDesc", icon: <Megaphone className="w-6 h-6" />, path: "/events", color: "#f59e0b" },
+  { label: "hm.tile.buddyTable", desc: "hm.tile.buddyTableDesc", icon: <Users className="w-6 h-6" />, path: "/table-six", color: "#f59e0b" },
   { label: "hm.tile.loyalty", desc: "hm.tile.loyaltyDesc", icon: <Trophy className="w-6 h-6" />, path: "/loyalty-program", color: "#a855f7" },
   { label: "hm.tile.kos", desc: "hm.tile.kosDesc", icon: <Mic2 className="w-6 h-6" />, path: "/kos", color: "#ec4899" },
   { label: "hm.tile.songs", desc: "hm.tile.songsDesc", icon: <Music className="w-6 h-6" />, path: "/songs", color: "#8b5cf6" },
@@ -115,6 +116,18 @@ export default function RebornDashboard() {
         </button>
       )}
 
+      {/* Buddy Table 拼桌: always shown, even when no session is open yet —
+          the page itself explains that. (It used to sit only in MENU_ITEMS,
+          which nothing renders, so guests never saw a button.) */}
+      <button onClick={() => navigate("/table-six")} className="arc-tile w-full mb-4 text-left" style={{ ["--c1" as any]: "#f59e0b", ["--c2" as any]: "#a855f7" }}>
+        <span className="arc-icon"><span className="text-2xl">🍻</span></span>
+        <span className="flex-1 min-w-0">
+          <span className="arc-title block" style={{ fontSize: 16 }}>{t("hm.tile.buddyTable")}</span>
+          <span className="text-sm text-white/60 block">{t("hm.tile.buddyTableDesc")}</span>
+        </span>
+        <span className="arc-play"><ChevronRight className="w-4 h-4" /></span>
+      </button>
+
       {/* Daily check-in (only when the admin turned it on) */}
       <DailyCheckinCard />
 
@@ -182,6 +195,7 @@ export default function RebornDashboard() {
           ...(isAdmin ? [
             { key: "pos", path: "/pos", icon: <Store className="w-6 h-6" />, color: "#f0b429", title: t("nav.pos"), desc: t("hm.dash.posDesc") },
             { key: "admin", path: "/reborn-admin", icon: <Shield className="w-6 h-6" />, color: "#a855f7", title: t("hm.dash.admin"), desc: t("hm.dash.adminDesc") },
+            { key: "buddy-admin", path: "/table-six", icon: <Users className="w-6 h-6" />, color: "#f59e0b", title: t("hm.dash.buddyAdmin"), desc: t("hm.dash.buddyAdminDesc") },
           ] : []),
         ].map((tile, i) => (
           <button key={tile.key} onClick={() => navigate(tile.path)} className="feat-tile" style={{ ["--c" as any]: tile.color, ["--d" as any]: `${(i % 6) * 0.8}s` }}>

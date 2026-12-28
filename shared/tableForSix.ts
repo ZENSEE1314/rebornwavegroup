@@ -1,10 +1,25 @@
-// Table for Six (AI drinking-buddy table): six strangers matched into one table
-// at Reborn Wave House (Level 1 KTV lounge) from a short questionnaire.
+// Buddy Table 拼桌 (AI drinking-buddy table): strangers matched into one table
+// of 2, 4 or 6 (admin picks per session, default 4) at Reborn Wave House
+// (Level 1 KTV lounge) from a short questionnaire. Route stays /table-six.
 // Pure logic only — the server (server/tableForSix.ts) and the page
 // (client/src/pages/reborn-table-six.tsx) share this file, and the matching
 // rules are unit-tested in shared/tableForSix.test.ts.
 
+export const T6_TABLE_SIZES = [2, 4, 6] as const;
+export type T6TableSize = (typeof T6_TABLE_SIZES)[number];
+/** New sessions default to 4 (Zen 2026-12-28: "make can 4 or 2 no need 6"). */
+export const T6_DEFAULT_TABLE_SIZE: T6TableSize = 4;
+/** Legacy size: sessions created before table_size existed stay 6. */
 export const T6_TABLE_SIZE = 6;
+
+/** Only 2/4/6 are valid; anything else falls back (4 new, 6 for old rows). */
+export function cleanTableSize(raw: unknown, fallback: T6TableSize = T6_DEFAULT_TABLE_SIZE): T6TableSize {
+  const n = Number(raw);
+  return (T6_TABLE_SIZES as readonly number[]).includes(n) ? (n as T6TableSize) : fallback;
+}
+/** Total seats a session can sell: tables x people per table. */
+export const sessionCapacity = (capacityTables: number, tableSize: unknown): number =>
+  Math.max(0, Math.round(Number(capacityTables) || 0)) * cleanTableSize(tableSize, T6_TABLE_SIZE);
 export const T6_WHATSAPP = "+6281336361314";
 export const T6_VENUE = { en: "Reborn Wave House · Level 1 KTV Lounge · Sun–Thu 5pm–2am, Fri–Sat 5pm–3am", zh: "重声音屋 · 一楼 KTV 休息厅 · 周日至周四 17:00–02:00，周五周六 17:00–03:00", id: "Reborn Wave House · Lounge KTV Lantai 1 · Min–Kam 17.00–02.00, Jum–Sab 17.00–03.00" };
 
@@ -63,12 +78,14 @@ export interface T6SessionInput {
   price: number; // per person, admin-set; 0 = not priced yet / free
   firstDrinkIncluded: boolean;
   capacityTables: number;
+  tableSize: T6TableSize; // people per table: 2, 4 or 6
   status: "open" | "closed" | "cancelled";
   note: string;
 }
 
-/** Clean an admin session form. Returns null when the date is not a real YYYY-MM-DD. */
-export function cleanSessionInput(raw: unknown): T6SessionInput | null {
+/** Clean an admin session form. Returns null when the date is not a real YYYY-MM-DD.
+ *  fallbackTableSize keeps an existing session's size when an edit omits it. */
+export function cleanSessionInput(raw: unknown, fallbackTableSize: T6TableSize = T6_DEFAULT_TABLE_SIZE): T6SessionInput | null {
   const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const sessionDate = String(input.sessionDate || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) || Number.isNaN(Date.parse(`${sessionDate}T00:00:00Z`))) return null;
@@ -76,12 +93,13 @@ export function cleanSessionInput(raw: unknown): T6SessionInput | null {
   const price = Math.max(0, Math.min(100_000_000, Math.round(Number(input.price) || 0)));
   const capacityTables = Math.max(1, Math.min(50, Math.round(Number(input.capacityTables) || 1)));
   return {
-    title: String(input.title || "Table for Six").trim().slice(0, 80) || "Table for Six",
+    title: String(input.title || "Buddy Table").trim().slice(0, 80) || "Buddy Table",
     sessionDate,
     startTime,
     price,
     firstDrinkIncluded: input.firstDrinkIncluded === true,
     capacityTables,
+    tableSize: cleanTableSize(input.tableSize, fallbackTableSize),
     status: input.status === "closed" || input.status === "cancelled" ? input.status : "open",
     note: String(input.note || "").trim().slice(0, 300),
   };
@@ -118,8 +136,8 @@ export function pairScore(a: T6Candidate, b: T6Candidate): number {
 export type BlockedPairs = ReadonlySet<string>;
 export const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-export function canJoinTable(candidate: T6Candidate, table: readonly T6Candidate[], blocked: BlockedPairs = new Set()): boolean {
-  if (table.length >= T6_TABLE_SIZE) return false;
+export function canJoinTable(candidate: T6Candidate, table: readonly T6Candidate[], blocked: BlockedPairs = new Set(), tableSize: T6TableSize = T6_TABLE_SIZE): boolean {
+  if (table.length >= tableSize) return false;
   const wantsAllWomen = candidate.groupPref === "all_women" || table.some((m) => m.groupPref === "all_women");
   if (wantsAllWomen && (candidate.gender !== "female" || table.some((m) => m.gender !== "female"))) return false;
   if (candidate.userId) {
@@ -134,27 +152,28 @@ const tableScore = (candidate: T6Candidate, table: readonly T6Candidate[]): numb
 export interface T6Table { tableNo: number | null; members: T6Candidate[] }
 
 /**
- * Form tables of six from the waiting pool. Existing part-filled tables
- * (someone cancelled) are topped up first, then new tables are seeded by the
- * earliest booker and filled with the most compatible guests. Only full
- * tables are seated; the rest stay waiting. Deterministic: ties break by
- * booking order, then id.
+ * Form tables of opts.tableSize (2/4/6, default legacy 6) from the waiting
+ * pool. Existing part-filled tables (someone cancelled) are topped up first,
+ * then new tables are seeded by the earliest booker and filled with the most
+ * compatible guests. Only full tables are seated; the rest stay waiting.
+ * Deterministic: ties break by booking order, then id.
  */
 export function matchTables(
   pool: readonly T6Candidate[],
-  opts: { capacityTables: number; existingTables?: readonly T6Table[]; blocked?: BlockedPairs },
+  opts: { capacityTables: number; tableSize?: T6TableSize; existingTables?: readonly T6Table[]; blocked?: BlockedPairs },
 ): { tables: T6Table[]; waiting: T6Candidate[] } {
+  const size = cleanTableSize(opts.tableSize, T6_TABLE_SIZE);
   const blocked = opts.blocked || new Set<string>();
   const waiting = [...pool].sort((a, b) => a.seq - b.seq || a.id - b.id);
   const existing = (opts.existingTables || []).map((t) => ({ tableNo: t.tableNo, members: [...t.members] })).filter((t) => t.members.length > 0);
-  const partTables = existing.filter((t) => t.members.length < T6_TABLE_SIZE);
+  const partTables = existing.filter((t) => t.members.length < size);
   const fullCount = existing.length - partTables.length;
 
   const takeBestFor = (table: T6Candidate[]): boolean => {
     let best: T6Candidate | null = null;
     let bestScore = -Infinity;
     for (const c of waiting) {
-      if (!canJoinTable(c, table, blocked)) continue;
+      if (!canJoinTable(c, table, blocked, size)) continue;
       const score = tableScore(c, table);
       if (score > bestScore) { best = c; bestScore = score; }
     }
@@ -164,17 +183,17 @@ export function matchTables(
     return true;
   };
 
-  // Top up part-filled tables first so a cancellation never strands five guests.
-  for (const table of partTables) while (table.members.length < T6_TABLE_SIZE && takeBestFor(table.members)) { /* fill */ }
-  const completed = partTables.filter((t) => t.members.length === T6_TABLE_SIZE);
-  const stillPart = partTables.filter((t) => t.members.length < T6_TABLE_SIZE);
+  // Top up part-filled tables first so a cancellation never strands the table.
+  for (const table of partTables) while (table.members.length < size && takeBestFor(table.members)) { /* fill */ }
+  const completed = partTables.filter((t) => t.members.length === size);
+  const stillPart = partTables.filter((t) => t.members.length < size);
 
-  while (fullCount + completed.length < opts.capacityTables && waiting.length >= T6_TABLE_SIZE) {
+  while (fullCount + completed.length < opts.capacityTables && waiting.length >= size) {
     const seed = waiting[0];
     const members: T6Candidate[] = [seed];
     waiting.splice(0, 1);
-    while (members.length < T6_TABLE_SIZE && takeBestFor(members)) { /* fill */ }
-    if (members.length === T6_TABLE_SIZE) { completed.push({ tableNo: null, members }); continue; }
+    while (members.length < size && takeBestFor(members)) { /* fill */ }
+    if (members.length === size) { completed.push({ tableNo: null, members }); continue; }
     // The seed cannot be seated compatibly (e.g. all-women with too few women):
     // put everyone back and stop, rather than forcing a bad table.
     waiting.push(...members);
@@ -209,8 +228,9 @@ export function topicCardsFor(sessionId: number, tableNo: number): T6Card[] {
 
 // ── Labels (en / zh / id) ───────────────────────────────────────────────────
 export const T6_LABELS = {
-  title: { en: "Table for Six 🍻", zh: "六人拼桌 🍻", id: "Meja Berenam 🍻" },
-  sub: { en: "Book one seat. We match you with five new drinking buddies at one table — Doluruu brings the topic cards.", zh: "预订一个座位，我们把你和五位新朋友拼成一桌——Doluruu 带来话题卡。", id: "Pesan satu kursi. Kami pasangkan kamu dengan lima teman minum baru di satu meja — Doluruu membawa kartu topik." },
+  title: { en: "Buddy Table 🍻", zh: "拼桌 🍻", id: "Meja Teman 🍻" },
+  sub: { en: "Book one seat. We match you with new drinking buddies at one table of 2, 4 or 6 — Doluruu brings the topic cards.", zh: "预订一个座位，我们把你和新朋友拼成一桌（2人、4人或6人）——Doluruu 带来话题卡。", id: "Pesan satu kursi. Kami pasangkan kamu dengan teman minum baru di satu meja isi 2, 4 atau 6 — Doluruu membawa kartu topik." },
+  perTable: { en: "people per table", zh: "人一桌", id: "orang per meja" },
   bookSeat: { en: "Book my seat", zh: "预订我的座位", id: "Pesan kursiku" },
   ageConfirm: { en: "I confirm I am 18 or older", zh: "我确认我已满18岁", id: "Saya konfirmasi berusia 18 tahun ke atas" },
   ageRange: { en: "Age range", zh: "年龄段", id: "Rentang usia" },
@@ -248,7 +268,7 @@ export const T6_LABELS = {
   report: { en: "Report / block", zh: "举报 / 拉黑", id: "Laporkan / blokir" },
   sos: { en: "🆘 SOS — ask staff for help", zh: "🆘 SOS — 请员工帮忙", id: "🆘 SOS — minta bantuan staf" },
   sosNote: { en: "Feeling unsafe? Tap SOS and staff will come to your table. You can also WhatsApp us.", zh: "感到不安全？点击 SOS，员工会来到你的桌边。也可以 WhatsApp 我们。", id: "Merasa tidak aman? Tekan SOS dan staf akan datang ke mejamu. Kamu juga bisa WhatsApp kami." },
-  noSessions: { en: "No Table for Six sessions open yet. Check back soon!", zh: "暂时没有开放的拼桌场次，敬请期待！", id: "Belum ada sesi Meja Berenam yang dibuka. Cek lagi nanti!" },
+  noSessions: { en: "No Buddy Table sessions open yet — check back soon, or WhatsApp us and we'll tell you the next night!", zh: "暂时没有开放的拼桌场次——敬请期待，或 WhatsApp 我们问下一场！", id: "Belum ada sesi Meja Teman yang dibuka — cek lagi nanti, atau WhatsApp kami untuk jadwal berikutnya!" },
   weekdayFocus: { en: "Weeknight special (Sun–Thu)", zh: "平日晚间专场（周日至周四）", id: "Spesial malam biasa (Min–Kam)" },
   checkedIn: { en: "Checked in — enjoy your night!", zh: "已签到——祝今晚愉快！", id: "Sudah check-in — selamat bersenang-senang!" },
 } as const;
