@@ -1688,6 +1688,11 @@ async function markArrivedFromScan(userId: string, table: string) {
 }
 // "By table" song queue: a member must be checked in at a table (table QR or
 // confirmed table booking) before they can request a song — app and WhatsApp.
+// The table a WhatsApp song request belongs to, so it queues with that table's songs
+// (appended behind them) instead of as a separate group that can jump the queue.
+export async function songTableLabel(userId: string): Promise<string | null> {
+  return (await activeCheckin(userId).catch(() => null))?.tableLabel || null;
+}
 export async function songNeedsTableScan(userId: string): Promise<boolean> {
   if ((await getSettings()).songQueueMode !== "table") return false;
   return !(await activeCheckin(userId).catch(() => null))?.tableLabel;
