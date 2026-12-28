@@ -178,3 +178,94 @@ test("should keep an all-women table of 2 all women, and never seat a blocked pa
   assert.equal(canJoinTable(b, [a], blocked, 2), false);
   assert.equal(canJoinTable(b, [a, guest()], blocked, 2), false); // table of 2 is full
 });
+
+// ── Member-hosted tables (Zen 2026-12-28: user can create also) ─────────────
+import {
+  approveJoinDecision, canCancelHostedTable, cleanInviteCode, hostCreateAllowed,
+  isWithinVenueHours, validateHostSession, T6_HOST_MAX_ACTIVE, T6_HOST_MAX_PER_DAY,
+} from "./tableForSix";
+
+const NOW = { date: "2026-12-28", time: "21:27" }; // Monday night, WIB
+const hostForm = (over: Record<string, unknown> = {}) => ({
+  sessionDate: "2026-12-29", startTime: "20:00", tableSize: 4, ageConfirmed: true, ...over,
+});
+
+test("should accept a member-hosted table and ignore any member-set price", () => {
+  const r = validateHostSession(hostForm({ price: 500000, capacityTables: 9, joinMode: "open" }), NOW);
+  assert.ok(r.ok);
+  if (r.ok) {
+    assert.equal(r.input.tableSize, 4);
+    assert.equal(r.input.joinMode, "open");
+    assert.equal("price" in r.input, false); // hosted tables are free / pay at counter
+    assert.equal("capacityTables" in r.input, false); // exactly one table
+  }
+  const dflt = validateHostSession(hostForm({ tableSize: 2 }), NOW);
+  assert.ok(dflt.ok && dflt.input.joinMode === "approve"); // host approves by default
+});
+
+test("should refuse a hosted table without the 18+ confirm", () => {
+  assert.deepEqual(validateHostSession(hostForm({ ageConfirmed: false }), NOW), { ok: false, error: "age" });
+  assert.deepEqual(validateHostSession(hostForm({ ageConfirmed: undefined }), NOW), { ok: false, error: "age" });
+});
+
+test("should only allow hosted table sizes 2, 4 or 6", () => {
+  for (const size of [2, 4, 6]) assert.ok(validateHostSession(hostForm({ tableSize: size }), NOW).ok);
+  for (const size of [1, 3, 5, 8, "x", undefined]) {
+    assert.deepEqual(validateHostSession(hostForm({ tableSize: size }), NOW), { ok: false, error: "size" });
+  }
+});
+
+test("should enforce Level 1 venue hours for hosted tables", () => {
+  // Mon 2026-12-28: Sun-Thu doors 17:00-02:00.
+  assert.equal(isWithinVenueHours("2026-12-28", "16:59"), false);
+  assert.equal(isWithinVenueHours("2026-12-28", "17:00"), true);
+  assert.equal(isWithinVenueHours("2026-12-28", "23:59"), true);
+  assert.equal(isWithinVenueHours("2026-12-29", "01:30"), true); // Mon night, before 02:00 close
+  assert.equal(isWithinVenueHours("2026-12-29", "02:00"), false); // closing time is too late to start
+  assert.equal(isWithinVenueHours("2026-12-29", "12:00"), false); // daytime
+  // Fri 2027-01-01 / Sat 2027-01-02 nights close 03:00.
+  assert.equal(isWithinVenueHours("2027-01-02", "02:30"), true); // Fri night
+  assert.equal(isWithinVenueHours("2027-01-03", "02:30"), true); // Sat night
+  assert.equal(isWithinVenueHours("2027-01-04", "02:30"), false); // Sun night closes 02:00
+  assert.deepEqual(validateHostSession(hostForm({ startTime: "16:00" }), NOW), { ok: false, error: "hours" });
+  assert.deepEqual(validateHostSession(hostForm({ startTime: "9pm" }), NOW), { ok: false, error: "time" });
+});
+
+test("should refuse hosted tables in the past or too far ahead", () => {
+  assert.deepEqual(validateHostSession(hostForm({ sessionDate: "2026-12-28", startTime: "21:00" }), NOW), { ok: false, error: "past" });
+  assert.deepEqual(validateHostSession(hostForm({ sessionDate: "2026-12-27" }), NOW), { ok: false, error: "past" });
+  assert.ok(validateHostSession(hostForm({ sessionDate: "2026-12-28", startTime: "22:00" }), NOW).ok); // tonight, later
+  assert.deepEqual(validateHostSession(hostForm({ sessionDate: "2027-06-01" }), NOW), { ok: false, error: "too_far" });
+  assert.deepEqual(validateHostSession(hostForm({ sessionDate: "29/12/2026" }), NOW), { ok: false, error: "date" });
+});
+
+test("should rate-limit hosted table creation (anti-spam)", () => {
+  assert.equal(hostCreateAllowed(0, 0), true);
+  assert.equal(hostCreateAllowed(T6_HOST_MAX_ACTIVE - 1, T6_HOST_MAX_PER_DAY - 1), true);
+  assert.equal(hostCreateAllowed(T6_HOST_MAX_ACTIVE, 0), false); // too many open tables
+  assert.equal(hostCreateAllowed(0, T6_HOST_MAX_PER_DAY), false); // too many created in 24h
+});
+
+test("should clean invite codes for share links", () => {
+  assert.equal(cleanInviteCode(" buddy7k2 "), "BUDDY7K2");
+  assert.equal(cleanInviteCode("ab-cd-12"), "ABCD12");
+  assert.equal(cleanInviteCode("short"), "");
+  assert.equal(cleanInviteCode(""), "");
+  assert.equal(cleanInviteCode(null), "");
+});
+
+test("should let only the host approve a pending joiner, and only into a free seat", () => {
+  const base = { actorUserId: "host1", hostUserId: "host1", bookingStatus: "pending", seatsTaken: 1, tableSize: 4 };
+  assert.deepEqual(approveJoinDecision(base), { ok: true }); // host seat taken, 3 left
+  assert.deepEqual(approveJoinDecision({ ...base, actorUserId: "guest9" }), { ok: false, error: "not_host" });
+  assert.deepEqual(approveJoinDecision({ ...base, hostUserId: null }), { ok: false, error: "not_host" });
+  assert.deepEqual(approveJoinDecision({ ...base, bookingStatus: "matched" }), { ok: false, error: "not_pending" });
+  assert.deepEqual(approveJoinDecision({ ...base, seatsTaken: 4 }), { ok: false, error: "full" });
+});
+
+test("should let the host or staff cancel a hosted table, nobody else", () => {
+  assert.equal(canCancelHostedTable("host1", "host1", false), true);
+  assert.equal(canCancelHostedTable("guest9", "host1", false), false);
+  assert.equal(canCancelHostedTable("staff1", "host1", true), true); // admin moderation
+  assert.equal(canCancelHostedTable("guest9", null, false), false);
+});
