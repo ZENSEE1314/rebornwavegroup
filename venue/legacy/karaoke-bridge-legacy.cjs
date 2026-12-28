@@ -320,6 +320,12 @@ function turnOrder({ systemIds, appSongs, perTurn, turn, served }) {
 }
 function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fetch, log = console.log, now = () => Date.now(), catalog: givenCatalog = null, catalogFile = CATALOG_FILE, singers: givenSingers = null, singersFile = SINGERS_FILE, showCloud = true }) {
   const box = boxUrl.replace(/\/+$/, "");
+  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let bridgeHost = "";
+  try {
+    bridgeHost = import_node_os.default.hostname();
+  } catch {
+  }
   const cloud = cloudUrl.replace(/\/+$/, "");
   let sent = null;
   let ahead = [];
@@ -394,7 +400,7 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
         const res = await fetchImpl(`${cloud}${path2}`, {
           method,
           signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
-          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, ...tenantSlug ? { "x-tenant-slug": tenantSlug } : {} },
+          headers: { "content-type": "application/json", "x-karaoke-token": token, "x-bridge-version": BRIDGE_VERSION, "x-bridge-id": bridgeClaimId, ...bridgeHost ? { "x-bridge-host": bridgeHost } : {}, ...tenantSlug ? { "x-tenant-slug": tenantSlug } : {} },
           body: body ? JSON.stringify(body) : void 0
         });
         if (!res.ok) {
@@ -411,7 +417,6 @@ function createBridge({ cloudUrl, token, boxUrl, tenantSlug = "", fetchImpl = fe
     }
   };
   const boxCount = async () => Number((await boxCall("PlaylistServlet", { onSelectPage: "false", click: "false", type: "1" })).number) || 0;
-  const bridgeClaimId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const pressVoice = async (want, song) => {
     if (want === boxVocal) return false;
     let granted = true;

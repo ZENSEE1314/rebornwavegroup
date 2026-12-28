@@ -1421,13 +1421,24 @@ function SongRequests() {
   const paused = !!qi?.paused;
   const pause = useMutation({ mutationFn: (p: boolean) => apiRequest("POST", "/api/reborn/admin/song-queue/pause", { paused: p }).then((r) => r.json()), onSuccess: (d: any) => { done(d); qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue-info"] }); }, onError: fail });
   const playNext = useMutation({ mutationFn: (id: number) => apiRequest("POST", `/api/reborn/admin/song-requests/${id}/play-next`, {}).then((r) => r.json()), onSuccess: done, onError: fail });
-  const { data: onSystem } = useQuery<{ online: boolean; songs: SystemSong[] }>({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"], queryFn: () => apiRequest("GET", "/api/reborn/admin/karaoke/box-playlist").then((r) => r.json()), refetchInterval: 8000 });
+  const { data: onSystem } = useQuery<{ online: boolean; songs: SystemSong[]; bridges?: Array<{ host: string; version: string }>; bridgeCount?: number }>({ queryKey: ["/api/reborn/admin/karaoke/box-playlist"], queryFn: () => apiRequest("GET", "/api/reborn/admin/karaoke/box-playlist").then((r) => r.json()), refetchInterval: 8000 });
   // Remote buttons for the song system (volume, mute, pause, the singer's voice): the venue program presses them on the box.
+  // Analog is a set-state with a command id and a 3 s lock, like the member button: a blind flip double-sent flipped back.
+  const voiceOn = (all as any[]).find((r) => r.status === "playing")?.vocal === "original";
+  const voiceLock = useRef(0);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const control = useMutation({
-    mutationFn: (action: string) => apiRequest("POST", "/api/reborn/admin/karaoke/control", { action }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
-    onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); },
+    mutationFn: (action: string) => apiRequest("POST", "/api/reborn/admin/karaoke/control", action === "voice" ? { action, vocal: voiceOn ? "karaoke" : "original", commandId: Math.random().toString(36).slice(2) + Date.now().toString(36) } : { action }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
+    onSuccess: () => { toast({ title: t("admin.req.ctlSent") }); qc.invalidateQueries({ queryKey: ["/api/reborn/song-queue"] }); qc.invalidateQueries({ queryKey: ["/api/reborn/admin/song-requests"] }); },
     onError: fail,
   });
+  const tapControl = (action: string) => {
+    if (action === "voice") {
+      if (voiceBusy || Date.now() - voiceLock.current < 3000) return;
+      voiceLock.current = Date.now(); setVoiceBusy(true); window.setTimeout(() => setVoiceBusy(false), 3000);
+    }
+    control.mutate(action);
+  };
   // Songs ordered on the song system itself: move one up or take it off (the venue program presses Pro2 / Del1 on the box).
   const boxSong = useMutation({
     mutationFn: (v: { action: "next" | "remove"; id: string }) => apiRequest("POST", "/api/reborn/admin/karaoke/box-song", v).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.message); return d; }),
@@ -1479,16 +1490,18 @@ function SongRequests() {
         <p className="text-[11px] text-white/45 mt-2">{paused ? t("admin.req.pausedNote") : t("admin.req.autoNote")}</p>
       </Card>
       <Card>
+        {(onSystem?.bridgeCount ?? 0) > 1 && <p className="mb-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200">⚠️ {onSystem!.bridgeCount} song bridges running ({(onSystem!.bridges || []).map((b) => b.host || "unknown PC").join(", ")}) — two copies order every song twice and press Analog twice. Close the old bridge start file / box app, keep only the POS one.</p>}
+        {(onSystem?.bridgeCount ?? 0) === 1 && <p className="mb-2 text-[11px] text-white/45">🎤 1 song bridge: {(onSystem!.bridges || [])[0]?.host || "venue PC"} v{(onSystem!.bridges || [])[0]?.version || "?"}</p>}
         <p className="text-sm font-bold">🎛️ {t("admin.req.onSystem")} <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${onSystem?.online ? "bg-emerald-400 text-black" : "bg-white/15 text-white/60"}`}>{onSystem?.online ? t("admin.req.systemOnline") : t("admin.req.systemOffline")}</span></p>
         {onSystem?.songs?.length
-          ? <SongSystemTable songs={onSystem.songs} isBusy={control.isPending || boxSong.isPending || boxOrder.isPending} onControl={(action) => control.mutate(action)} onOrder={(ids) => boxOrder.mutate(ids)} onRemove={(id) => boxSong.mutate({ action: "remove", id })} />
+          ? <SongSystemTable songs={onSystem.songs} isBusy={control.isPending || boxSong.isPending || boxOrder.isPending} onControl={tapControl} onOrder={(ids) => boxOrder.mutate(ids)} onRemove={(id) => boxSong.mutate({ action: "remove", id })} />
           : <p className="mt-1 text-xs text-white/45">{t("admin.req.onSystemEmpty")}</p>}
       </Card>
       <Card>
         <p className="text-sm font-bold">🎚️ {t("admin.req.controls")}</p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {([["voice", "admin.req.ctlVoice"], ["repeat", "admin.req.ctlRepeat"], ["skip", "admin.req.skip"], ["pause", "admin.req.ctlPause"], ["mute", "admin.req.ctlMute"], ["musicUp", "admin.req.ctlMusicUp"], ["musicDown", "admin.req.ctlMusicDown"], ["micUp", "admin.req.ctlMicUp"], ["micDown", "admin.req.ctlMicDown"], ["toneDown", "admin.req.ctlToneDown"], ["toneNormal", "admin.req.ctlToneNormal"], ["toneUp", "admin.req.ctlToneUp"]] as const).map(([action, label]) => (
-            <button key={action} onClick={() => control.mutate(action)} disabled={control.isPending} className="rounded-xl bg-white/10 px-3 py-3 text-sm font-bold">{t(label)}</button>
+            <button key={action} onClick={() => tapControl(action)} disabled={control.isPending || (action === "voice" && voiceBusy)} aria-pressed={action === "voice" ? voiceOn : undefined} className={`rounded-xl px-3 py-3 text-sm font-bold disabled:opacity-50 ${action === "voice" && voiceOn ? "bg-amber-400 text-black" : "bg-white/10"}`}>{t(label)}{action === "voice" ? ` · ${voiceOn ? "ON" : "OFF"}` : ""}</button>
           ))}
         </div>
         <p className="mt-2 text-[11px] text-white/45">{t("admin.req.ctlNote")}</p>

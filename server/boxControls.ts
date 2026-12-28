@@ -117,6 +117,36 @@ const VOCAL_CLAIM_MS = 15_000;
 /** Only one bridge presses the voice button for one change: if two bridges run (POS PC + box app), both see the
     desired voice differ from theirs and both would press MuOr — the voice flips twice and lands back where it was.
     The first bridge to claim (song, desired voice) presses; the other stands down. A later flip back is a new claim. */
+/** A blind Analog flip (old admin client, no desired state, no command id) must not flip twice on a double-tap:
+    the second flip for the same song inside 3 s is the same tap arriving again, not a new wish. */
+export class VocalFlipGuard {
+  private readonly last = new Map<string, number>();
+  claim(company: string, songId: unknown, now = Date.now()): boolean {
+    const id = `${company}:${String(songId)}`;
+    if (now - (this.last.get(id) || 0) < 3000) return false;
+    this.last.set(id, now);
+    return true;
+  }
+}
+
+/** Which bridge copies are alive: two copies (POS PC + box app / old start file) double every order and Analog press,
+    so Admin shows the count, host and version instead of staff guessing. A copy counts while seen in the last 2 min. */
+export class BridgeRegistry {
+  private readonly seen = new Map<string, Map<string, { host: string; version: string; at: number }>>();
+  note(company: string, id: unknown, host: unknown, version: unknown, now = Date.now()) {
+    const bridgeId = String(id || "").slice(0, 80);
+    if (!bridgeId) return;
+    const byId = this.seen.get(company) ?? new Map();
+    byId.set(bridgeId, { host: String(host || "").slice(0, 60), version: String(version || "").slice(0, 20), at: now });
+    this.seen.set(company, byId);
+  }
+  list(company: string, now = Date.now()) {
+    return [...(this.seen.get(company) ?? new Map()).entries()]
+      .filter(([, b]) => now - b.at <= 120_000)
+      .map(([id, b]) => ({ id, host: b.host, version: b.version, seenSecondsAgo: Math.max(0, Math.round((now - b.at) / 1000)) }));
+  }
+}
+
 export class VocalPressClaim {
   private readonly claims = new Map<string, { at: number; claimId: string }>();
   claim(company: string, songId: unknown, vocal: unknown, claimId: unknown = "", now = Date.now()): boolean {
