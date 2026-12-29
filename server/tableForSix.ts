@@ -1,10 +1,11 @@
 // Buddy Table 拼桌 routes (route kept /table-six): members book one seat, the
 // matcher (shared/tableForSix.ts) seats 2/4/6 strangers at a table (admin picks
-// per session, default 4; old sessions stay 6), staff run sessions / check-in / safety from
-// the same page, and a counter (POS) seat sale joins the same pool.
+// per session, default 4; old sessions stay 6); staff run sessions / check-in /
+// safety from inside Admin only, and a counter (POS) seat sale joins the pool.
 // A member can also HOST their own table (Zen 2026-12-28): one table of 2/4/6,
-// host takes the first seat, invite code/link to share, joiners answer the
-// questionnaire and the host approves/rejects them (or open join). Hosted
+// host takes the first seat, sets gender/who-can-join/bill/age-group/drink
+// preferences, shares an invite code/link; joiners see the preferences and
+// the host approves/rejects them (or open join). No questionnaire, no 18+ gate. Hosted
 // tables are free / pay at the counter — hosts never set a price.
 // Base tables are created in ensureBridgeXSchema (server/bridgeX.ts); the
 // hosted-table columns are added lazily below so this file is self-contained.
@@ -55,6 +56,12 @@ function ensureHostedSchema(): Promise<void> {
     await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS join_mode varchar NOT NULL DEFAULT 'approve'`);
     await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS t6_sessions_invite ON t6_sessions (invite_code) WHERE invite_code IS NOT NULL`);
     await db.execute(sql`ALTER TABLE t6_bookings ADD COLUMN IF NOT EXISTS is_host boolean NOT NULL DEFAULT false`);
+    // Host-set table preferences (Zen 2026-12-29 create form).
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS host_gender varchar NOT NULL DEFAULT 'other'`);
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS join_gender varchar NOT NULL DEFAULT 'any'`);
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS bill_mode varchar NOT NULL DEFAULT 'share'`);
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS age_group varchar NOT NULL DEFAULT 'any'`);
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS drink_pref varchar NOT NULL DEFAULT 'any'`);
   })().catch((e) => { schemaReady = null; throw e; });
   return schemaReady;
 }
@@ -71,6 +78,8 @@ const sessionView = (s: any, booked: number, opts: { includeCode?: boolean } = {
   hosted: !!s.host_user_id,
   hostFirstName: s.host_user_id ? firstNameOf(s.host_name) : null,
   joinMode: s.host_user_id ? (s.join_mode === "open" ? "open" : "approve") : null,
+  hostGender: s.host_gender || "other", joinGender: s.join_gender || "any",
+  billMode: s.bill_mode || "share", ageGroup: s.age_group || "any", drinkPref: s.drink_pref || "any",
   ...(opts.includeCode && s.invite_code ? { inviteCode: s.invite_code } : {}),
 });
 const bookingView = (b: any) => ({
@@ -211,14 +220,13 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
         members: people.filter((b) => b.status !== "pending").map(person),
       });
     }
-    res.json({ sessions: sessions.map((s) => sessionView(s, s.booked)), myBookings, myHosted, whatsapp: T6_WHATSAPP });
+    res.json({ sessions: sessions.map((s) => ({ ...sessionView(s, s.booked), isMineHost: !!s.host_user_id && s.host_user_id === userId })), myBookings, myHosted, whatsapp: T6_WHATSAPP });
   }));
 
   async function bookSeat(req: Request, res: Response, opts: { source: "app" | "pos"; userId: string | null; name: string; phone: string; paidAtCounter: boolean }) {
     const companyId = await deps.companyId(req);
     const sessionId = Number(req.body?.sessionId);
-    const questionnaire = cleanQuestionnaire(req.body);
-    if (!questionnaire) return bad(res, req, 400, "Please confirm you are 18 or older.", "请确认你已满18岁。", "Konfirmasi kamu berusia 18 tahun ke atas.");
+    const questionnaire = cleanQuestionnaire(req.body); // server defaults; no questionnaire / 18+ gate
     const session = await one(sql`SELECT * FROM t6_sessions WHERE id = ${sessionId} AND company_id = ${companyId}`);
     if (!session || session.status !== "open") return bad(res, req, 404, "This session is not open.", "该场次未开放。", "Sesi ini tidak dibuka.");
     if (session.host_user_id) {
@@ -297,7 +305,6 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     const checked = validateHostSession(req.body, nowWib());
     if (!checked.ok) {
       const msg = {
-        age: ["Please confirm you are 18 or older.", "请确认你已满18岁。", "Konfirmasi kamu berusia 18 tahun ke atas."],
         date: ["Pick a valid date.", "请选择有效日期。", "Pilih tanggal yang valid."],
         time: ["Pick a valid start time.", "请选择有效的开始时间。", "Pilih jam mulai yang valid."],
         size: ["Table size must be 2, 4 or 6.", "每桌人数必须是2、4或6。", "Ukuran meja harus 2, 4 atau 6."],
@@ -342,15 +349,16 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       try {
         [created] = await rows(sql`WITH s AS (
             INSERT INTO t6_sessions
-              (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, table_size, status, note, created_by, host_user_id, invite_code, join_mode)
+              (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, table_size, status, note, created_by, host_user_id, invite_code, join_mode, host_gender, join_gender, bill_mode, age_group, drink_pref)
             VALUES (${companyId}, ${input.title}, ${input.sessionDate}, ${input.startTime}, 0, false, 1, ${input.tableSize},
-              'open', ${input.note || null}, ${userId}, ${userId}, ${newInviteCode()}, ${input.joinMode})
+              'open', ${input.note || null}, ${userId}, ${userId}, ${newInviteCode()}, ${input.joinMode},
+              ${input.prefs.hostGender}, ${input.prefs.joinGender}, ${input.prefs.billMode}, ${input.prefs.ageGroup}, ${input.prefs.drinkPref})
             RETURNING *
           ), b AS (
             INSERT INTO t6_bookings
               (company_id, session_id, user_id, member_name, phone, source, age_range, gender, language, vibe, drink, group_pref, age_confirmed, status, table_no, price_paid, payment_state, is_host)
             SELECT ${companyId}, s.id, ${userId}, ${me.name}, ${me.phone || null}, 'app',
-              ${q.ageRange}, ${q.gender}, ${q.language}, ${q.vibe}, ${q.drink}, ${q.groupPref}, true, 'matched', 1, 0, 'free', true
+              ${q.ageRange}, ${input.prefs.hostGender}, ${q.language}, ${q.vibe}, ${input.prefs.drinkPref === 'any' ? q.drink : input.prefs.drinkPref}, ${q.groupPref}, true, 'matched', 1, 0, 'free', true
             FROM s RETURNING *
           )
           SELECT (SELECT row_to_json(s) FROM s) AS session, (SELECT row_to_json(b) FROM b) AS booking`);
@@ -379,10 +387,10 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
         (SELECT member_name FROM t6_bookings hb WHERE hb.session_id = s.id AND hb.is_host LIMIT 1) AS host_name
       FROM t6_sessions s WHERE s.company_id = ${companyId} AND s.invite_code = ${code} AND s.status = 'open'`) : null;
     if (!session) return bad(res, req, 404, "Invite code not found — check the code and try again.", "找不到这个邀请码——请核对后重试。", "Kode undangan tidak ditemukan — periksa kodenya dan coba lagi.");
-    res.json({ session: sessionView(session, session.booked) });
+    res.json({ session: { ...sessionView(session, session.booked), isMineHost: session.host_user_id === getUserId(req) } });
   }));
 
-  // Join a hosted table by invite code (+ questionnaire).
+  // Join a hosted table by invite code (no questionnaire / 18+ gate).
   app.post("/api/reborn/table-six/join", requireAuth, withSchema(async (req, res) => {
     const companyId = await deps.companyId(req);
     const userId = getUserId(req)!;
@@ -424,6 +432,18 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
   app.post("/api/reborn/table-six/host-sessions/:id/bookings/:bookingId/approve", requireAuth, withSchema(decideJoiner(true)));
   app.post("/api/reborn/table-six/host-sessions/:id/bookings/:bookingId/reject", requireAuth, withSchema(decideJoiner(false)));
 
+  // Tell seated + pending joiners their hosted table was cancelled by the host.
+  const notifyHostCancelled = (session: any, seats: any[], hostUserId: string) => {
+    for (const b of seats) {
+      if (!b.user_id || b.user_id === hostUserId) continue;
+      deps.notifyMember(b.user_id, (lang) => ({
+        title: pick(lang, { en: "Buddy Table cancelled by host", zh: "桌主取消了拼桌", id: "Meja Teman dibatalkan tuan rumah" }),
+        body: pick(lang, { en: "The table on {date} {time} was cancelled. Sorry — pick another night!", zh: "{date} {time} 的桌已取消。抱歉——换一晚吧！", id: "Meja pada {date} {time} dibatalkan. Maaf — pilih malam lain!" },
+          { date: session.session_date, time: session.start_time }),
+      }), "/table-six").catch(() => {});
+    }
+  };
+
   // Host cancels their whole table; seated + pending guests are told.
   app.post("/api/reborn/table-six/host-sessions/:id/cancel", requireAuth, withSchema(async (req, res) => {
     const companyId = await deps.companyId(req);
@@ -432,15 +452,8 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     if (!session || session.status !== "open") return bad(res, req, 404, "This table is not open.", "这桌未开放。", "Meja ini tidak dibuka.");
     if (!canCancelHostedTable(userId, session.host_user_id, false)) return bad(res, req, 403, "Only the host can cancel this table.", "只有桌主可以取消这桌。", "Hanya tuan rumah yang bisa membatalkan meja ini.");
     const seats = await cancelSessionSeats(session);
-    for (const b of seats) {
-      if (!b.user_id || b.user_id === userId) continue;
-      deps.notifyMember(b.user_id, (lang) => ({
-        title: pick(lang, { en: "Buddy Table cancelled by host", zh: "桌主取消了拼桌", id: "Meja Teman dibatalkan tuan rumah" }),
-        body: pick(lang, { en: "The table on {date} {time} was cancelled. Sorry — pick another night!", zh: "{date} {time} 的桌已取消。抱歉——换一晚吧！", id: "Meja pada {date} {time} dibatalkan. Maaf — pilih malam lain!" },
-          { date: session.session_date, time: session.start_time }),
-      }), "/table-six").catch(() => {});
-    }
-    res.json({ ok: true, cancelled: true });
+    notifyHostCancelled(session, seats, userId);
+    res.json({ ok: true, cancelled: true, message: tr(req, { en: "Your table is cancelled — joiners were told.", zh: "你的桌已取消——已通知加入者。", id: "Mejamu dibatalkan — yang gabung sudah diberi tahu." }) });
   }));
 
   app.post("/api/reborn/table-six/bookings/:id/cancel", requireAuth, withSchema(async (req, res) => {
@@ -450,7 +463,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     if (!booking || !["booked", "matched", "pending"].includes(booking.status)) return bad(res, req, 409, "This seat cannot be cancelled.", "这个座位无法取消。", "Kursi ini tidak bisa dibatalkan.");
     if (booking.is_host) { // host giving up their seat cancels the whole table
       const hosted = await one(sql`SELECT * FROM t6_sessions WHERE id = ${booking.session_id} AND company_id = ${companyId}`);
-      if (hosted) await cancelSessionSeats(hosted);
+      if (hosted) notifyHostCancelled(hosted, await cancelSessionSeats(hosted), userId);
       return res.json({ ok: true, cancelledTable: true });
     }
     const refund = booking.payment_state === "paid_at_counter" && Number(booking.price_paid) > 0;
@@ -565,7 +578,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
         }), "/table-six").catch(() => {});
       }
       await deps.log(req, { targetUserId: session.host_user_id || undefined, targetId: String(id), action: "cancel", description: `Buddy Table ${session.host_user_id ? "member-hosted table" : "session"} removed by admin (${session.session_date} ${session.start_time}, ${n} seat(s) cancelled)` });
-      return res.json({ ok: true, cancelled: true });
+      return res.json({ ok: true, cancelled: true, message: tr(req, { en: "Table closed — everyone was told.", zh: "这桌已关闭——已通知所有人。", id: "Meja ditutup — semua sudah diberi tahu." }) });
     }
     await db.execute(sql`DELETE FROM t6_sessions WHERE id = ${id} AND company_id = ${companyId}`);
     res.json({ ok: true, deleted: true });
