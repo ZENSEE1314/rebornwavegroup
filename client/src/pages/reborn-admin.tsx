@@ -1090,6 +1090,11 @@ function Settings() {
       <Card>
         <h3 className="font-bold mb-2 flex items-center gap-2"><Music2 className="w-4 h-4 text-amber-300"/> {t("admin.set.songOpts")}</h3>
         <label className="flex items-center gap-2 rounded-xl border border-white/10 p-3 text-sm"><input type="checkbox" checked={cur.songRequestModeEnabled !== false} onChange={(e)=>setStr("songRequestModeEnabled",e.target.checked)}/> {t("admin.set.songMode")}</label>
+        <label className="block mt-3"><span className="text-xs text-white/60 block mb-1">{t("admin.set.songQueueOrder")}</span>
+          <select value={cur.songQueueOrder || "fifo"} onChange={(e) => { setStr("songQueueOrder", e.target.value); if (e.target.value === "roundrobin") { setStr("songQueueMode", "table"); setStr("songsPerTurn", 2); } }} className={inp + " w-full"}>
+            <option value="fifo">{t("admin.set.songQueueFifo")}</option><option value="roundrobin">{t("admin.set.songQueueRoundRobin")}</option>
+          </select>
+          <span className="block text-[11px] text-white/40 mt-1">{t("admin.set.songQueueOrderHint")}</span></label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <label className="block"><span className="text-xs text-white/60 block mb-1">{t("admin.set.songQueueBy")}</span>
             <select value={cur.songQueueMode || "user"} onChange={(e) => setStr("songQueueMode", e.target.value)} className={inp + " w-full"}>
