@@ -269,3 +269,15 @@ test("should let the host or staff cancel a hosted table, nobody else", () => {
   assert.equal(canCancelHostedTable("staff1", "host1", true), true); // admin moderation
   assert.equal(canCancelHostedTable("guest9", null, false), false);
 });
+
+test("should accept Zen's live form: Tuesday kaki, tonight 20:00, size 4, anyone can join", () => {
+  // Zen 2026-12-29 19:23 WIB screenshot: title Tuesday kaki, 12/29/2026,
+  // 08:00 PM, table size 4, Anyone can join, 18+ confirmed.
+  const r = validateHostSession({
+    title: "Tuesday kaki", sessionDate: "2026-12-29", startTime: "20:00",
+    tableSize: 4, joinMode: "open", note: "", ageConfirmed: true,
+    ageRange: "25-34", gender: "female", language: "en", vibe: "chill", drink: "beer", groupPref: "mixed",
+  }, { date: "2026-12-29", time: "19:23" });
+  assert.ok(r.ok);
+  if (r.ok) { assert.equal(r.input.title, "Tuesday kaki"); assert.equal(r.input.joinMode, "open"); }
+});

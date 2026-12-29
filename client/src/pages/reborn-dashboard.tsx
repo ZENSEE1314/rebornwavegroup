@@ -195,7 +195,6 @@ export default function RebornDashboard() {
           ...(isAdmin ? [
             { key: "pos", path: "/pos", icon: <Store className="w-6 h-6" />, color: "#f0b429", title: t("nav.pos"), desc: t("hm.dash.posDesc") },
             { key: "admin", path: "/reborn-admin", icon: <Shield className="w-6 h-6" />, color: "#a855f7", title: t("hm.dash.admin"), desc: t("hm.dash.adminDesc") },
-            { key: "buddy-admin", path: "/table-six", icon: <Users className="w-6 h-6" />, color: "#f59e0b", title: t("hm.dash.buddyAdmin"), desc: t("hm.dash.buddyAdminDesc") },
           ] : []),
         ].map((tile, i) => (
           <button key={tile.key} onClick={() => navigate(tile.path)} className="feat-tile" style={{ ["--c" as any]: tile.color, ["--d" as any]: `${(i % 6) * 0.8}s` }}>
