@@ -21,13 +21,14 @@ export function AddToHomeScreen() {
   const [isOpen, setIsOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const kind = phoneKind(navigator.userAgent, navigator.maxTouchPoints);
-  if (!kind || isStandalone() || (window as any).ReactNativeWebView) return null;
+  const [installed, setInstalled] = useState(false);
+  if (installed || isStandalone() || (window as any).ReactNativeWebView) return null;
 
   const handleClick = async () => {
     if (!savedPrompt) return setIsOpen((open) => !open);
     const prompt = savedPrompt;
     savedPrompt = null; // the browser allows each box to be shown only once
-    await prompt.prompt();
+    await prompt.prompt(); setInstalled(true);
   };
   const loginAddress = `${window.location.origin}/login`; // the bare address would open the homepage tour
   // Without clipboard access the address stays on screen to be copied by hand.
@@ -41,14 +42,15 @@ export function AddToHomeScreen() {
       {isOpen && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/50 p-4 text-sm text-white/85">
           <ol className="space-y-2">
-            {STEPS[kind].map((key, index) => (
+            {(kind ? STEPS[kind] : []).map((key, index) => (
               <li key={key} className="flex gap-2">
                 <span className="font-bold text-amber-300">{index + 1}.</span>
                 <span className="flex-1">{t(key)}{key === "ac.home.ios1" && <Share className="ml-1 inline h-4 w-4 align-text-bottom text-sky-300" />}</span>
               </li>
             ))}
           </ol>
-          {kind !== "android" && (
+          {!kind && <p>Install app: open your browser menu (⋮) → Install app / Add to Home Screen. 安装应用：浏览器菜单 → 安装应用。Pasang aplikasi: menu browser → Pasang aplikasi.</p>}
+          {kind && kind !== "android" && (
             <div className="mt-3 border-t border-white/10 pt-3 text-white/70">
               <p>{t("ac.home.iosMissing")}</p>
               <p className="mt-2 select-all break-all text-center font-semibold text-white">{loginAddress}</p>

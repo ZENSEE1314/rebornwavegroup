@@ -472,8 +472,6 @@ export default function Login() {
             <LanguageSelector />
           </div>
 
-          <AddToHomeScreen />
-
           {/* ── Social proof strip ── */}
           {!isWhiteLabel && (
             <div className="flex justify-center mb-5">
@@ -937,6 +935,16 @@ export default function Login() {
                   {t("ac.login.backToLogin")}
                 </button>
               </div>
+            )}
+          </div>
+
+          {/* App installation + WhatsApp, below the login card */}
+          <div className="mt-5">
+            <AddToHomeScreen />
+            {!isWhiteLabel && (
+              <a href="https://wa.me/6281336361314" target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-black no-underline">
+                💬 WhatsApp +62 813-3636-1314
+              </a>
             )}
           </div>
 
