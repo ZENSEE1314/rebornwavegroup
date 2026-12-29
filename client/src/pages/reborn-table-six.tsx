@@ -82,6 +82,7 @@ export default function RebornTableSix() {
 
   // Member-hosted table: create form + join-by-code (share link ?code=XXXX).
   const [showCreate, setShowCreate] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [hostForm, setHostForm] = useState({ title: "", sessionDate: "", startTime: "20:00", tableSize: T6_DEFAULT_TABLE_SIZE as number, joinMode: "approve", note: "" });
   const [joinCode, setJoinCode] = useState("");
   const [invite, setInvite] = useState<any>(null);
@@ -106,7 +107,7 @@ export default function RebornTableSix() {
       <div className="flex flex-wrap gap-1.5">
         {options.map((o) => (
           <button key={o} type="button" onClick={() => set(o)}
-            className={`rounded-full px-3 py-1.5 text-xs font-bold border ${value === o ? "bg-amber-400 text-black border-amber-400" : "border-white/20 bg-white/5 text-white/80"}`}>
+            className={`flex-1 min-w-[140px] max-w-full whitespace-normal break-words text-center leading-tight rounded-full px-3 py-2 text-xs font-bold border ${value === o ? "bg-amber-400 text-black border-amber-400" : "border-white/20 bg-white/5 text-white/80"}`}>
             {labelOf(o)}
           </button>
         ))}
@@ -209,10 +210,14 @@ export default function RebornTableSix() {
             <div><label className={labelCls}>{L("note")}</label>
               <input className={inputCls} value={hostForm.note} onChange={(e) => setHostForm({ ...hostForm, note: e.target.value })} /></div>
             <p className="text-xs text-white/50">🎟️ {L("freePayCounter")} · {L("ageConfirm")} (18+)</p>
-            <button className="arc-play justify-center disabled:opacity-50" style={{ padding: "10px 14px", fontSize: 13 }}
+            {!!createError && <p role="alert" className="rounded-xl border border-red-400/50 bg-red-500/15 px-3 py-2 text-sm font-bold text-red-100">{createError}</p>}
+            <button className="arc-play w-full justify-center disabled:opacity-50" style={{ padding: "10px 14px", fontSize: 13 }}
               disabled={!form.ageConfirmed || !hostForm.sessionDate || act.isPending}
-              onClick={() => act.mutate({ url: "/api/reborn/table-six/host-sessions", body: { ...hostForm, ...form } })}>
-              {L("createTable")}
+              onClick={() => { setCreateError(""); act.mutate({ url: "/api/reborn/table-six/host-sessions", body: { ...hostForm, ...form } }, {
+                onSuccess: (r: any) => { setShowCreate(false); window.scrollTo({ top: 0, behavior: "smooth" }); if (r?.session?.inviteCode) toast({ title: `${L("inviteCode")}: ${r.session.inviteCode}` }); },
+                onError: (e: Error) => setCreateError(e.message),
+              }); }}>
+              {act.isPending ? "…" : L("createTable")}
             </button>
           </div>
         )}

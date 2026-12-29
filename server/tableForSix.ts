@@ -44,6 +44,12 @@ const nowWib = () => { const iso = new Date(Date.now() + 7 * 60 * 60 * 1000).toI
 let schemaReady: Promise<void> | null = null;
 function ensureHostedSchema(): Promise<void> {
   schemaReady ??= (async () => {
+    // Base tables too: create must not depend on another module's schema pass
+    // having run first (Zen 2026-12-29 live create failure).
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS t6_sessions (id serial PRIMARY KEY, company_id integer NOT NULL, title varchar NOT NULL DEFAULT 'Buddy Table', session_date varchar NOT NULL, start_time varchar NOT NULL DEFAULT '20:00', price numeric(14,2) NOT NULL DEFAULT 0, first_drink_included boolean NOT NULL DEFAULT false, capacity_tables integer NOT NULL DEFAULT 1, table_size integer NOT NULL DEFAULT 6, status varchar NOT NULL DEFAULT 'open', note text, created_by varchar, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now())`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS t6_bookings (id serial PRIMARY KEY, company_id integer NOT NULL, session_id integer NOT NULL, user_id varchar, member_name varchar NOT NULL, phone varchar, source varchar NOT NULL DEFAULT 'app', age_range varchar NOT NULL, gender varchar NOT NULL, language varchar NOT NULL, vibe varchar NOT NULL, drink varchar NOT NULL, group_pref varchar NOT NULL DEFAULT 'mixed', age_confirmed boolean NOT NULL DEFAULT false, status varchar NOT NULL DEFAULT 'booked', table_no integer, price_paid numeric(14,2) NOT NULL DEFAULT 0, payment_state varchar NOT NULL DEFAULT 'unpaid', checked_in_at timestamp, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now())`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS t6_blocks (id serial PRIMARY KEY, company_id integer NOT NULL, blocked_user_id varchar, blocked_phone varchar, reason text, created_by varchar, created_at timestamp NOT NULL DEFAULT now())`);
+    await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS table_size integer NOT NULL DEFAULT 6`);
     await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS host_user_id varchar`);
     await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS invite_code varchar`);
     await db.execute(sql`ALTER TABLE t6_sessions ADD COLUMN IF NOT EXISTS join_mode varchar NOT NULL DEFAULT 'approve'`);
@@ -285,7 +291,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
   }));
 
   // ── Member-hosted tables ─────────────────────────────────────────────────
-  app.post("/api/reborn/table-six/host-sessions", requireAuth, withSchema(async (req, res) => {
+  app.post("/api/reborn/table-six/host-sessions", requireAuth, withSchema(async (req, res) => { try {
     const companyId = await deps.companyId(req);
     const userId = getUserId(req)!;
     const checked = validateHostSession(req.body, nowWib());
@@ -306,6 +312,19 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     if (await isBlockedMember(companyId, userId, me.phone)) {
       return bad(res, req, 403, `Please contact us on WhatsApp ${T6_WHATSAPP}.`, `请通过 WhatsApp ${T6_WHATSAPP} 联系我们。`, `Hubungi kami di WhatsApp ${T6_WHATSAPP}.`);
     }
+    // Retry-safe: a double-tap / unseen success returns the same table
+    // instead of eating the host limit or erroring.
+    const existing = await one(sql`SELECT s.* FROM t6_sessions s
+      JOIN t6_bookings hb ON hb.session_id = s.id AND hb.is_host AND hb.user_id = ${userId}
+      WHERE s.company_id = ${companyId} AND s.host_user_id = ${userId} AND s.status = 'open'
+        AND s.title = ${input.title} AND s.session_date = ${input.sessionDate} AND s.start_time = ${input.startTime}
+        AND s.table_size = ${input.tableSize} AND s.join_mode = ${input.joinMode}
+      ORDER BY s.id DESC LIMIT 1`);
+    if (existing) {
+      const hostBooking = await one(sql`SELECT * FROM t6_bookings WHERE session_id = ${existing.id} AND is_host LIMIT 1`);
+      return res.json({ session: sessionView(existing, 1, { includeCode: true }), booking: hostBooking ? bookingView(hostBooking) : null,
+        message: tr(req, { en: "Your table is already created — share your invite code!", zh: "你的桌已经创建好了——分享邀请码吧！", id: "Mejamu sudah dibuat — bagikan kode undanganmu!" }) });
+    }
     const [{ active }] = await rows(sql`SELECT count(*)::int AS active FROM t6_sessions
       WHERE company_id = ${companyId} AND host_user_id = ${userId} AND status = 'open' AND session_date >= ${todayWib()}`);
     const [{ recent }] = await rows(sql`SELECT count(*)::int AS recent FROM t6_sessions
@@ -315,23 +334,31 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
         `你最多同时开 ${T6_HOST_MAX_ACTIVE} 桌。请先取消一桌，或明天再试。`,
         `Kamu bisa membuat maks ${T6_HOST_MAX_ACTIVE} meja terbuka sekaligus. Batalkan satu dulu, atau coba lagi besok.`);
     }
-    let session: any = null;
-    for (let attempt = 0; attempt < 5 && !session; attempt++) {
+    // One atomic statement: session + host seat together, so a failed
+    // booking insert can never leave an orphan session eating the limit.
+    const q = input.questionnaire;
+    let created: any = null;
+    for (let attempt = 0; attempt < 5 && !created; attempt++) {
       try {
-        [session] = await rows(sql`INSERT INTO t6_sessions
-          (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, table_size, status, note, created_by, host_user_id, invite_code, join_mode)
-          VALUES (${companyId}, ${input.title}, ${input.sessionDate}, ${input.startTime}, 0, false, 1, ${input.tableSize},
-            'open', ${input.note || null}, ${userId}, ${userId}, ${newInviteCode()}, ${input.joinMode})
-          RETURNING *`);
+        [created] = await rows(sql`WITH s AS (
+            INSERT INTO t6_sessions
+              (company_id, title, session_date, start_time, price, first_drink_included, capacity_tables, table_size, status, note, created_by, host_user_id, invite_code, join_mode)
+            VALUES (${companyId}, ${input.title}, ${input.sessionDate}, ${input.startTime}, 0, false, 1, ${input.tableSize},
+              'open', ${input.note || null}, ${userId}, ${userId}, ${newInviteCode()}, ${input.joinMode})
+            RETURNING *
+          ), b AS (
+            INSERT INTO t6_bookings
+              (company_id, session_id, user_id, member_name, phone, source, age_range, gender, language, vibe, drink, group_pref, age_confirmed, status, table_no, price_paid, payment_state, is_host)
+            SELECT ${companyId}, s.id, ${userId}, ${me.name}, ${me.phone || null}, 'app',
+              ${q.ageRange}, ${q.gender}, ${q.language}, ${q.vibe}, ${q.drink}, ${q.groupPref}, true, 'matched', 1, 0, 'free', true
+            FROM s RETURNING *
+          )
+          SELECT (SELECT row_to_json(s) FROM s) AS session, (SELECT row_to_json(b) FROM b) AS booking`);
       } catch (e: any) { if (!String(e?.message || e).includes("t6_sessions_invite")) throw e; }
     }
-    if (!session) return bad(res, req, 500, "Could not create your table — please try again.", "无法创建你的桌——请重试。", "Tidak bisa membuat mejamu — coba lagi.");
-    const q = input.questionnaire;
-    const [hostBooking] = await rows(sql`INSERT INTO t6_bookings
-      (company_id, session_id, user_id, member_name, phone, source, age_range, gender, language, vibe, drink, group_pref, age_confirmed, status, table_no, price_paid, payment_state, is_host)
-      VALUES (${companyId}, ${session.id}, ${userId}, ${me.name}, ${me.phone || null}, 'app',
-        ${q.ageRange}, ${q.gender}, ${q.language}, ${q.vibe}, ${q.drink}, ${q.groupPref}, true, 'matched', 1, 0, 'free', true)
-      RETURNING *`);
+    if (!created?.session) return bad(res, req, 500, "Could not create your table — please try again.", "无法创建你的桌——请重试。", "Tidak bisa membuat mejamu — coba lagi.");
+    const session = created.session;
+    const hostBooking = created.booking;
     deps.notifyStaff((lang) => ({
       title: pick(lang, { en: "🍻 Member hosted a Buddy Table", zh: "🍻 会员开了一桌拼桌", id: "🍻 Anggota membuat Meja Teman" }),
       body: pick(lang, { en: "{name} hosts a table of {size} on {date} {time} (code {code}).", zh: "{name} 在 {date} {time} 开了一桌{size}人桌（邀请码 {code}）。", id: "{name} membuat meja isi {size} pada {date} {time} (kode {code})." },
@@ -339,7 +366,10 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     }), "/table-six").catch((e) => console.error("[table-six] staff notify", e));
     res.json({ session: sessionView(session, 1, { includeCode: true }), booking: bookingView(hostBooking),
       message: tr(req, { en: "Your table is created — share your invite code!", zh: "你的桌已创建——分享邀请码吧！", id: "Mejamu sudah dibuat — bagikan kode undanganmu!" }) });
-  }));
+  } catch (e: any) {
+    console.error("[table-six] host create failed", e?.message || e);
+    return bad(res, req, 500, `Could not create your table: ${String(e?.message || e).slice(0, 160)}`, "无法创建你的桌，请重试。", "Tidak bisa membuat mejamu — coba lagi.");
+  } }));
 
   // Look up a hosted table by invite code (share link / typed code).
   app.get("/api/reborn/table-six/invite/:code", requireAuth, withSchema(async (req, res) => {
