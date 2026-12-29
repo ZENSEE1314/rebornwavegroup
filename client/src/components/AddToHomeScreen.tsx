@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Share, SquarePlus } from "lucide-react";
 import { phoneKind } from "@shared/homeScreen";
 import { useTranslation } from "@/lib/i18n";
-import { isStandalone } from "@/lib/push";
 
 // Android Chrome offers its own install box, once and early: keep it for the button.
 interface InstallPrompt extends Event { prompt: () => Promise<unknown> }
@@ -21,14 +20,13 @@ export function AddToHomeScreen() {
   const [isOpen, setIsOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const kind = phoneKind(navigator.userAgent, navigator.maxTouchPoints);
-  const [installed, setInstalled] = useState(false);
-  if (installed || isStandalone() || (window as any).ReactNativeWebView) return null;
+  // Always show (Zen): even if already installed/standalone, tap shows instructions.
 
   const handleClick = async () => {
     if (!savedPrompt) return setIsOpen((open) => !open);
     const prompt = savedPrompt;
     savedPrompt = null; // the browser allows each box to be shown only once
-    await prompt.prompt(); setInstalled(true);
+    await prompt.prompt();
   };
   const loginAddress = `${window.location.origin}/login`; // the bare address would open the homepage tour
   // Without clipboard access the address stays on screen to be copied by hand.
@@ -37,7 +35,7 @@ export function AddToHomeScreen() {
   return (
     <div className="mb-5">
       <button type="button" onClick={handleClick} aria-expanded={isOpen} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-100">
-        <SquarePlus className="h-4 w-4" /> {t("ac.home.add")}
+        <SquarePlus className="h-4 w-4" /> Download App · {t("ac.home.add")}
       </button>
       {isOpen && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/50 p-4 text-sm text-white/85">
