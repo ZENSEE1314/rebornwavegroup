@@ -264,6 +264,12 @@ export function approveJoinDecision(opts: {
 export const canCancelHostedTable = (actorUserId: string, hostUserId: string | null, isStaff: boolean): boolean =>
   isStaff || (!!hostUserId && actorUserId === hostUserId);
 
+// Admin/staff see a Close button on every Buddy Table card on the guest page
+// (Zen 2026-12-29: admin could not close the 2 tables from there). Guests
+// never see it; the server route is staff-gated too.
+export const canCloseBuddyTable = (role: string | null | undefined): boolean =>
+  role === "admin" || role === "staff";
+
 // ── Matching ────────────────────────────────────────────────────────────────
 // Hard rules: a table holding anyone who asked for all-women is all women;
 // blocked pairs (report/block) never share a table. Everything else is a
@@ -447,6 +453,8 @@ export const T6_LABELS = {
   members: { en: "At your table", zh: "同桌成员", id: "Di mejamu" },
   youHost: { en: "You host this table", zh: "你是这桌的桌主", id: "Kamu tuan rumah meja ini" },
   cancelTable: { en: "Cancel my table", zh: "取消我的桌", id: "Batalkan mejaku" },
+  closeTableAdmin: { en: "Admin: close this table", zh: "管理员：关闭这桌", id: "Admin: tutup meja ini" },
+  closeTableConfirm: { en: "Close this table? Everyone seated or waiting will be told, and paid seats go to refund-pending.", zh: "关闭这桌？已入座和等待的客人都会收到通知，已付款的座位会进入待退款。", id: "Tutup meja ini? Semua yang duduk atau menunggu akan diberi tahu, dan kursi berbayar masuk refund-pending." },
   pendingSeat: { en: "Request sent — waiting for the host to approve you.", zh: "申请已发送——等待桌主批准。", id: "Permintaan terkirim — menunggu tuan rumah menyetujui." },
   hostGender: { en: "Your gender", zh: "你的性别", id: "Jenis kelaminmu" },
   joinGender: { en: "Who can join (gender)", zh: "谁可以加入（性别）", id: "Siapa yang bisa gabung (jenis kelamin)" },

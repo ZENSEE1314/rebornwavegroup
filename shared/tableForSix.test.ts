@@ -195,7 +195,7 @@ test("should keep an all-women table of 2 all women, and never seat a blocked pa
 
 // ── Member-hosted tables (Zen 2026-12-28: user can create also) ─────────────
 import {
-  approveJoinDecision, canCancelHostedTable, cleanInviteCode, hostCreateAllowed,
+  approveJoinDecision, canCancelHostedTable, canCloseBuddyTable, cleanInviteCode, hostCreateAllowed,
   isWithinVenueHours, validateHostSession, T6_HOST_MAX_ACTIVE, T6_HOST_MAX_PER_DAY,
 } from "./tableForSix";
 
@@ -308,4 +308,13 @@ test("should accept Zen's live form: Tuesday kaki, tonight 20:00, size 4, anyone
   }, { date: "2026-12-29", time: "19:23" });
   assert.ok(r.ok);
   if (r.ok) { assert.equal(r.input.title, "Tuesday kaki"); assert.equal(r.input.joinMode, "open"); }
+});
+
+test("should show the admin close button only to admin/staff, never guests", () => {
+  assert.equal(canCloseBuddyTable("admin"), true);
+  assert.equal(canCloseBuddyTable("staff"), true);
+  assert.equal(canCloseBuddyTable("member"), false);
+  assert.equal(canCloseBuddyTable(""), false);
+  assert.equal(canCloseBuddyTable(null), false);
+  assert.equal(canCloseBuddyTable(undefined), false);
 });
