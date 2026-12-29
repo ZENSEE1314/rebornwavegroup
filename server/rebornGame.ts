@@ -66,6 +66,7 @@ import { toUnits, unitsOfPack, enteredFromUnits, boxSuffix, parseBoxSuffix } fro
 import { toBoxGender } from "../shared/singerGender";
 import { SONG_LANGS } from "../shared/songFilter";
 import { isSameSong } from "../shared/sameSong";
+import { cleanSongQueueOrder, orderSongQueue } from "../shared/songQueueOrder";
 import { runningExpenses } from "../shared/runningExpenses";
 import { itemProfitReport, kindOf, wastageReport, type MenuKind, type SoldLine, type WasteLine } from "@shared/itemProfit";
 import { hardLiquorReport } from "@shared/hardLiquor";
@@ -197,8 +198,9 @@ const SETTINGS_DEFAULTS: Record<string, string> = {
   spinAssumedBill: "500000", // representative bill used to estimate a %-voucher's pool cost
   mainAdminPassword: "",    // required to run the "reset numbers" action (set by the main admin)
   songRequestModeEnabled: "true",
-  songQueueMode: "user",    // song turns go per member ("user") or per checked-in table ("table")
-  songsPerTurn: "1",        // songs each member/table sings per turn (1–3)
+  songQueueOrder: "fifo",   // "fifo" = first pick plays first (default); "roundrobin" = each table sings songsPerTurn, then the next table, cycling back
+  songQueueMode: "user",    // round-robin turns go per member ("user") or per checked-in table ("table")
+  songsPerTurn: "2",        // round-robin: songs each member/table sings per turn (1–3, Zen: 2 per table)
   songLookahead: "30",      // songs kept loaded on the karaoke system: 30 = every waiting song (2-6 = that many, 0 / 1 = off: one song at a time)
   timezone: "Asia/Jakarta", // club country timezone — booking slots, "today" and WhatsApp reminders use this
   bottleExpiryDays: "90",   // days a kept bottle stays valid before it expires
@@ -272,6 +274,7 @@ async function getSettings() {
     spinAssumedBill: Math.max(0, Number(map.spinAssumedBill) || 500000),
     mainAdminPassword: map.mainAdminPassword || "",
     songRequestModeEnabled: map.songRequestModeEnabled !== "false",
+    songQueueOrder: cleanSongQueueOrder(map.songQueueOrder),
     songQueueMode: map.songQueueMode === "table" ? "table" : "user",
     songsPerTurn: Math.min(3, Math.max(1, Math.floor(Number(map.songsPerTurn) || 1))),
     songLookahead: Math.min(MAX_SONG_LOOKAHEAD, Math.max(0, Math.floor(Number(map.songLookahead) || 0))),
@@ -1323,10 +1326,14 @@ export async function queueSongOnce(values: typeof songRequests.$inferInsert) {
   });
 }
 
-// Strict FIFO song queue (Zen, 2026-12-28): songs play in the order they were
-// picked — app, WhatsApp and box screen alike. No table/member rounds and no
-// source priority: a new pick never jumps songs other people queued earlier.
-// Only an explicit staff "Play next" (bumped_at) moves a song up.
+// Song queue order is an admin setting (Admin › Settings › Song options):
+//  - "fifo" (default, Zen 2026-12-28): strict first-pick-first-play across
+//    app/WhatsApp/box — a new pick never jumps or cuts other people's songs.
+//  - "roundrobin" (Zen 2026-12-29): each table sings `songsPerTurn` songs
+//    (2), then the next table sings theirs; when all tables had a turn it
+//    cycles back for the next 2. A picks 3, B picks 3 -> A A B B A B.
+// Only an explicit staff "Play next" (bumped_at) moves a song up, both modes.
+// Ordering itself is pure + tested in shared/songQueueOrder.ts.
 async function fairSongQueue(cid: number | null) {
   const session = await ensureVenueSession();
   const since = venueDayStart(session.day);
@@ -1335,19 +1342,25 @@ async function fairSongQueue(cid: number | null) {
   const pending = await db.select().from(songRequests).where(where).orderBy(songRequests.createdAt, songRequests.id).limit(300);
   type Q = typeof pending[number] & { position: number; round: number; table: string | null; group: string };
   if (!pending.length) return [] as Q[];
+  const settings = await getSettings();
+  const byTable = settings.songQueueMode === "table";
   const ids = Array.from(new Set(pending.map((r) => r.userId)));
   // Where each requester is sitting right now (falls back to the table saved on the request).
   const seats = await db.select({ userId: venueCheckins.userId, table: venueCheckins.tableLabel }).from(venueCheckins)
     .where(and(inArray(venueCheckins.userId, ids), eq(venueCheckins.venueDay, session.day), eq(venueCheckins.sessionCode, session.code), sql`${venueCheckins.checkedOutAt} IS NULL`));
   const seatOf = new Map(seats.map((x) => [x.userId, x.table || null]));
   const tableOf = (r: { userId: string; tableLabel: string | null }) => seatOf.get(r.userId) || r.tableLabel || null;
-  const bumped = pending.filter((r) => r.bumpedAt)
-    .sort((a, b) => new Date(b.bumpedAt!).getTime() - new Date(a.bumpedAt!).getTime());
-  const rest = pending.filter((r) => !r.bumpedAt); // already oldest first: strict FIFO
-  return [...bumped, ...rest].map((r, i) => {
-    const table = tableOf(r);
-    return { ...r, table, group: table ? `t:${table}` : `u:${r.userId}`, round: 0, position: i + 1 };
-  }) as Q[];
+  const groupOf = (userId: string, table: string | null) => (byTable && table ? `t:${table}` : `u:${userId}`);
+  // Round-robin only: songs already sung / on now / skipped tonight use up that table's turn.
+  const sung = new Map<string, number>();
+  if (settings.songQueueOrder === "roundrobin") {
+    const doneWhere = and(inArray(songRequests.status, ["confirmed", "playing", "skipped"]), sql`${songRequests.confirmedAt} >= ${since}`, ...(cid == null ? [] : [eq(songRequests.companyId, cid)]));
+    const done = await db.select({ userId: songRequests.userId, table: songRequests.tableLabel }).from(songRequests).where(doneWhere).limit(2000);
+    for (const d of done) { const g = groupOf(d.userId, d.table); sung.set(g, (sung.get(g) || 0) + 1); }
+  }
+  const rows = pending.map((r) => { const table = tableOf(r); return { ...r, table, group: groupOf(r.userId, table) }; });
+  return orderSongQueue(rows, { order: settings.songQueueOrder, perTurn: settings.songsPerTurn, sung })
+    .map((r, i) => ({ ...r, position: i + 1 })) as Q[];
 }
 
 // ── Song queue: now playing + advance (no staff approval) ───────────────────
@@ -1434,9 +1447,9 @@ async function songQueueBoard(cid: number | null, viewerId?: string | null) {
   const view = (r: any) => ({ id: r.id, title: r.title, vocal: r.vocal || "karaoke", repeat: r.repeatCount || 0, boxQueries: boxQueries(r.title), artist: r.artist || "", performanceMode: r.performanceMode, table: r.table || r.tableLabel || null, name: nameOf.get(r.userId) || "", mine: !!viewerId && r.userId === viewerId, karaokeCode: r.songId ? codes.get(r.songId) || null : null });
   const s = await getSettings();
   return {
-    mode: s.songQueueMode, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused, tablesOn: switches.tablesOn, systemOn: switches.systemOn, waiting: fairQueue.length,
+    mode: s.songQueueMode, orderMode: s.songQueueOrder, perTurn: s.songsPerTurn, lookahead: s.songLookahead, paused, tablesOn: switches.tablesOn, systemOn: switches.systemOn, waiting: fairQueue.length,
     nowPlaying: now ? { ...view(now), startedAt: now.confirmedAt } : null,
-    queue: queue.map((r) => ({ ...view(r), position: r.position, round: r.round + 1, playNext: !!r.bumpedAt })),
+    queue: queue.map((r) => ({ ...view(r), position: r.position, round: r.round + 1, group: r.group, playNext: !!r.bumpedAt })),
   };
 }
 
@@ -4056,7 +4069,7 @@ export function registerRebornRoutes(app: Express) {
     res.json({ ...(await songSwitches()), message: tr(req, { en: "Saved", zh: "已保存", id: "Tersimpan" }) });
   }));
   app.post("/api/reborn/admin/settings", requireAdmin(async (req, res) => {
-    const allowed = ["referralOn", "referralPercent", "referralHoldHours", "appDiscountOn", "appDiscountPercent", "receiptQrKind", "receiptQrLink", "receiptQrCaption", "wifiName", "wifiPassword", "wifiSecurity", "appOrdersAutoAccept", "petName", "petImageUrl", "petEggImageUrl", "giftFeePercent", "kgoldPerRp", "minBuyKgold", "minCashoutRp", "taxPercent", "serviceFeePercent", "clubName", "receiptLogoUrl", "receiptFooter", "posAutoPrint", "bookingImageUrl", "bookingNote", "bookingTables", "bookingAreas", "googleReviewUrl", "businessAddress", "businessMapUrl", "houseReferralUserId", "spinPoolPercent", "spinPoolMin", "spinTokenCost", "spinAssumedBill", "mainAdminPassword", "songRequestModeEnabled", "songQueueMode", "songsPerTurn", "songLookahead", "timezone", "bottleExpiryDays", "payrollDay", "payrollStartDay", "overtimeHourlyRate", "allowNegativeStock", "bookingTableDayLock", "bookingAskHours", "bookingAskSpecial", "bookingLastTime", "appAndroidUrl", "appIosUrl", "giftLevelSenderBase", "giftLevelSenderGrowth", "giftLevelSenderList", "giftLevelReceiverBase", "giftLevelReceiverGrowth", "giftLevelReceiverList"];
+    const allowed = ["referralOn", "referralPercent", "referralHoldHours", "appDiscountOn", "appDiscountPercent", "receiptQrKind", "receiptQrLink", "receiptQrCaption", "wifiName", "wifiPassword", "wifiSecurity", "appOrdersAutoAccept", "petName", "petImageUrl", "petEggImageUrl", "giftFeePercent", "kgoldPerRp", "minBuyKgold", "minCashoutRp", "taxPercent", "serviceFeePercent", "clubName", "receiptLogoUrl", "receiptFooter", "posAutoPrint", "bookingImageUrl", "bookingNote", "bookingTables", "bookingAreas", "googleReviewUrl", "businessAddress", "businessMapUrl", "houseReferralUserId", "spinPoolPercent", "spinPoolMin", "spinTokenCost", "spinAssumedBill", "mainAdminPassword", "songRequestModeEnabled", "songQueueOrder", "songQueueMode", "songsPerTurn", "songLookahead", "timezone", "bottleExpiryDays", "payrollDay", "payrollStartDay", "overtimeHourlyRate", "allowNegativeStock", "bookingTableDayLock", "bookingAskHours", "bookingAskSpecial", "bookingLastTime", "appAndroidUrl", "appIosUrl", "giftLevelSenderBase", "giftLevelSenderGrowth", "giftLevelSenderList", "giftLevelReceiverBase", "giftLevelReceiverGrowth", "giftLevelReceiverList"];
     for (const k of allowed) {
       if (req.body?.[k] !== undefined) {
         let v = String(req.body[k]);
@@ -4065,6 +4078,9 @@ export function registerRebornRoutes(app: Express) {
           if (v.length < MIN_MAIN_ADMIN_PASSWORD_LENGTH) return res.status(400).json({ message: tr(req, { en: "The main-admin password needs at least 8 characters.", zh: "主管理员密码至少需要 8 个字符。", id: "Kata sandi admin utama minimal 8 karakter." }) });
           v = await hashSecret(v);
         }
+        if (k === "songQueueOrder") v = cleanSongQueueOrder(req.body[k]);
+        if (k === "songQueueMode") v = req.body[k] === "table" ? "table" : "user";
+        if (k === "songsPerTurn") v = String(Math.min(3, Math.max(1, Math.floor(Number(req.body[k]) || 2))));
         if (k === "spinPoolMin") v = String(Math.max(1000000, Number(req.body[k]) || 1000000)); // floor 1,000,000
         if (k === "spinPoolPercent") v = String(Math.max(0, Math.min(100, Number(req.body[k]) || 0)));
         await db.insert(appSettings).values({ key: k, value: v, updatedAt: new Date() })
