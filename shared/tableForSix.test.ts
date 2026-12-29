@@ -13,14 +13,28 @@ const guest = (over: Partial<T6Candidate> = {}): T6Candidate => ({
 });
 const guests = (n: number, over: Partial<T6Candidate> = {}) => Array.from({ length: n }, () => guest(over));
 
-test("should refuse a questionnaire without the 18+ confirm", () => {
-  assert.equal(cleanQuestionnaire({ ageRange: "25-34" }), null);
-  assert.ok(cleanQuestionnaire({ ageConfirmed: true }));
+test("should book with no questionnaire and no 18+ gate", () => {
+  assert.deepEqual(cleanQuestionnaire({}), cleanQuestionnaire({ ageConfirmed: false }));
+  assert.deepEqual(cleanQuestionnaire(), cleanQuestionnaire({ ageConfirmed: true }));
 });
 
-test("should only keep all-women preference for women", () => {
-  assert.equal(cleanQuestionnaire({ ageConfirmed: true, gender: "male", groupPref: "all_women" })?.groupPref, "mixed");
-  assert.equal(cleanQuestionnaire({ ageConfirmed: true, gender: "female", groupPref: "all_women" })?.groupPref, "all_women");
+test("should use server defaults and ignore any legacy questionnaire fields", () => {
+  // Zen 2026-12-29 removed the questionnaire: age/gender/language/vibe/drink
+  // are no longer collected, even if an old client still sends them.
+  assert.deepEqual(
+    cleanQuestionnaire({ ageRange: "45+", gender: "female", language: "zh", vibe: "party", drink: "soju", groupPref: "all_women" }),
+    { ageRange: "25-34", gender: "other", language: "en", vibe: "chill", drink: "beer", groupPref: "mixed" },
+  );
+});
+
+test("should still match a table from server-default bookings, earliest first", () => {
+  const pool = Array.from({ length: 5 }, (_, i) => ({
+    ...cleanQuestionnaire(), id: 1000 + i, userId: `d${i}`, seq: i,
+  }));
+  const { tables, waiting } = matchTables(pool, { capacityTables: 1, tableSize: 4 });
+  assert.equal(tables.length, 1);
+  assert.deepEqual(tables[0].members.map((m) => m.id), [1000, 1001, 1002, 1003]);
+  assert.deepEqual(waiting.map((m) => m.id), [1004]);
 });
 
 test("should default a new session price to 0 (no invented price)", () => {
@@ -187,7 +201,7 @@ import {
 
 const NOW = { date: "2026-12-28", time: "21:27" }; // Monday night, WIB
 const hostForm = (over: Record<string, unknown> = {}) => ({
-  sessionDate: "2026-12-29", startTime: "20:00", tableSize: 4, ageConfirmed: true, ...over,
+  sessionDate: "2026-12-29", startTime: "20:00", tableSize: 4, ...over,
 });
 
 test("should accept a member-hosted table and ignore any member-set price", () => {
@@ -203,9 +217,24 @@ test("should accept a member-hosted table and ignore any member-set price", () =
   assert.ok(dflt.ok && dflt.input.joinMode === "approve"); // host approves by default
 });
 
-test("should refuse a hosted table without the 18+ confirm", () => {
-  assert.deepEqual(validateHostSession(hostForm({ ageConfirmed: false }), NOW), { ok: false, error: "age" });
-  assert.deepEqual(validateHostSession(hostForm({ ageConfirmed: undefined }), NOW), { ok: false, error: "age" });
+test("should create a hosted table with no 18+ confirm", () => {
+  assert.ok(validateHostSession(hostForm(), NOW).ok);
+  assert.ok(validateHostSession(hostForm({ ageConfirmed: false }), NOW).ok);
+});
+
+test("should keep host preferences and default the rest", () => {
+  const r = validateHostSession(hostForm({
+    hostGender: "female", joinGender: "female", billMode: "host_pays", ageGroup: "25-34", drinkPref: "soju",
+  }), NOW);
+  assert.ok(r.ok);
+  if (r.ok) assert.deepEqual(r.input.prefs, {
+    hostGender: "female", joinGender: "female", billMode: "host_pays", ageGroup: "25-34", drinkPref: "soju",
+  });
+  const d = validateHostSession(hostForm({ hostGender: "x", joinGender: "x", billMode: "x", ageGroup: "x", drinkPref: "x" }), NOW);
+  assert.ok(d.ok);
+  if (d.ok) assert.deepEqual(d.input.prefs, {
+    hostGender: "other", joinGender: "any", billMode: "share", ageGroup: "any", drinkPref: "any",
+  });
 });
 
 test("should only allow hosted table sizes 2, 4 or 6", () => {
@@ -272,11 +301,10 @@ test("should let the host or staff cancel a hosted table, nobody else", () => {
 
 test("should accept Zen's live form: Tuesday kaki, tonight 20:00, size 4, anyone can join", () => {
   // Zen 2026-12-29 19:23 WIB screenshot: title Tuesday kaki, 12/29/2026,
-  // 08:00 PM, table size 4, Anyone can join, 18+ confirmed.
+  // 08:00 PM, table size 4, Anyone can join.
   const r = validateHostSession({
     title: "Tuesday kaki", sessionDate: "2026-12-29", startTime: "20:00",
-    tableSize: 4, joinMode: "open", note: "", ageConfirmed: true,
-    ageRange: "25-34", gender: "female", language: "en", vibe: "chill", drink: "beer", groupPref: "mixed",
+    tableSize: 4, joinMode: "open", note: "",
   }, { date: "2026-12-29", time: "19:23" });
   assert.ok(r.ok);
   if (r.ok) { assert.equal(r.input.title, "Tuesday kaki"); assert.equal(r.input.joinMode, "open"); }

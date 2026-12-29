@@ -1,7 +1,9 @@
 // Buddy Table 拼桌 (AI drinking-buddy table): strangers matched into one table
 // of 2, 4 or 6 (admin picks per session, default 4; a logged-in member can
 // also host their own table and approve joiners) at Reborn Wave House
-// (Level 1 KTV lounge) from a short questionnaire. Route stays /table-six.
+// (Level 1 KTV lounge). No questionnaire (Zen 2026-12-29: "Remove this"):
+// guests book/join directly, server fills booking defaults. Hosts set
+// table preferences (gender/bill/age/drink) at create. Route stays /table-six.
 // Pure logic only — the server (server/tableForSix.ts) and the page
 // (client/src/pages/reborn-table-six.tsx) share this file, and the matching
 // rules are unit-tested in shared/tableForSix.test.ts.
@@ -54,21 +56,59 @@ export interface T6Candidate extends T6Questionnaire {
   seq: number;
 }
 
-const oneOf = <T extends string>(list: readonly T[], raw: unknown, fallback: T): T =>
-  list.includes(raw as T) ? (raw as T) : fallback;
+/**
+ * Server-side booking defaults. The questionnaire UI was removed (Zen
+ * 2026-12-29), but t6_bookings columns are NOT NULL and matching reads these
+ * fields, so every new booking carries the same neutral defaults. Matching
+ * then seats earliest bookers first (blocked pairs still never share a table;
+ * legacy all-women rows still only accept women).
+ */
+export const T6_BOOKING_DEFAULTS: T6Questionnaire = {
+  ageRange: "25-34", gender: "other", language: "en",
+  vibe: "chill", drink: "beer", groupPref: "mixed",
+};
 
-/** Clean a questionnaire from the app / POS. Returns null when the 18+ confirm is missing. */
-export function cleanQuestionnaire(raw: unknown): T6Questionnaire | null {
+/**
+ * No questionnaire and no 18+ gate (Zen 2026-12-29): booking/joining needs
+ * nothing extra. Returns the server defaults; any legacy questionnaire or
+ * ageConfirmed fields a client still sends are ignored.
+ */
+export function cleanQuestionnaire(_raw?: unknown): T6Questionnaire {
+  return { ...T6_BOOKING_DEFAULTS };
+}
+
+// ── Host-set table preferences (create form only) ───────────────────────────
+// Zen 2026-12-29: host sets gender / who can join, share bill or host pays,
+// age group and drink preference. Shown on the table card + invite so joiners
+// see them before joining; the host still approves joiners (open join = trust).
+export const T6_JOIN_GENDERS = ["any", "female", "male"] as const;
+export type T6JoinGender = (typeof T6_JOIN_GENDERS)[number];
+export const T6_BILL_MODES = ["share", "host_pays"] as const;
+export type T6BillMode = (typeof T6_BILL_MODES)[number];
+export const T6_AGE_GROUPS = ["any", ...T6_AGE_RANGES] as const;
+export type T6AgeGroup = (typeof T6_AGE_GROUPS)[number];
+export const T6_DRINK_PREFS = ["any", ...T6_DRINKS] as const;
+export type T6DrinkPref = (typeof T6_DRINK_PREFS)[number];
+export interface T6HostPrefs {
+  hostGender: T6Gender;
+  joinGender: T6JoinGender;
+  billMode: T6BillMode;
+  ageGroup: T6AgeGroup;
+  drinkPref: T6DrinkPref;
+}
+export const T6_HOST_PREF_DEFAULTS: T6HostPrefs = {
+  hostGender: "other", joinGender: "any", billMode: "share", ageGroup: "any", drinkPref: "any",
+};
+const pick = <T extends string>(list: readonly T[], raw: unknown, fallback: T): T =>
+  list.includes(raw as T) ? (raw as T) : fallback;
+export function cleanHostPrefs(raw: unknown): T6HostPrefs {
   const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
-  if (input.ageConfirmed !== true) return null;
   return {
-    ageRange: oneOf(T6_AGE_RANGES, input.ageRange, "25-34"),
-    gender: oneOf(T6_GENDERS, input.gender, "other"),
-    language: oneOf(T6_LANGUAGES, input.language, "en"),
-    vibe: oneOf(T6_VIBES, input.vibe, "chill"),
-    drink: oneOf(T6_DRINKS, input.drink, "beer"),
-    // An all-women table only works for women; anyone else is matched mixed.
-    groupPref: input.groupPref === "all_women" && input.gender === "female" ? "all_women" : "mixed",
+    hostGender: pick(T6_GENDERS, input.hostGender, T6_HOST_PREF_DEFAULTS.hostGender),
+    joinGender: pick(T6_JOIN_GENDERS, input.joinGender, "any"),
+    billMode: pick(T6_BILL_MODES, input.billMode, "share"),
+    ageGroup: pick(T6_AGE_GROUPS, input.ageGroup, "any"),
+    drinkPref: pick(T6_DRINK_PREFS, input.drinkPref, "any"),
   };
 }
 
@@ -120,7 +160,7 @@ export const firstNameOf = (name: unknown): string => String(name || "").trim().
 // ── Member-hosted tables ────────────────────────────────────────────────────
 // Zen 2026-12-28: "Make the buddy table can create by user also". A member
 // hosts ONE table (2/4/6), takes the first seat, and shares an invite
-// code/link. Joiners answer the same questionnaire; the host approves or
+// code/link. Joiners see the host preferences; the host approves or
 // rejects them (or picks open join). Hosted tables are free / pay at the
 // counter — the host never sets a price, so nobody can sell seats.
 export const T6_HOST_MAX_ACTIVE = 3; // open hosted tables per member
@@ -166,8 +206,9 @@ export interface T6HostSessionInput {
   joinMode: T6JoinMode;
   note: string;
   questionnaire: T6Questionnaire;
+  prefs: T6HostPrefs;
 }
-export type T6HostError = "date" | "time" | "size" | "age" | "past" | "hours" | "too_far";
+export type T6HostError = "date" | "time" | "size" | "past" | "hours" | "too_far";
 
 /**
  * Clean + validate a member's create-my-table form. `nowWib` is the current
@@ -180,7 +221,6 @@ export function validateHostSession(
 ): { ok: true; input: T6HostSessionInput } | { ok: false; error: T6HostError } {
   const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const questionnaire = cleanQuestionnaire(input);
-  if (!questionnaire) return { ok: false, error: "age" };
   const sessionDate = String(input.sessionDate || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) || Number.isNaN(Date.parse(`${sessionDate}T00:00:00Z`))) {
     return { ok: false, error: "date" };
@@ -204,6 +244,7 @@ export function validateHostSession(
       joinMode: cleanJoinMode(input.joinMode),
       note: String(input.note || "").trim().slice(0, 300),
       questionnaire,
+      prefs: cleanHostPrefs(input),
     },
   };
 }
@@ -407,6 +448,17 @@ export const T6_LABELS = {
   youHost: { en: "You host this table", zh: "你是这桌的桌主", id: "Kamu tuan rumah meja ini" },
   cancelTable: { en: "Cancel my table", zh: "取消我的桌", id: "Batalkan mejaku" },
   pendingSeat: { en: "Request sent — waiting for the host to approve you.", zh: "申请已发送——等待桌主批准。", id: "Permintaan terkirim — menunggu tuan rumah menyetujui." },
+  hostGender: { en: "Your gender", zh: "你的性别", id: "Jenis kelaminmu" },
+  joinGender: { en: "Who can join (gender)", zh: "谁可以加入（性别）", id: "Siapa yang bisa gabung (jenis kelamin)" },
+  anyone: { en: "Anyone", zh: "任何人", id: "Siapa saja" },
+  femaleOnly: { en: "Female only", zh: "只限女生", id: "Khusus perempuan" },
+  maleOnly: { en: "Male only", zh: "只限男生", id: "Khusus laki-laki" },
+  billMode: { en: "The bill", zh: "账单", id: "Tagihan" },
+  shareBill: { en: "Share the bill", zh: "AA 分账", id: "Patungan" },
+  hostPays: { en: "Host pays", zh: "桌主请客", id: "Tuan rumah yang bayar" },
+  ageGroup: { en: "Age group", zh: "年龄段", id: "Kelompok usia" },
+  anyAge: { en: "Any age", zh: "不限年龄", id: "Usia bebas" },
+  anyDrink: { en: "Any drink", zh: "不限酒类", id: "Minuman bebas" },
   venueHoursNote: { en: "Level 1 hours: Sun–Thu 5pm–2am, Fri–Sat 5pm–3am.", zh: "一楼营业时间：周日至周四 17:00–02:00，周五周六 17:00–03:00。", id: "Jam Lantai 1: Min–Kam 17.00–02.00, Jum–Sab 17.00–03.00." },
 } as const;
 export type T6LabelKey = keyof typeof T6_LABELS;
