@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import {
   approveJoinDecision, canCancelHostedTable, cleanInviteCode, cleanQuestionnaire, cleanSessionInput,
   cleanTableSize, firstNameOf, hostCreateAllowed, isRevealDay, isWeekdayFocus,
-  matchTables, pairKey, sessionCapacity, topicCardsFor, validateHostSession,
+  matchTables, pairKey, sessionCapacity, topicCardsFor, validateBuddyEdit, validateHostSession,
   T6_HOST_MAX_ACTIVE, T6_TABLE_SIZE, T6_WHATSAPP,
   type T6Candidate,
 } from "@shared/tableForSix";
@@ -455,6 +455,61 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
     notifyHostCancelled(session, seats, userId);
     res.json({ ok: true, cancelled: true, message: tr(req, { en: "Your table is cancelled — joiners were told.", zh: "你的桌已取消——已通知加入者。", id: "Mejamu dibatalkan — yang gabung sudah diberi tahu." }) });
   }));
+
+
+  // Host or admin/staff edits a table (Zen 2026-12-29): title, date, time,
+  // size, who can join, gender, age group, drink, share/host-pay, note.
+  // Capacity guard: size cannot shrink below people already seated.
+  // Everyone seated/waiting (except the editor) is notified of the change.
+  const editSession = (staff: boolean): Handler => async (req, res) => {
+    const companyId = await deps.companyId(req);
+    const userId = getUserId(req)!;
+    const session = await one(sql`SELECT * FROM t6_sessions WHERE id = ${Number(req.params.id)} AND company_id = ${companyId}`);
+    if (!session || session.status !== "open") return bad(res, req, 404, "This table is not open.", "这桌未开放。", "Meja ini tidak dibuka.");
+    if (!staff && session.host_user_id !== userId) return bad(res, req, 403, "Only the host or admin can edit this table.", "只有桌主或管理员可以编辑这桌。", "Hanya tuan rumah atau admin yang bisa mengedit meja ini.");
+    const [{ n: booked }] = await rows(sql`SELECT count(*)::int AS n FROM t6_bookings WHERE session_id = ${session.id} AND ${ACTIVE}`);
+    const checked = validateBuddyEdit(req.body, nowWib(), {
+      sessionDate: session.session_date, startTime: session.start_time,
+      capacityTables: session.host_user_id ? 1 : session.capacity_tables, booked,
+    });
+    if (!checked.ok) {
+      if (checked.error === "capacity") return bad(res, req, 409,
+        `${booked} people are already seated — the table cannot be smaller than that.`,
+        `已有 ${booked} 人入座——桌子不能比这更小。`,
+        `${booked} orang sudah duduk — meja tidak bisa lebih kecil dari itu.`);
+      const msg = {
+        date: ["Pick a valid date.", "请选择有效日期。", "Pilih tanggal yang valid."],
+        time: ["Pick a valid start time.", "请选择有效的开始时间。", "Pilih jam mulai yang valid."],
+        size: ["Table size must be 2, 4 or 6.", "每桌人数必须是2、4或6。", "Ukuran meja harus 2, 4 atau 6."],
+        past: ["That date and time has already passed.", "这个日期和时间已经过去了。", "Tanggal dan jam itu sudah lewat."],
+        too_far: ["Pick a date within the next 60 days.", "请选择未来60天内的日期。", "Pilih tanggal dalam 60 hari ke depan."],
+        hours: ["Start time must be within Level 1 hours: Sun–Thu 5pm–2am, Fri–Sat 5pm–3am.", "开始时间必须在一楼营业时间内：周日至周四 17:00–02:00，周五周六 17:00–03:00。", "Jam mulai harus dalam jam Lantai 1: Min–Kam 17.00–02.00, Jum–Sab 17.00–03.00."],
+      }[checked.error];
+      return bad(res, req, 400, msg[0], msg[1], msg[2]);
+    }
+    const input = checked.input;
+    const [updated] = await rows(sql`UPDATE t6_sessions SET title = ${input.title}, session_date = ${input.sessionDate},
+      start_time = ${input.startTime}, table_size = ${input.tableSize}, join_mode = ${input.joinMode},
+      host_gender = ${input.prefs.hostGender}, join_gender = ${input.prefs.joinGender}, bill_mode = ${input.prefs.billMode},
+      age_group = ${input.prefs.ageGroup}, drink_pref = ${input.prefs.drinkPref}, note = ${input.note || null}, updated_at = now()
+      WHERE id = ${session.id} AND company_id = ${companyId} AND status = 'open' RETURNING *`);
+    if (!updated) return bad(res, req, 409, "This table just changed — refresh and try again.", "这桌刚刚有变化——请刷新后重试。", "Meja ini baru berubah — muat ulang dan coba lagi.");
+    const seats = await rows(sql`SELECT user_id FROM t6_bookings WHERE session_id = ${session.id}
+      AND status IN ('booked','matched','checked_in','pending') AND user_id IS NOT NULL`);
+    for (const b of seats) {
+      if (b.user_id === userId) continue;
+      deps.notifyMember(b.user_id, (lang) => ({
+        title: pick(lang, { en: "🍻 Buddy Table updated", zh: "🍻 拼桌有更新", id: "🍻 Meja Teman diperbarui" }),
+        body: pick(lang, { en: "Your table is now {title} on {date} {time}, {size} people. Check Buddy Table for details.", zh: "你的桌现在是 {date} {time} 的「{title}」，{size}人桌。详情请看拼桌页面。", id: "Mejamu sekarang {title} pada {date} {time}, {size} orang. Cek Meja Teman untuk detailnya." },
+          { title: input.title, date: input.sessionDate, time: input.startTime, size: input.tableSize }),
+      }), "/table-six").catch(() => {});
+    }
+    if (staff) await deps.log(req, { targetUserId: session.host_user_id || undefined, targetId: String(session.id), action: "edit", description: `Buddy Table edited by admin (${input.sessionDate} ${input.startTime}, size ${input.tableSize})` }).catch(() => {});
+    res.json({ session: sessionView(updated, booked, { includeCode: true }),
+      message: tr(req, { en: "Table updated — joiners were told.", zh: "已更新——已通知加入者。", id: "Meja diperbarui — yang gabung sudah diberi tahu." }) });
+  };
+  app.put("/api/reborn/table-six/host-sessions/:id", requireAuth, withSchema(editSession(false)));
+  app.put("/api/reborn/admin/table-six/sessions/:id/edit", deps.requireStaff(editSession(true)));
 
   app.post("/api/reborn/table-six/bookings/:id/cancel", requireAuth, withSchema(async (req, res) => {
     const companyId = await deps.companyId(req);

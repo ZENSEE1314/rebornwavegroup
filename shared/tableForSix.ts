@@ -270,6 +270,36 @@ export const canCancelHostedTable = (actorUserId: string, hostUserId: string | n
 export const canCloseBuddyTable = (role: string | null | undefined): boolean =>
   role === "admin" || role === "staff";
 
+// Host or admin/staff can edit a table (Zen 2026-12-29: "Set admin or host
+// can edit it"). Guests/joiners cannot.
+export const canEditBuddyTable = canCancelHostedTable;
+
+export type T6EditError = T6HostError | "capacity";
+/**
+ * Validate an edit of an existing table. Same rules as create, except:
+ * keeping the existing date/time is allowed even if it has just passed
+ * (editing the title of tonight's 20:00 table at 20:51 must work), and the
+ * new size must still fit everyone already seated (capacity guard).
+ */
+export function validateBuddyEdit(
+  raw: unknown,
+  nowWib: { date: string; time: string },
+  existing: { sessionDate: string; startTime: string; capacityTables: number; booked: number },
+): { ok: true; input: T6HostSessionInput } | { ok: false; error: T6EditError } {
+  let checked = validateHostSession(raw, nowWib);
+  if (!checked.ok && checked.error === "past") {
+    const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+    if (String(input.sessionDate || "") === existing.sessionDate && String(input.startTime || "") === existing.startTime) {
+      checked = validateHostSession(raw, { date: existing.sessionDate, time: existing.startTime });
+    }
+  }
+  if (!checked.ok) return checked;
+  if (existing.booked > sessionCapacity(existing.capacityTables, checked.input.tableSize)) {
+    return { ok: false, error: "capacity" };
+  }
+  return checked;
+}
+
 // ── Matching ────────────────────────────────────────────────────────────────
 // Hard rules: a table holding anyone who asked for all-women is all women;
 // blocked pairs (report/block) never share a table. Everything else is a
@@ -453,6 +483,8 @@ export const T6_LABELS = {
   members: { en: "At your table", zh: "同桌成员", id: "Di mejamu" },
   youHost: { en: "You host this table", zh: "你是这桌的桌主", id: "Kamu tuan rumah meja ini" },
   cancelTable: { en: "Cancel my table", zh: "取消我的桌", id: "Batalkan mejaku" },
+  editTable: { en: "Edit table", zh: "编辑这桌", id: "Edit meja" },
+  saveChanges: { en: "Save changes", zh: "保存修改", id: "Simpan perubahan" },
   closeTableAdmin: { en: "Admin: close this table", zh: "管理员：关闭这桌", id: "Admin: tutup meja ini" },
   closeTableConfirm: { en: "Close this table? Everyone seated or waiting will be told, and paid seats go to refund-pending.", zh: "关闭这桌？已入座和等待的客人都会收到通知，已付款的座位会进入待退款。", id: "Tutup meja ini? Semua yang duduk atau menunggu akan diberi tahu, dan kursi berbayar masuk refund-pending." },
   pendingSeat: { en: "Request sent — waiting for the host to approve you.", zh: "申请已发送——等待桌主批准。", id: "Permintaan terkirim — menunggu tuan rumah menyetujui." },

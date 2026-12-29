@@ -76,6 +76,63 @@ export default function RebornTableSix() {
   const closeTableAdmin = (sessionId: number) => {
     if (window.confirm(L("closeTableConfirm"))) act.mutate({ url: `/api/reborn/admin/table-six/sessions/${sessionId}`, method: "DELETE" });
   };
+  // Host or admin/staff edits a table from its card (Zen 2026-12-29).
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editMine, setEditMine] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [editForm, setEditForm] = useState<any>(null);
+  const startEdit = (s: any, mine: boolean) => {
+    setEditMine(mine); setEditError("");
+    setEditForm({ title: s.title || "", sessionDate: s.sessionDate || "", startTime: s.startTime || "20:00",
+      tableSize: s.tableSize || T6_DEFAULT_TABLE_SIZE, joinMode: s.joinMode || "approve", note: s.note || "",
+      hostGender: s.hostGender || "other", joinGender: s.joinGender || "any", billMode: s.billMode || "share",
+      ageGroup: s.ageGroup || "any", drinkPref: s.drinkPref || "any" });
+    setEditId(editId === s.id ? null : s.id);
+  };
+  const editBtn = (s: any, mine: boolean) => (mine || isStaff) ? (
+    <button disabled={act.isPending} onClick={() => startEdit(s, mine)}
+      className="rounded-xl bg-amber-400/20 border border-amber-400/50 px-4 py-2.5 text-sm font-extrabold text-amber-100 disabled:opacity-50">
+      ✏️ {L("editTable")}
+    </button>
+  ) : null;
+  const editPanel = (s: any) => editId === s.id && editForm ? (
+    <div className="space-y-3 mt-3 rounded-xl bg-black/25 border border-amber-400/30 p-3">
+      <div><label className={labelCls}>{L("tableTitle")}</label>
+        <input className={inputCls} value={editForm.title} placeholder="Buddy Table" onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} /></div>
+      <div className="grid grid-cols-2 gap-2">
+        <div><label className={labelCls}>{L("date")}</label>
+          <input type="date" className={inputCls} value={editForm.sessionDate} onChange={(e) => setEditForm({ ...editForm, sessionDate: e.target.value })} /></div>
+        <div><label className={labelCls}>{L("startTime")}</label>
+          <input type="time" className={inputCls} value={editForm.startTime} onChange={(e) => setEditForm({ ...editForm, startTime: e.target.value })} /></div>
+      </div>
+      <div>
+        <label className={labelCls}>{L("tableSize")}</label>
+        <div className="flex gap-1.5">
+          {T6_TABLE_SIZES.map((n) => (
+            <button key={n} type="button" onClick={() => setEditForm({ ...editForm, tableSize: n })}
+              className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-extrabold border ${editForm.tableSize === n ? "bg-amber-400 text-black border-amber-400" : "border-white/20 bg-white/5 text-white/80"}`}>👥 {n}</button>
+          ))}
+        </div>
+      </div>
+      {choice(L("joinMode"), editForm.joinMode, (v) => setEditForm({ ...editForm, joinMode: v }), ["approve", "open"], (v) => L(v === "open" ? "joinOpen" : "joinApprove"))}
+      {choice(L("hostGender"), editForm.hostGender, (v) => setEditForm({ ...editForm, hostGender: v }), T6_GENDERS, (v) => L(v as T6LabelKey))}
+      {choice(L("joinGender"), editForm.joinGender, (v) => setEditForm({ ...editForm, joinGender: v }), T6_JOIN_GENDERS, (v) => L(v === "female" ? "femaleOnly" : v === "male" ? "maleOnly" : "anyone"))}
+      {choice(L("billMode"), editForm.billMode, (v) => setEditForm({ ...editForm, billMode: v }), T6_BILL_MODES, (v) => L(v === "host_pays" ? "hostPays" : "shareBill"))}
+      {choice(L("ageGroup"), editForm.ageGroup, (v) => setEditForm({ ...editForm, ageGroup: v }), T6_AGE_GROUPS, (v) => (v === "any" ? L("anyAge") : v))}
+      {choice(L("drink"), editForm.drinkPref, (v) => setEditForm({ ...editForm, drinkPref: v }), T6_DRINK_PREFS, (v) => (v === "any" ? L("anyDrink") : L(v as T6LabelKey)))}
+      <div><label className={labelCls}>{L("note")}</label>
+        <input className={inputCls} value={editForm.note} onChange={(e) => setEditForm({ ...editForm, note: e.target.value })} /></div>
+      {!!editError && <p role="alert" className="rounded-xl border border-red-400/50 bg-red-500/15 px-3 py-2 text-sm font-bold text-red-100">{editError}</p>}
+      <button className="arc-play w-full justify-center disabled:opacity-50" style={{ padding: "10px 14px", fontSize: 13 }}
+        disabled={!editForm.sessionDate || act.isPending}
+        onClick={() => { setEditError(""); act.mutate({
+          url: editMine ? `/api/reborn/table-six/host-sessions/${s.id}` : `/api/reborn/admin/table-six/sessions/${s.id}/edit`,
+          method: "PUT", body: { ...editForm },
+        }, { onSuccess: () => setEditId(null), onError: (e: Error) => setEditError(e.message) }); }}>
+        {act.isPending ? "…" : `💾 ${L("saveChanges")}`}
+      </button>
+    </div>
+  ) : null;
   const adminCloseBtn = (sessionId: number) => isStaff ? (
     <button disabled={act.isPending} onClick={() => closeTableAdmin(sessionId)}
       className="w-full mt-3 rounded-xl bg-red-500/20 border border-red-400/50 px-4 py-2.5 text-sm font-extrabold text-red-100 disabled:opacity-50">
@@ -225,7 +282,9 @@ export default function RebornTableSix() {
                 <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold" onClick={() => copyText(s.inviteCode)}>{L("copyCode")}</button>
                 <button className="rounded-lg bg-red-500/20 border border-red-400/40 px-2.5 py-1.5 text-xs font-bold"
                   onClick={() => cancelMyTable(s.id)}>✕ {L("cancelTable")}</button>
+                {editBtn(s, true)}
               </div>
+              {editPanel(s)}
               {!!s.members?.length && (
                 <p className="text-sm mt-2">👋 {L("members")}: {s.members.map((m: any) => `${m.isHost ? "👑 " : ""}${m.firstName}`).join(", ")}</p>
               )}
@@ -272,6 +331,8 @@ export default function RebornTableSix() {
                 {invite.joinMode === "open" ? L("joinTable") : L("requestJoin")}
               </button>
             )}
+            <div className="flex flex-wrap gap-2 mt-2">{editBtn(invite, !!invite.isMineHost)}</div>
+            {editPanel(invite)}
             {adminCloseBtn(invite.id)}
           </div>
         )}
@@ -311,6 +372,8 @@ export default function RebornTableSix() {
                 </button>
               )}
             </div>
+            <div className="flex flex-wrap gap-2 mt-3">{editBtn(s, !!s.isMineHost)}</div>
+            {editPanel(s)}
             {adminCloseBtn(s.id)}
           </section>
         ))}
