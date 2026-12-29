@@ -195,7 +195,7 @@ test("should keep an all-women table of 2 all women, and never seat a blocked pa
 
 // ── Member-hosted tables (Zen 2026-12-28: user can create also) ─────────────
 import {
-  approveJoinDecision, canCancelHostedTable, canCloseBuddyTable, cleanInviteCode, hostCreateAllowed,
+  approveJoinDecision, canCancelHostedTable, canCloseBuddyTable, canEditBuddyTable, cleanInviteCode, hostCreateAllowed, validateBuddyEdit,
   isWithinVenueHours, validateHostSession, T6_HOST_MAX_ACTIVE, T6_HOST_MAX_PER_DAY,
 } from "./tableForSix";
 
@@ -317,4 +317,29 @@ test("should show the admin close button only to admin/staff, never guests", () 
   assert.equal(canCloseBuddyTable(""), false);
   assert.equal(canCloseBuddyTable(null), false);
   assert.equal(canCloseBuddyTable(undefined), false);
+});
+
+test("should let host or admin edit, and guard capacity + just-passed time", () => {
+  assert.equal(canEditBuddyTable("host1", "host1", false), true);
+  assert.equal(canEditBuddyTable("admin1", "host1", true), true);
+  assert.equal(canEditBuddyTable("guest9", "host1", false), false);
+  const existing = { sessionDate: "2026-12-29", startTime: "20:00", capacityTables: 1, booked: 3 };
+  const now = { date: "2026-12-29", time: "20:51" };
+  // Keeping tonight 20:00 (just passed) while editing title/prefs: allowed.
+  const keep = validateBuddyEdit({ title: "Tuesday kaki 2", sessionDate: "2026-12-29", startTime: "20:00", tableSize: 4, billMode: "host_pays" }, now, existing);
+  assert.ok(keep.ok);
+  if (keep.ok) assert.equal(keep.input.prefs.billMode, "host_pays");
+  // Shrinking to 2 with 3 seated: capacity guard.
+  assert.deepEqual(
+    validateBuddyEdit({ sessionDate: "2026-12-29", startTime: "20:00", tableSize: 2 }, now, existing),
+    { ok: false, error: "capacity" });
+  // Moving to a different past time: still rejected.
+  assert.deepEqual(
+    validateBuddyEdit({ sessionDate: "2026-12-29", startTime: "19:00", tableSize: 4 }, now, existing),
+    { ok: false, error: "past" });
+  // Admin session: capacity is tables x size (4 tables of 4, 16 booked).
+  assert.deepEqual(
+    validateBuddyEdit({ sessionDate: "2026-12-30", startTime: "20:00", tableSize: 2 }, now,
+      { sessionDate: "2026-12-29", startTime: "20:00", capacityTables: 4, booked: 16 }),
+    { ok: false, error: "capacity" });
 });
