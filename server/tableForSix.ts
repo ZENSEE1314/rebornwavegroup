@@ -560,7 +560,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
   // Admin moderation: remove a session (incl. member-hosted tables). With
   // guests seated it cancels the session AND their seats (paid seats go to
   // refund-pending) and tells them; empty sessions are deleted outright.
-  app.delete("/api/reborn/admin/table-six/sessions/:id", deps.requireAdmin(async (req, res) => {
+  app.delete("/api/reborn/admin/table-six/sessions/:id", deps.requireStaff(async (req, res) => {
     const companyId = await deps.companyId(req);
     const id = Number(req.params.id);
     const session = await one(sql`SELECT * FROM t6_sessions WHERE id = ${id} AND company_id = ${companyId}`);
@@ -581,7 +581,7 @@ export function registerTableSixRoutes(app: Express, deps: TableSixDeps) {
       return res.json({ ok: true, cancelled: true, message: tr(req, { en: "Table closed — everyone was told.", zh: "这桌已关闭——已通知所有人。", id: "Meja ditutup — semua sudah diberi tahu." }) });
     }
     await db.execute(sql`DELETE FROM t6_sessions WHERE id = ${id} AND company_id = ${companyId}`);
-    res.json({ ok: true, deleted: true });
+    res.json({ ok: true, deleted: true, message: tr(req, { en: "Table closed.", zh: "这桌已关闭。", id: "Meja ditutup." }) });
   }));
 
   app.post("/api/reborn/admin/table-six/sessions/:id/match", deps.requireStaff(async (req, res) => {

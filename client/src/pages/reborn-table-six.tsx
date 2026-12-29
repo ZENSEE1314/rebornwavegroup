@@ -1,15 +1,18 @@
 // Buddy Table 拼桌: book one seat, get matched with drinking buddies (table of 2/4/6),
 // or host your own table and share an invite code (host approves joiners).
-// Guest page only: the Staff/Admin panel lives inside Admin
-// (components/BuddyTableAdmin.tsx), never here (Zen 2026-12-29).
+// Guest page: the Staff/Admin panel lives inside Admin
+// (components/BuddyTableAdmin.tsx), never here (Zen 2026-12-29) — but
+// admin/staff DO get a Close button on every table card here, so Zen can
+// close any table (admin session or member-hosted) without hunting Admin.
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { RebornLayout } from "@/components/RebornLayout";
 import { useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import {
-  t6Label, T6_AGE_GROUPS, T6_BILL_MODES, T6_DEFAULT_TABLE_SIZE, T6_DRINK_PREFS,
+  canCloseBuddyTable, t6Label, T6_AGE_GROUPS, T6_BILL_MODES, T6_DEFAULT_TABLE_SIZE, T6_DRINK_PREFS,
   T6_GENDERS, T6_JOIN_GENDERS, T6_TABLE_SIZES, T6_VENUE,
   type T6LabelKey,
 } from "@shared/tableForSix";
@@ -24,6 +27,8 @@ export default function RebornTableSix() {
   const lang = language === "zh" || language === "id" ? language : "en";
   const L = (k: T6LabelKey) => t6Label(k, lang);
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isStaff = canCloseBuddyTable((user as any)?.role);
   const queryClient = useQueryClient();
   const refresh = () => { queryClient.invalidateQueries({ queryKey: KEY }); };
   const fail = (e: Error) => toast({ title: e.message, variant: "destructive" });
@@ -65,6 +70,18 @@ export default function RebornTableSix() {
   const cancelMyTable = (sessionId: number) => {
     if (window.confirm(`${L("cancelTable")}?`)) act.mutate({ url: `/api/reborn/table-six/host-sessions/${sessionId}/cancel`, body: {} });
   };
+  // Admin/staff close ANY table (admin session or member-hosted) from its
+  // card: confirm first; server cancels seats, paid -> refund-pending,
+  // and notifies everyone seated or waiting.
+  const closeTableAdmin = (sessionId: number) => {
+    if (window.confirm(L("closeTableConfirm"))) act.mutate({ url: `/api/reborn/admin/table-six/sessions/${sessionId}`, method: "DELETE" });
+  };
+  const adminCloseBtn = (sessionId: number) => isStaff ? (
+    <button disabled={act.isPending} onClick={() => closeTableAdmin(sessionId)}
+      className="w-full mt-3 rounded-xl bg-red-500/20 border border-red-400/50 px-4 py-2.5 text-sm font-extrabold text-red-100 disabled:opacity-50">
+      🛡️ ✕ {L("closeTableAdmin")}
+    </button>
+  ) : null;
 
   const choice = (label: string, value: string, set: (v: string) => void, options: readonly string[], labelOf: (v: string) => string) => (
     <div>
@@ -255,6 +272,7 @@ export default function RebornTableSix() {
                 {invite.joinMode === "open" ? L("joinTable") : L("requestJoin")}
               </button>
             )}
+            {adminCloseBtn(invite.id)}
           </div>
         )}
       </section>
@@ -293,6 +311,7 @@ export default function RebornTableSix() {
                 </button>
               )}
             </div>
+            {adminCloseBtn(s.id)}
           </section>
         ))}
       </div>
