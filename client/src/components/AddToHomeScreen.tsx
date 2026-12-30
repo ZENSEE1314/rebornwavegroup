@@ -1,12 +1,18 @@
 import { useState } from "react";
-import { Share, SquarePlus } from "lucide-react";
+import { Download, Share, SquarePlus } from "lucide-react";
 import { phoneKind } from "@shared/homeScreen";
 import { useTranslation } from "@/lib/i18n";
 
 // Android Chrome offers its own install box, once and early: keep it for the button.
-interface InstallPrompt extends Event { prompt: () => Promise<unknown> }
+// Browsers cannot silently add to the home screen: one tap here opens Chrome's
+// own Install box, and the user confirms there. iPhone has no such box at all.
+interface InstallPrompt extends Event { prompt: () => Promise<unknown>; userChoice?: Promise<{ outcome: string }> }
 let savedPrompt: InstallPrompt | null = null;
 window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); savedPrompt = event as InstallPrompt; });
+
+// Built by .github/workflows/android-app-apk.yml from mobile/ (Expo) and
+// published to this fixed release, so the link never changes.
+const ANDROID_APK_URL = "https://github.com/ZENSEE1314/rebornwavegroup/releases/download/android-latest/reborn-wave.apk";
 
 const STEPS = {
   ios: ["ac.home.ios1", "ac.home.ios2", "ac.home.ios3"],
@@ -14,31 +20,38 @@ const STEPS = {
   android: ["ac.home.android1", "ac.home.android2"],
 };
 
-// An iPhone does not let a web page add itself: the button shows the taps to make. Hidden once opened from the home screen, and inside our phone app.
 export function AddToHomeScreen() {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const kind = phoneKind(navigator.userAgent, navigator.maxTouchPoints);
-  // Always show (Zen): even if already installed/standalone, tap shows instructions.
+  const isAndroid = /android/i.test(navigator.userAgent);
 
-  const handleClick = async () => {
-    if (!savedPrompt) return setIsOpen((open) => !open);
-    const prompt = savedPrompt;
-    savedPrompt = null; // the browser allows each box to be shown only once
-    await prompt.prompt();
+  const handleAddHome = async () => {
+    if (savedPrompt) {
+      const prompt = savedPrompt;
+      savedPrompt = null; // the browser allows each box to be shown only once
+      await prompt.prompt();
+      return;
+    }
+    setIsOpen((open) => !open);
   };
-  const loginAddress = `${window.location.origin}/login`; // the bare address would open the homepage tour
-  // Without clipboard access the address stays on screen to be copied by hand.
+  const loginAddress = `${window.location.origin}/login`;
   const handleCopy = () => navigator.clipboard?.writeText(loginAddress).then(() => setIsCopied(true), () => {});
 
   return (
-    <div className="mb-5">
-      <button type="button" onClick={handleClick} aria-expanded={isOpen} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-100">
-        <SquarePlus className="h-4 w-4" /> Download App · {t("ac.home.add")}
+    <div className="mb-5 space-y-2">
+      {/* 1. Real Android app file: tap downloads the APK, then tap the file to install. */}
+      <a href={ANDROID_APK_URL} download className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 text-sm font-extrabold text-black">
+        <Download className="h-4 w-4" /> Download Android App
+      </a>
+      {isAndroid && <p className="text-center text-xs text-white/60">Tap download, then open the file and tap Install. 下载后打开文件点安装。Unduh, buka file, ketuk Pasang.</p>}
+      {/* 2. No download: Chrome's install box adds the icon to the home screen. */}
+      <button type="button" onClick={handleAddHome} aria-expanded={isOpen} className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-100">
+        <SquarePlus className="h-4 w-4" /> {t("ac.home.add")}
       </button>
       {isOpen && (
-        <div className="mt-2 rounded-xl border border-white/10 bg-black/50 p-4 text-sm text-white/85">
+        <div className="rounded-xl border border-white/10 bg-black/50 p-4 text-sm text-white/85">
           <ol className="space-y-2">
             {(kind ? STEPS[kind] : []).map((key, index) => (
               <li key={key} className="flex gap-2">
