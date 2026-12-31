@@ -64,28 +64,6 @@ installErrorWatch(app); // Admin › Errors: failed song / booking / POS / order
 startErrorCleanup();
 installLiveMutationBroadcast(app);
 
-// Global request logging for debugging star purchase issue
-app.use((req, res, next) => {
-  if (req.url.includes("purchase-stars") || req.url.includes("/api/kos")) {
-    console.log(`*** GLOBAL REQUEST: ${req.method} ${req.url}`);
-    console.log("*** REQUEST BODY:", req.body);
-    console.log("*** USER SESSION:", req.user);
-    console.log("*** SESSION:", req.session);
-  }
-
-  // SPECIFIC LIKE ENDPOINT DEBUGGING
-  if (req.url === "/api/kos/like" && req.method === "POST") {
-    console.log("*** ===============================");
-    console.log("*** LIKE ENDPOINT HIT IN GLOBAL MIDDLEWARE");
-    console.log("*** URL:", req.url);
-    console.log("*** METHOD:", req.method);
-    console.log("*** BODY:", req.body);
-    console.log("*** ===============================");
-  }
-
-  next();
-});
-
 app.use((req, res, next) => {
   const start = Date.now();
   const path = req.path;

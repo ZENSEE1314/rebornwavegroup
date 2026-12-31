@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { RateLimiter, sessionSecret } from "./webSecurity";
+import { RateLimiter, newResetToken, sessionSecret } from "./webSecurity";
 
 describe("RateLimiter", () => {
   const minute = 60_000;
@@ -74,4 +74,9 @@ describe("cspMode", () => {
   it("should only report when asked", () => assert.equal(cspMode("report-only"), "report-only"));
   it("should switch off when asked", () => assert.equal(cspMode("off"), "off"));
   it("should enforce for an unknown word", () => assert.equal(cspMode("banana"), "enforce"));
+});
+
+describe("newResetToken", () => {
+  it("should be 256 bits of hex", () => assert.match(newResetToken(), /^[0-9a-f]{64}$/));
+  it("should never repeat", () => assert.notEqual(newResetToken(), newResetToken()));
 });
