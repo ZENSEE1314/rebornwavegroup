@@ -22,6 +22,9 @@ export function sessionSecret(): string {
   return generatedSecret;
 }
 
+/** A password-reset token: 256 bits from the system random source, never Math.random (predictable). */
+export const newResetToken = (): string => randomBytes(32).toString("hex");
+
 /** Counts tries per key inside a time window: take() says whether this try is allowed and, if not, how long to wait. */
 export class RateLimiter {
   private hits = new Map<string, number[]>();
@@ -75,6 +78,10 @@ const RULES: LimitRule[] = [
   { name: "apply-referral", method: "POST", pattern: /^\/api\/auth\/apply-referral\/?$/, perAddress: { windowMinutes: 60, max: 60 } },
   { name: "open-order", method: "POST", pattern: /^\/api\/open\/order\/?$/, perAddress: { windowMinutes: 10, max: 20 } },
   { name: "chat-login", method: "GET", pattern: /^\/api\/chat-login\/[^/]+\/?$/, perAddress: { windowMinutes: 10, max: 60 } },
+  // Buddy Table invite codes are short enough to guess at scale without a limit; limits stay generous for the venue's shared address.
+  { name: "buddy-invite", method: "GET", pattern: /^\/api\/reborn\/table-six\/invite\/[^/]+\/?$/, perAddress: { windowMinutes: 10, max: 300 } },
+  { name: "buddy-join", method: "POST", pattern: /^\/api\/reborn\/table-six\/(join|bookings|host-sessions)\/?$/, perAddress: { windowMinutes: 10, max: 300 } },
+  { name: "buddy-report-sos", method: "POST", pattern: /^\/api\/reborn\/table-six\/(report|sos)\/?$/, perAddress: { windowMinutes: 60, max: 120 } },
 ];
 
 export type CspMode = "enforce" | "report-only" | "off";

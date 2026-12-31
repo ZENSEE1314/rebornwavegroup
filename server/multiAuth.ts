@@ -1,4 +1,4 @@
-import { sessionSecret } from './webSecurity';
+import { newResetToken, sessionSecret } from './webSecurity';
 import passport from 'passport';
 import { Strategy as LocalStrategy } from 'passport-local';
 
@@ -297,7 +297,7 @@ export function setupAuthRoutes(app: Express) {
       if (!user) {
         console.warn(`Password reset requested for non-existing email: ${requestedEmail}`);
         if (recoveryEmails.has(requestedEmail)) {
-          const temporaryPassword = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+          const temporaryPassword = newResetToken();
           user = await storage.createEmailUser({
             email: requestedEmail,
             username: requestedEmail.trim().toLowerCase(),
@@ -326,7 +326,7 @@ export function setupAuthRoutes(app: Express) {
       }
 
       // Generate reset token
-      const resetToken = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      const resetToken = newResetToken();
       const resetTokenExpiry = new Date(Date.now() + 3600000); // 1 hour from now
 
       // Store reset token
@@ -336,8 +336,7 @@ export function setupAuthRoutes(app: Express) {
       const appUrl = process.env.PUBLIC_APP_URL || `${req.get('x-forwarded-proto') || req.protocol || 'https'}://${req.get('host')}`;
       const resetUrl = `${appUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(resetToken)}`;
       
-      console.log(`Attempting to send password reset email to: ${requestedEmail}`);
-      console.log(`Reset token generated for ${requestedEmail}: ${resetToken}`);
+      // Never log the reset token: anyone with log access could take over the account.
       
       const lang = reqLang(req);
       const L = {
@@ -392,20 +391,9 @@ ${L.ignore}
 
       if (!emailResult.ok) {
         console.error(`Failed to send password reset email to: ${requestedEmail}. Provider=${emailResult.provider}, From=${emailResult.from}, Error=${emailResult.error}`);
-        if (recoveryEmails.has(requestedEmail)) {
-          return res.json({
-            message: tr(req, { en: 'Email provider failed. Use the recovery token shown to reset your password.', zh: '邮件服务发送失败。请使用下方显示的恢复码重置密码。', id: 'Layanan email gagal. Gunakan token pemulihan yang ditampilkan untuk mengatur ulang kata sandi.' }),
-            recoveryToken: resetToken,
-            resetUrl,
-            emailStatus: {
-              provider: emailResult.provider,
-              from: emailResult.from,
-              error: emailResult.error,
-              hasResendKey: Boolean(secret("RESEND_API_KEY")),
-              hasSendGridKey: Boolean(secret("SENDGRID_API_KEY")),
-            },
-          });
-        }
+        // Never return the reset token to the (unauthenticated) caller, even for the
+        // owner recovery address: that would let anyone who asks take over the account
+        // whenever the email provider is down. The token only travels by email.
         return res.status(500).json({ message: tr(req, { en: 'Failed to send reset email. Please try again later.', zh: '重置邮件发送失败，请稍后再试。', id: 'Gagal mengirim email atur ulang. Silakan coba lagi nanti.' }) });
       }
 
