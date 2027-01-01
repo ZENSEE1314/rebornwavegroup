@@ -5,6 +5,8 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
+const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
+const APP_VERSION = "1.3.0"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -25,11 +27,13 @@ const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recur
 function migrateNetworkPrinter() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
-  if (saved.networkPrinterV3) return;
+  if (saved.networkPrinterV4) return;
   writeConfig({
     networkPrinterV1: true,
     networkPrinterV2: true,
     networkPrinterV3: true,
+    networkPrinterV4: true,
+    printerName: isWifiPrinterName(saved.printerName, saved.wifiPrinterIp || DEFAULTS.wifiPrinterIp) ? "" : (saved.printerName || ""),
     counterPrinterIp: saved.counterPrinterIp && saved.counterPrinterIp !== saved.wifiPrinterIp && saved.counterPrinterIp !== saved.drawerIp && saved.counterPrinterIp !== DEFAULTS.wifiPrinterIp ? saved.counterPrinterIp : "",
     // .79 was the first DHCP address; the printer now lives at .108 on Reborn wave house.
     wifiPrinterIp: !saved.wifiPrinterIp || saved.wifiPrinterIp === "192.168.1.79" || saved.drawerIp === "192.168.1.79" ? DEFAULTS.wifiPrinterIp : saved.wifiPrinterIp,
@@ -89,21 +93,31 @@ function openSettings() {
 }
 
 // A receipt: loaded into a hidden window and printed with no dialog on the chosen printer (the default one when none is chosen).
-function printHtml(html, target = "counter") {
+async function printHtml(html, target = "counter") {
   const config = readConfig();
   const wifiIp = config.wifiPrinterIp || config.drawerIp;
-  // New Wi-Fi printer: always direct ESC/POS to its IP. Counter: direct only if its own IP is set,
-  // otherwise the USB / chosen / Windows-default printer below (normal billing stays there).
   const counterIp = config.counterPrinterIp && config.counterPrinterIp !== wifiIp ? config.counterPrinterIp : "";
-  const directIp = target === "wifi" ? wifiIp : counterIp;
-  if (directIp && (target === "wifi" || config.directPrint)) return printDirect(html, { host: directIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((error) => ({ ok: false, error: String(error.message || error) }));
-  if (target === "wifi") return Promise.resolve({ ok: false, error: "no Wi-Fi printer address set" });
+  if (target === "wifi") {
+    if (!wifiIp) return { ok: false, error: "no Wi-Fi printer address set", target, version: APP_VERSION };
+    const r = await printDirect(html, { host: wifiIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    return { ...r, target, printer: `Wi-Fi ${wifiIp}:9100`, version: APP_VERSION };
+  }
+  // COUNTER / BILL: never Wi-Fi IP, never Wi-Fi-named Windows printer, no silent fallback.
+  if (counterIp && config.directPrint) {
+    const r = await printDirect(html, { host: counterIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    return { ...r, target, printer: `Counter IP ${counterIp}:9100`, version: APP_VERSION };
+  }
+  let printers = [];
+  try { printers = main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []; } catch { /* chooseCounterPrinter errors loudly */ }
+  const choice = chooseCounterPrinter(printers, config.printerName, wifiIp);
+  if (choice.error) return { ok: false, error: choice.error, target, version: APP_VERSION, printers: printers.map((p) => p.name) };
+  if (choice.name !== config.printerName) writeConfig({ printerName: choice.name }); // persist auto-pick so picker shows it
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
-    const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout" }); }, PRINT_WINDOW_MS);
+    const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout", target, printer: choice.name, version: APP_VERSION }); }, PRINT_WINDOW_MS);
     win.webContents.on("did-finish-load", () => {
-      win.webContents.print({ silent: true, printBackground: true, deviceName: config.printerName || "", margins: { marginType: "none" } }, (ok, reason) => {
-        clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason });
+      win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" } }, (ok, reason) => {
+        clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason, target, printer: choice.name, source: choice.source, version: APP_VERSION });
       });
     });
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
@@ -124,7 +138,7 @@ function openDrawer() {
 ipcMain.handle("reborn:print", (_event, html, target) => printHtml(String(html || ""), target === "wifi" ? "wifi" : "counter"));
 ipcMain.handle("reborn:drawer", () => openDrawer());
 // The song system key stays inside the app: pages get the settings without it.
-const publicConfig = () => { const { song, ...config } = readConfig(); return config; };
+const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 3 }; };
 ipcMain.handle("reborn:config:get", () => publicConfig());
 ipcMain.handle("reborn:song:status", (event) => (isFromPos(event) ? songBridge.status() : null));
 ipcMain.handle("reborn:song:set", (event, link) => {
@@ -165,7 +179,7 @@ ipcMain.handle("reborn:testDrawer", () => openDrawer());
 // A test slip with a frame, a ruler and the widest lines a receipt has, to see at once whether anything is cut.
 ipcMain.handle("reborn:testPrint", (_event, target) => {
   const ruler = Array.from({ length: 9 }, (_, i) => `<span style="position:absolute;left:${i * 10}mm;top:0;border-left:2px solid #000;height:${i % 2 ? 4 : 7}mm"></span>${i % 2 === 0 ? `<span style="position:absolute;left:${i * 10}mm;top:8mm;font-size:11px">${i * 10}</span>` : ""}`).join("");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box;font-family:'Courier New',monospace;font-weight:700} body{padding:4mm 1.5mm} .row{display:flex;justify-content:space-between;font-size:12px;line-height:1.5} .box{border:2px solid #000;padding:2mm;margin:2mm 0}</style></head><body><div class="box"><div class="row"><span>LEFT EDGE</span><span>RIGHT EDGE</span></div><div class="row"><span>1x Heineken Beer PINT</span><span>RP 300,000</span></div><div class="row"><span>TOTAL</span><span>RP 2,016,000</span></div></div><div style="position:relative;height:13mm;margin-top:2mm">${ruler}</div><div class="row"><span>If the box is whole,</span></div><div class="row"><span>nothing is cut.</span></div></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box;font-family:'Courier New',monospace;font-weight:700} body{padding:4mm 1.5mm} .row{display:flex;justify-content:space-between;font-size:12px;line-height:1.5} .box{border:2px solid #000;padding:2mm;margin:2mm 0}</style></head><body><div class="box"><div class="row"><span>LEFT EDGE</span><span>RIGHT EDGE</span></div><div class="row"><span>1x Heineken Beer PINT</span><span>RP 300,000</span></div><div class="row"><span>TOTAL</span><span>RP 2,016,000</span></div></div><div style="position:relative;height:13mm;margin-top:2mm">${ruler}</div><div class="row"><span>TARGET: ${target === "wifi" ? "WI-FI" : "COUNTER / BILL"} v${APP_VERSION}</span></div><div class="row"><span>If the box is whole,</span></div><div class="row"><span>nothing is cut.</span></div></body></html>`;
   return printHtml(html, target === "wifi" ? "wifi" : "counter");
 });
 
