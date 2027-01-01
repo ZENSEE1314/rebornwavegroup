@@ -2,7 +2,7 @@
 // The Windows POS app sends raster ESC/POS straight to this address on the raw-print port,
 // so no Windows driver or print dialog is involved in counter auto-print.
 export const NETWORK_PRINTER_PORT = 9100;
-export const DEFAULT_NETWORK_PRINTER_IP = "192.168.1.79";
+export const DEFAULT_NETWORK_PRINTER_IP = "192.168.1.108";
 export const DEFAULT_NETWORK_PRINTER_WIDTH_MM = 72; // 80 mm paper
 
 /** A private IPv4 address only: the printer is on the venue LAN, never a public host. */
