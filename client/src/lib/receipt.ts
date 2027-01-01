@@ -220,14 +220,15 @@ function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies
 let lastPrintErrorText = "";
 export function lastPrintError(): string { return lastPrintErrorText; }
 
-async function printDoc(inner: string, fileName?: string, fullWidth = false): Promise<boolean> {
+export type PrintTarget = "counter" | "wifi";
+async function printDoc(inner: string, fileName?: string, fullWidth = false, target: PrintTarget = "counter"): Promise<boolean> {
   const title = fileName || tr("pos.rc.docTitle");
   const fullHtml = `<!doctype html><html lang="${localeTag()}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${buildCss(fullWidth)}</style></head><body>${inner}</body></html>`;
   // The Windows POS app (pos-desktop/) prints with no dialog on the printer chosen in its settings.
   const desktop = (window as any).rebornDesktop;
   if (desktop?.printHtml) {
     try {
-      const result = await desktop.printHtml(fullHtml);
+      const result = await desktop.printHtml(fullHtml, target);
       lastPrintErrorText = result?.ok === false ? String(result?.error || "printer refused the job") : "";
       return result?.ok !== false;
     } catch (e: any) { lastPrintErrorText = String(e?.message || e || "desktop print failed"); return false; }
@@ -316,8 +317,8 @@ export function printPaperTest() {
   }
   return printDoc(`<div style="position:relative;width:${RULER_MM}mm;height:16mm;margin-left:-4mm">${marks.join("")}</div><div class="c b" style="font-size:11px;margin-top:2mm;">${esc(tr("pos.rc.paperTestTitle"))}</div><div class="muted" style="margin-top:2mm;">${esc(tr("pos.rc.paperTestHelp"))}</div>`, undefined, true);
 }
-export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean; copy?: number; copies?: number } = {}) {
-  return printDoc(kitchenHtml(order, title, !!opts.reprint, opts.copy || 1, opts.copies || 1));
+export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean; copy?: number; copies?: number; target?: PrintTarget } = {}) {
+  return printDoc(kitchenHtml(order, title, !!opts.reprint, opts.copy || 1, opts.copies || 1), undefined, false, opts.target || "counter");
 }
 
 /**

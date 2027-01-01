@@ -20,8 +20,10 @@
   <label for="printer">Receipt printer (receipts print here with no window)</label>
   <select id="printer"></select>
 
-  <label for="drawer">Wi-Fi receipt printer address (ESC/POS port 9100), e.g. 192.168.1.79</label>
-  <input id="drawer" type="text" placeholder="192.168.1.79" />
+  <label for="counterIp">Counter printer IP (blank = USB / Windows default printer above)</label>
+  <input id="counterIp" type="text" placeholder="Blank for USB/default" />
+  <label for="drawer">New Wi-Fi printer address (ESC/POS port 9100), e.g. 192.168.1.108</label>
+  <input id="drawer" type="text" placeholder="192.168.1.108" />
   <div class="note">Direct printing and the cash-drawer signal go to this address over your network. Keep the printer on a fixed/reserved address so it does not change.</div>
 
   <label><input id="direct" type="checkbox" /> Print directly to the printer address above (recommended: no Windows printer driver, nothing gets cut)</label>
@@ -38,7 +40,7 @@
   <div>
     <button id="save">Save</button>
     <button id="test" class="alt">Test the drawer</button>
-    <button id="slip" class="alt">Print a test slip</button>
+    <button id="slipCounter" class="alt">Test counter printer</button><button id="slip" class="alt">Test Wi-Fi printer</button>
   </div>
   <div id="msg"></div>
 
@@ -50,22 +52,28 @@
     const printers = await window.rebornDesktop.printers();
     $("printer").innerHTML = '<option value="">(the Windows default printer)</option>' + printers.map((p) => `<option value="${p.name.replace(/"/g, "&quot;")}">${p.name}${p.isDefault ? " (default)" : ""}</option>`).join("");
     $("printer").value = config.printerName || "";
-    $("drawer").value = config.drawerIp || "";
+    $("drawer").value = config.wifiPrinterIp || config.drawerIp || "";
+    $("counterIp").value = config.counterPrinterIp || "";
     $("url").value = config.url;
     $("full").checked = !!config.fullScreen;
     $("direct").checked = !!config.directPrint;
     $("width").value = config.printWidthMm;
     $("left").value = config.printLeftMm;
   })();
-  const values = () => ({ printerName: $("printer").value, drawerIp: $("drawer").value, url: $("url").value, fullScreen: $("full").checked, directPrint: $("direct").checked, printWidthMm: Number($("width").value), printLeftMm: Number($("left").value) });
+  const values = () => ({ printerName: $("printer").value, counterPrinterIp: $("counterIp").value, wifiPrinterIp: $("drawer").value, drawerIp: $("drawer").value, url: $("url").value, fullScreen: $("full").checked, directPrint: $("direct").checked, printWidthMm: Number($("width").value), printLeftMm: Number($("left").value) });
   $("save").onclick = async () => {
     await window.rebornDesktop.setConfig(values());
     say("Saved.");
   };
   $("slip").onclick = async () => {
     await window.rebornDesktop.setConfig(values());
-    const result = await window.rebornDesktop.testPrint();
+    const result = await window.rebornDesktop.testPrint("wifi");
     say(result.ok ? "Test slip sent." : "Could not print: " + result.error, !result.ok);
+  };
+  $("slipCounter").onclick = async () => {
+    await window.rebornDesktop.setConfig(values());
+    const result = await window.rebornDesktop.testPrint("counter");
+    say(result.ok ? "Counter test slip sent." : "Could not print: " + result.error, !result.ok);
   };
   $("test").onclick = async () => {
     await window.rebornDesktop.setConfig({ drawerIp: $("drawer").value });

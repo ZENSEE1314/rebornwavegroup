@@ -11,5 +11,5 @@ test("public or malformed printer addresses are refused", () => {
   assert.equal(cleanNetworkPrinterIp("8.8.8.8"), "");
   assert.equal(cleanNetworkPrinterIp("192.168.1.999"), "");
   assert.equal(cleanNetworkPrinterIp("printer.local"), "");
-  assert.equal(networkPrinterLabel("8.8.8.8"), "192.168.1.79:9100");
+  assert.equal(networkPrinterLabel("8.8.8.8"), "192.168.1.108:9100");
 });

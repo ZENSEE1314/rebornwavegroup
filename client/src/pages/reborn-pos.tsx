@@ -712,6 +712,7 @@ function CounterAutoPrint() {
   const [diag, setDiag] = useState<{ at: number; kind: "waiting" | "printed" | "error"; detail: string } | null>(null);
   const [testBusy, setTestBusy] = useState(false);
   const [printerIp, setPrinterIp] = useState(DEFAULT_NETWORK_PRINTER_IP);
+  const [counterIp, setCounterIp] = useState("");
   const [printerSavedIp, setPrinterSavedIp] = useState("");
   const [printerBusy, setPrinterBusy] = useState(false);
   // The Windows POS app owns the Wi-Fi printer address (ESC/POS :9100); show it here so staff
@@ -720,9 +721,10 @@ function CounterAutoPrint() {
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.getConfig) return;
     desktop.getConfig().then((config: any) => {
-      const ip = cleanNetworkPrinterIp(config?.drawerIp) || DEFAULT_NETWORK_PRINTER_IP;
+      const ip = cleanNetworkPrinterIp(config?.wifiPrinterIp || config?.drawerIp) || DEFAULT_NETWORK_PRINTER_IP;
       setPrinterIp(ip);
-      setPrinterSavedIp(config?.directPrint ? ip : "");
+      setCounterIp(cleanNetworkPrinterIp(config?.counterPrinterIp));
+      setPrinterSavedIp(ip);
     }).catch(() => {});
   }, [isDesktop]);
   const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
@@ -733,12 +735,13 @@ function CounterAutoPrint() {
 
   // A confirmed order prints its copies by itself (COPY 1 / COPY 2), no press. If any copy fails,
   // the whole docket is handed back and both copies retry together.
-  const printOrder = (order: ClaimedOrder, reprint = false) => printOrderCopies(order, copiesRef.current, (_o, copy, total) => printKitchen({
+  // Zen split: copy 1 counter printer, copy 2 new Wi-Fi printer. Total 2, never 2+2.
+  const printOrder = (order: ClaimedOrder, reprint = false) => printOrderCopies(order, 2, (_o, copy, total) => printKitchen({
     orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined,
     orderedByName: order.orderedByName || undefined, orderMode: order.orderMode || undefined,
     createdAt: order.addedAt || order.createdAt,
     items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })),
-  } as any, t("pos.rc.newOrder"), { reprint, copy, copies: total }));
+  } as any, t("pos.rc.newOrder"), { reprint, copy, copies: total, target: copy === 1 ? "counter" : "wifi" }));
 
   useEffect(() => {
     if (!isDesktop || !isOn) return;
@@ -799,10 +802,13 @@ function CounterAutoPrint() {
   const saveNetworkPrinter = async (): Promise<string> => {
     const ip = cleanNetworkPrinterIp(printerIp);
     if (!ip) throw new Error(t("pos.counter.printerIpBad"));
+    const counter = counterIp.trim() ? cleanNetworkPrinterIp(counterIp) : "";
+    if (counterIp.trim() && !counter) throw new Error(t("pos.counter.printerIpBad"));
+    if (counter && counter === ip) throw new Error("Counter and Wi-Fi printer IP must be different");
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.setConfig) throw new Error(t("pos.counter.desktopOnly"));
-    await desktop.setConfig({ drawerIp: ip, directPrint: true, printWidthMm: DEFAULT_NETWORK_PRINTER_WIDTH_MM, printLeftMm: 0 });
-    setPrinterIp(ip);
+    await desktop.setConfig({ wifiPrinterIp: ip, drawerIp: ip, counterPrinterIp: counter, directPrint: true, printWidthMm: DEFAULT_NETWORK_PRINTER_WIDTH_MM, printLeftMm: 0 });
+    setPrinterIp(ip); setCounterIp(counter);
     setPrinterSavedIp(ip);
     chooseCopies(2);
     return ip;
@@ -819,12 +825,12 @@ function CounterAutoPrint() {
       setDiag({ at: Date.now(), kind: "error", detail: shortPrintError(e) });
     } finally { setPrinterBusy(false); }
   };
-  const testPrint = async () => {
+  const testPrint = async (target: "counter" | "wifi" = "wifi") => {
     if (!canPrintSilently()) { setDiag({ at: Date.now(), kind: "error", detail: t("pos.counter.desktopOnly") }); return; }
     setTestBusy(true);
     try {
       if ((window as any).rebornDesktop?.setConfig) await saveNetworkPrinter();
-      const ok = await printKitchen({ orderNo: "TEST", tableNumber: "TEST", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"));
+      const ok = await printKitchen({ orderNo: "TEST", tableNumber: target === "counter" ? "COUNTER" : "WI-FI", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"), { target });
       setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? t("pos.counter.testOk") : (lastPrintError() || "printer refused the job") });
       if (!ok) setWarning(true);
     } catch (e: any) {
@@ -855,18 +861,16 @@ function CounterAutoPrint() {
           {isOn ? t("pos.counter.onStatus", { n: copies }) : t("pos.counter.offStatus")}
         </p>
       )}
-      <label className="mt-2 flex items-center gap-2 text-xs font-semibold text-white/70">
-        {t("pos.counter.copies")}
-        <select value={copies} onChange={(e) => chooseCopies(Number(e.target.value))} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
-          <option value={1}>1</option>
-          <option value={2}>2</option>
-          <option value={3}>3</option>
-        </select>
-      </label>
+      <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
+          <label className="mb-2 block text-xs font-semibold text-white/70">
+            Counter printer IP (blank = USB / Windows default printer)
+            <input value={counterIp} onChange={(e) => setCounterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
+              className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder="Blank for USB/default" />
+          </label>
           <label className="block text-xs font-semibold text-white/70">
-            {t("pos.counter.printerIp")}
+            New Wi-Fi printer IP (ESC/POS port 9100)
             <span className="mt-1 flex gap-2">
               <input value={printerIp} onChange={(e) => setPrinterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
                 className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder={DEFAULT_NETWORK_PRINTER_IP} />
@@ -897,11 +901,14 @@ function CounterAutoPrint() {
             <Printer className="h-3.5 w-3.5" /> {t("pos.counter.reprintLast")}
           </button>
         )}
-        {isDesktop && (
-          <button type="button" disabled={testBusy} onClick={() => void testPrint()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
-            <Printer className="h-3.5 w-3.5" /> {t("pos.counter.testPrint")}
+        {isDesktop && (<>
+          <button type="button" disabled={testBusy} onClick={() => void testPrint("counter")} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
+            <Printer className="h-3.5 w-3.5" /> Test counter printer
           </button>
-        )}
+          <button type="button" disabled={testBusy} onClick={() => void testPrint("wifi")} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
+            <Printer className="h-3.5 w-3.5" /> Test Wi-Fi printer
+          </button>
+        </>)}
         <button type="button" disabled={stockBusy} onClick={() => void printStock()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
           <Printer className="h-3.5 w-3.5" /> {t("pos.counter.stockDay")}
         </button>
@@ -1210,13 +1217,12 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
     setPrintingItemId(it.id);
     try {
       const d = await post(`/api/reborn/pos/items/${it.id}/print`);
-      const copies = cleanPrintCopies(localStorage.getItem(ITEM_PRINT_COPIES_KEY));
-      const ok = await printOrderCopies(d.order, copies, (_o, copy, total) => printKitchen({
+      const ok = await printOrderCopies(d.order, 2, (_o, copy, total) => printKitchen({
         orderNo: d.order.orderNo, tableNumber: d.order.tableNumber || undefined, memberName: d.order.memberName || undefined,
         orderedByName: d.order.orderedByName || undefined, orderMode: d.order.orderMode || undefined,
         createdAt: d.order.addedAt || d.order.createdAt,
         items: d.order.items.map((item: any) => ({ ...item, price: 0, lineTotal: 0 })),
-      } as any, t("pos.rc.newOrder"), { reprint: !!d.reprint, copy, copies: total }));
+      } as any, t("pos.rc.newOrder"), { reprint: !!d.reprint, copy, copies: total, target: copy === 1 ? "counter" : "wifi" }));
       if (ok) toast({ title: t("pos.item.printed") });
       else {
         if (!d.reprint) await post("/api/reborn/kitchen/unclaim", { itemIds: d.itemIds }).catch(() => {});

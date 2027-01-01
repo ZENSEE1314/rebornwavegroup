@@ -17,7 +17,7 @@ const DRAWER_TIMEOUT_MS = 3000;
 const PRINT_WINDOW_MS = 20000;
 
 const configFile = () => path.join(app.getPath("userData"), "config.json");
-const DEFAULTS = { url: DEFAULT_URL, printerName: "", drawerIp: "192.168.1.79", fullScreen: true, directPrint: true, printWidthMm: 72, printLeftMm: 0 }; // Reborn HF-LPT230 Wi-Fi printer, 80 mm paper
+const DEFAULTS = { url: DEFAULT_URL, printerName: "", counterPrinterIp: "", wifiPrinterIp: "192.168.1.108", drawerIp: "192.168.1.108", fullScreen: true, directPrint: true, printWidthMm: 72, printLeftMm: 0 }; // counter = USB/default Windows (or counterPrinterIp); new HF-LPT230 Wi-Fi = wifiPrinterIp
 const readConfig = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), "utf8")) }; } catch { return { ...DEFAULTS }; } };
 const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...next }, null, 2)); };
 // One-time move to the venue Wi-Fi printer: old installs saved an empty address / direct print off /
@@ -25,10 +25,14 @@ const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recur
 function migrateNetworkPrinter() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
-  if (saved.networkPrinterV1) return;
+  if (saved.networkPrinterV2) return;
   writeConfig({
     networkPrinterV1: true,
-    drawerIp: saved.drawerIp || DEFAULTS.drawerIp,
+    networkPrinterV2: true,
+    counterPrinterIp: saved.counterPrinterIp || "",
+    // .79 was the first DHCP address; the printer now lives at .108 on Reborn wave house.
+    wifiPrinterIp: !saved.wifiPrinterIp || saved.wifiPrinterIp === "192.168.1.79" || saved.drawerIp === "192.168.1.79" ? DEFAULTS.wifiPrinterIp : saved.wifiPrinterIp,
+    drawerIp: !saved.drawerIp || saved.drawerIp === "192.168.1.79" ? DEFAULTS.drawerIp : saved.drawerIp,
     directPrint: saved.directPrint === true ? true : DEFAULTS.directPrint,
     printWidthMm: Number(saved.printWidthMm) > 48 ? Number(saved.printWidthMm) : DEFAULTS.printWidthMm,
   });
@@ -84,10 +88,14 @@ function openSettings() {
 }
 
 // A receipt: loaded into a hidden window and printed with no dialog on the chosen printer (the default one when none is chosen).
-function printHtml(html) {
+function printHtml(html, target = "counter") {
   const config = readConfig();
-  // Direct printing: the receipt is drawn as a picture and sent to the printer's own port, so no Windows driver, paper size or print scaling can cut it.
-  if (config.directPrint && config.drawerIp) return printDirect(html, { host: config.drawerIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((error) => ({ ok: false, error: String(error.message || error) }));
+  const wifiIp = config.wifiPrinterIp || config.drawerIp;
+  // New Wi-Fi printer: always direct ESC/POS to its IP. Counter: direct only if its own IP is set,
+  // otherwise the USB / chosen / Windows-default printer below (normal billing stays there).
+  const directIp = target === "wifi" ? wifiIp : config.counterPrinterIp;
+  if (directIp && (target === "wifi" || config.directPrint)) return printDirect(html, { host: directIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((error) => ({ ok: false, error: String(error.message || error) }));
+  if (target === "wifi") return Promise.resolve({ ok: false, error: "no Wi-Fi printer address set" });
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
     const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout" }); }, PRINT_WINDOW_MS);
@@ -111,7 +119,7 @@ function openDrawer() {
   });
 }
 
-ipcMain.handle("reborn:print", (_event, html) => printHtml(String(html || "")));
+ipcMain.handle("reborn:print", (_event, html, target) => printHtml(String(html || ""), target === "wifi" ? "wifi" : "counter"));
 ipcMain.handle("reborn:drawer", () => openDrawer());
 // The song system key stays inside the app: pages get the settings without it.
 const publicConfig = () => { const { song, ...config } = readConfig(); return config; };
@@ -128,13 +136,15 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   const clean = {};
   if (typeof next.url === "string" && /^https?:\/\//.test(next.url.trim())) clean.url = next.url.trim();
   if (typeof next.printerName === "string") clean.printerName = next.printerName;
-  if (typeof next.drawerIp === "string") {
-    const ip = next.drawerIp.trim();
+  for (const key of ["drawerIp", "wifiPrinterIp", "counterPrinterIp"]) if (typeof next[key] === "string") {
+    const ip = next[key].trim();
     const parts = ip.split(".");
     const valid = parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
       && (Number(parts[0]) === 10 || (Number(parts[0]) === 172 && Number(parts[1]) >= 16 && Number(parts[1]) <= 31) || (Number(parts[0]) === 192 && Number(parts[1]) === 168));
-    if (valid || ip === "") clean.drawerIp = valid ? parts.map((part) => String(Number(part))).join(".") : "";
+    if (valid || ip === "") clean[key] = valid ? parts.map((part) => String(Number(part))).join(".") : "";
   }
+  if (clean.wifiPrinterIp) clean.drawerIp = clean.wifiPrinterIp;
+  if (clean.drawerIp && !clean.wifiPrinterIp) clean.wifiPrinterIp = clean.drawerIp;
   if (typeof next.fullScreen === "boolean") clean.fullScreen = next.fullScreen;
   if (typeof next.directPrint === "boolean") clean.directPrint = next.directPrint;
   if (Number(next.printWidthMm) >= 20 && Number(next.printWidthMm) <= 80) clean.printWidthMm = Number(next.printWidthMm);
@@ -149,10 +159,10 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
 ipcMain.handle("reborn:printers", async () => (main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []));
 ipcMain.handle("reborn:testDrawer", () => openDrawer());
 // A test slip with a frame, a ruler and the widest lines a receipt has, to see at once whether anything is cut.
-ipcMain.handle("reborn:testPrint", () => {
+ipcMain.handle("reborn:testPrint", (_event, target) => {
   const ruler = Array.from({ length: 9 }, (_, i) => `<span style="position:absolute;left:${i * 10}mm;top:0;border-left:2px solid #000;height:${i % 2 ? 4 : 7}mm"></span>${i % 2 === 0 ? `<span style="position:absolute;left:${i * 10}mm;top:8mm;font-size:11px">${i * 10}</span>` : ""}`).join("");
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box;font-family:'Courier New',monospace;font-weight:700} body{padding:4mm 1.5mm} .row{display:flex;justify-content:space-between;font-size:12px;line-height:1.5} .box{border:2px solid #000;padding:2mm;margin:2mm 0}</style></head><body><div class="box"><div class="row"><span>LEFT EDGE</span><span>RIGHT EDGE</span></div><div class="row"><span>1x Heineken Beer PINT</span><span>RP 300,000</span></div><div class="row"><span>TOTAL</span><span>RP 2,016,000</span></div></div><div style="position:relative;height:13mm;margin-top:2mm">${ruler}</div><div class="row"><span>If the box is whole,</span></div><div class="row"><span>nothing is cut.</span></div></body></html>`;
-  return printHtml(html);
+  return printHtml(html, target === "wifi" ? "wifi" : "counter");
 });
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
