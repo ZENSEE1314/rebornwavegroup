@@ -25,11 +25,12 @@ const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recur
 function migrateNetworkPrinter() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
-  if (saved.networkPrinterV2) return;
+  if (saved.networkPrinterV3) return;
   writeConfig({
     networkPrinterV1: true,
     networkPrinterV2: true,
-    counterPrinterIp: saved.counterPrinterIp || "",
+    networkPrinterV3: true,
+    counterPrinterIp: saved.counterPrinterIp && saved.counterPrinterIp !== saved.wifiPrinterIp && saved.counterPrinterIp !== saved.drawerIp && saved.counterPrinterIp !== DEFAULTS.wifiPrinterIp ? saved.counterPrinterIp : "",
     // .79 was the first DHCP address; the printer now lives at .108 on Reborn wave house.
     wifiPrinterIp: !saved.wifiPrinterIp || saved.wifiPrinterIp === "192.168.1.79" || saved.drawerIp === "192.168.1.79" ? DEFAULTS.wifiPrinterIp : saved.wifiPrinterIp,
     drawerIp: !saved.drawerIp || saved.drawerIp === "192.168.1.79" ? DEFAULTS.drawerIp : saved.drawerIp,
@@ -93,7 +94,8 @@ function printHtml(html, target = "counter") {
   const wifiIp = config.wifiPrinterIp || config.drawerIp;
   // New Wi-Fi printer: always direct ESC/POS to its IP. Counter: direct only if its own IP is set,
   // otherwise the USB / chosen / Windows-default printer below (normal billing stays there).
-  const directIp = target === "wifi" ? wifiIp : config.counterPrinterIp;
+  const counterIp = config.counterPrinterIp && config.counterPrinterIp !== wifiIp ? config.counterPrinterIp : "";
+  const directIp = target === "wifi" ? wifiIp : counterIp;
   if (directIp && (target === "wifi" || config.directPrint)) return printDirect(html, { host: directIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((error) => ({ ok: false, error: String(error.message || error) }));
   if (target === "wifi") return Promise.resolve({ ok: false, error: "no Wi-Fi printer address set" });
   return new Promise((resolve) => {
@@ -144,6 +146,8 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
     if (valid || ip === "") clean[key] = valid ? parts.map((part) => String(Number(part))).join(".") : "";
   }
   if (clean.wifiPrinterIp) clean.drawerIp = clean.wifiPrinterIp;
+  const nextWifi = clean.wifiPrinterIp || clean.drawerIp || readConfig().wifiPrinterIp || readConfig().drawerIp;
+  if (clean.counterPrinterIp && clean.counterPrinterIp === nextWifi) clean.counterPrinterIp = "";
   if (clean.drawerIp && !clean.wifiPrinterIp) clean.wifiPrinterIp = clean.drawerIp;
   if (typeof next.fullScreen === "boolean") clean.fullScreen = next.fullScreen;
   if (typeof next.directPrint === "boolean") clean.directPrint = next.directPrint;
