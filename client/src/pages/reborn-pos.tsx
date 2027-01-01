@@ -713,6 +713,9 @@ function CounterAutoPrint() {
   const [testBusy, setTestBusy] = useState(false);
   const [printerIp, setPrinterIp] = useState(DEFAULT_NETWORK_PRINTER_IP);
   const [counterIp, setCounterIp] = useState("");
+  const [counterPrinterName, setCounterPrinterName] = useState("");
+  const [windowsPrinters, setWindowsPrinters] = useState<Array<{name:string;isDefault?:boolean}>>([]);
+  const [routingOld, setRoutingOld] = useState(false);
   const [printerSavedIp, setPrinterSavedIp] = useState("");
   const [printerBusy, setPrinterBusy] = useState(false);
   // The Windows POS app owns the Wi-Fi printer address (ESC/POS :9100); show it here so staff
@@ -720,12 +723,16 @@ function CounterAutoPrint() {
   useEffect(() => {
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.getConfig) return;
+    setRoutingOld(desktop.printerRouting !== 2);
     desktop.getConfig().then((config: any) => {
       const ip = cleanNetworkPrinterIp(config?.wifiPrinterIp || config?.drawerIp) || DEFAULT_NETWORK_PRINTER_IP;
       setPrinterIp(ip);
-      setCounterIp(cleanNetworkPrinterIp(config?.counterPrinterIp));
+      const c = cleanNetworkPrinterIp(config?.counterPrinterIp);
+      setCounterIp(c === ip ? "" : c);
+      setCounterPrinterName(String(config?.printerName || ""));
       setPrinterSavedIp(ip);
     }).catch(() => {});
+    desktop.printers?.().then((list: any) => setWindowsPrinters(Array.isArray(list) ? list : [])).catch(() => {});
   }, [isDesktop]);
   const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
   const [stockBusy, setStockBusy] = useState(false);
@@ -807,7 +814,7 @@ function CounterAutoPrint() {
     if (counter && counter === ip) throw new Error("Counter and Wi-Fi printer IP must be different");
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.setConfig) throw new Error(t("pos.counter.desktopOnly"));
-    await desktop.setConfig({ wifiPrinterIp: ip, drawerIp: ip, counterPrinterIp: counter, directPrint: true, printWidthMm: DEFAULT_NETWORK_PRINTER_WIDTH_MM, printLeftMm: 0 });
+    await desktop.setConfig({ wifiPrinterIp: ip, drawerIp: ip, counterPrinterIp: counter, printerName: counterPrinterName, directPrint: true, printWidthMm: DEFAULT_NETWORK_PRINTER_WIDTH_MM, printLeftMm: 0 });
     setPrinterIp(ip); setCounterIp(counter);
     setPrinterSavedIp(ip);
     chooseCopies(2);
@@ -864,8 +871,16 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app: bills go to Wi-Fi printer. Install latest POS app from rebornwave.group/pos-app, then reopen.</p>}
           <label className="mb-2 block text-xs font-semibold text-white/70">
-            Counter printer IP (blank = USB / Windows default printer)
+            Counter printer for bills (choose USB counter printer, not new Wi-Fi)
+            <select value={counterPrinterName} onChange={(e) => setCounterPrinterName(e.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-sm text-white">
+              <option value="">Windows default printer</option>
+              {windowsPrinters.map((pr) => <option key={pr.name} value={pr.name}>{pr.name}{pr.isDefault ? " (default)" : ""}</option>)}
+            </select>
+          </label>
+          <label className="mb-2 block text-xs font-semibold text-white/70">
+            Counter printer IP (blank = USB printer chosen above)
             <input value={counterIp} onChange={(e) => setCounterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
               className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder="Blank for USB/default" />
           </label>

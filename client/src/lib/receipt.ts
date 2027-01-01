@@ -267,11 +267,11 @@ export function printReceipt(order: Order, meta: ReceiptMeta, opts: { duplicate?
   const dup = !!opts.duplicate;
   const withSalesCopy = getReceiptCopies() === "two" || Number(order.commissionAmount) > 0 || Number(order.bringerAmount) > 0 || !!order.referralPayee || (order.items || []).some((it) => !!it.commissionStaffName && Number(it.commissionPercent) > 0);
   const salesCopy = withSalesCopy ? receiptHtml(order, meta, tr("pos.rc.merchantCopy"), false, true, dup) + `<div style="page-break-after:always;height:8mm;"></div>` : "";
-  return printDoc(salesCopy + receiptHtml(order, meta, tr("pos.rc.customerCopy"), true, false, dup), dup && receiptFileName(order) ? `${receiptFileName(order)}_duplicate` : receiptFileName(order));
+  return printDoc(salesCopy + receiptHtml(order, meta, tr("pos.rc.customerCopy"), true, false, dup), dup && receiptFileName(order) ? `${receiptFileName(order)}_duplicate` : receiptFileName(order), false, "counter"); // billing: counter printer only, never new Wi-Fi
 }
 // The bill handed to the customer before they pay: what they ordered and the total due. Not a receipt (no payment, no commission, no QR).
 export function printBill(order: Order, meta: ReceiptMeta) {
-  return printDoc(`<div class="c b" style="font-size:14px;margin-bottom:4px;">${tr("pos.rc.billTitle")}</div>` + receiptHtml(order, meta, tr("pos.rc.billNote")), `Bill_${order.orderNo}`);
+  return printDoc(`<div class="c b" style="font-size:14px;margin-bottom:4px;">${tr("pos.rc.billTitle")}</div>` + receiptHtml(order, meta, tr("pos.rc.billNote")), `Bill_${order.orderNo}`, false, "counter");
 }
 // A bill the customer has not paid (kept on account): says who owes it, so the slip can be kept or handed over.
 export function printOnAccountBill(order: Order, meta: ReceiptMeta, who: { customer: string; phone?: string; day?: string }) {
