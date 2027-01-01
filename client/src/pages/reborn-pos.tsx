@@ -820,6 +820,7 @@ function CounterAutoPrint() {
     } finally { setPrinterBusy(false); }
   };
   const testPrint = async () => {
+    if (!canPrintSilently()) { setDiag({ at: Date.now(), kind: "error", detail: t("pos.counter.desktopOnly") }); return; }
     setTestBusy(true);
     try {
       if ((window as any).rebornDesktop?.setConfig) await saveNetworkPrinter();
@@ -882,7 +883,7 @@ function CounterAutoPrint() {
           </p>
         </div>
       )}
-      {warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
+      {isDesktop && warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
       {isDesktop && diag && (
         <p className={`mt-2 rounded-xl border px-3 py-2 text-xs ${diag.kind === "error" ? "border-red-400/40 bg-red-500/10 text-red-100" : "border-white/10 bg-black/30 text-white/60"}`}>
           {diag.kind === "printed" ? t("pos.counter.diagPrinted", { time: new Date(diag.at).toLocaleTimeString(), detail: diag.detail })
