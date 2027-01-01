@@ -22,6 +22,7 @@ import { MenuImageMaker } from "@/components/MenuImageMaker";
 import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError } from "@/lib/receipt";
 import { ACCEPT_PRINT_EVENT, cleanPrintCopies, createCoalescedRunner, printClaimedOrders, printOrderCopies, printRetryDelayMs, shortPrintError, shouldPrintOnItemStatus, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
+import { cleanNetworkPrinterIp, DEFAULT_NETWORK_PRINTER_IP, DEFAULT_NETWORK_PRINTER_WIDTH_MM, networkPrinterLabel } from "@shared/networkPrinter";
 import { parseFreeDrinkIds } from "@shared/freeDrinks";
 import { FreeDrinkPicker, freeChoicesOf } from "@/components/FreeDrinkPicker";
 import { ImageUpload } from "@/components/ImageUpload";
@@ -710,6 +711,20 @@ function CounterAutoPrint() {
   // "ON but nothing prints" must say why on this card, not need a guess.
   const [diag, setDiag] = useState<{ at: number; kind: "waiting" | "printed" | "error"; detail: string } | null>(null);
   const [testBusy, setTestBusy] = useState(false);
+  const [printerIp, setPrinterIp] = useState(DEFAULT_NETWORK_PRINTER_IP);
+  const [printerSavedIp, setPrinterSavedIp] = useState("");
+  const [printerBusy, setPrinterBusy] = useState(false);
+  // The Windows POS app owns the Wi-Fi printer address (ESC/POS :9100); show it here so staff
+  // do not need the hidden Ctrl+Shift+S settings window to check or fix it.
+  useEffect(() => {
+    const desktop = (window as any).rebornDesktop;
+    if (!desktop?.getConfig) return;
+    desktop.getConfig().then((config: any) => {
+      const ip = cleanNetworkPrinterIp(config?.drawerIp) || DEFAULT_NETWORK_PRINTER_IP;
+      setPrinterIp(ip);
+      setPrinterSavedIp(config?.directPrint ? ip : "");
+    }).catch(() => {});
+  }, [isDesktop]);
   const [lastOrders, setLastOrders] = useState<ClaimedOrder[]>([]);
   const [stockBusy, setStockBusy] = useState(false);
   const busy = useRef(false);
@@ -781,12 +796,39 @@ function CounterAutoPrint() {
   };
   // One tap proves the printer path itself: if this slip comes out, claim/order state is the issue;
   // if it does not, the error text says what the printer/app answered.
+  const saveNetworkPrinter = async (): Promise<string> => {
+    const ip = cleanNetworkPrinterIp(printerIp);
+    if (!ip) throw new Error(t("pos.counter.printerIpBad"));
+    const desktop = (window as any).rebornDesktop;
+    if (!desktop?.setConfig) throw new Error(t("pos.counter.desktopOnly"));
+    await desktop.setConfig({ drawerIp: ip, directPrint: true, printWidthMm: DEFAULT_NETWORK_PRINTER_WIDTH_MM, printLeftMm: 0 });
+    setPrinterIp(ip);
+    setPrinterSavedIp(ip);
+    chooseCopies(2);
+    return ip;
+  };
+  const savePrinterOnly = async () => {
+    setPrinterBusy(true);
+    try {
+      const ip = await saveNetworkPrinter();
+      setWarning(false);
+      setDiag({ at: Date.now(), kind: "waiting", detail: networkPrinterLabel(ip) });
+      toast({ title: t("pos.counter.printerSaved", { address: networkPrinterLabel(ip) }) });
+    } catch (e: any) {
+      setWarning(true);
+      setDiag({ at: Date.now(), kind: "error", detail: shortPrintError(e) });
+    } finally { setPrinterBusy(false); }
+  };
   const testPrint = async () => {
     setTestBusy(true);
     try {
+      if ((window as any).rebornDesktop?.setConfig) await saveNetworkPrinter();
       const ok = await printKitchen({ orderNo: "TEST", tableNumber: "TEST", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"));
       setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? t("pos.counter.testOk") : (lastPrintError() || "printer refused the job") });
       if (!ok) setWarning(true);
+    } catch (e: any) {
+      setWarning(true);
+      setDiag({ at: Date.now(), kind: "error", detail: shortPrintError(e) });
     } finally { setTestBusy(false); }
   };
   // End of day: per item only in today / out today / left.
@@ -820,6 +862,26 @@ function CounterAutoPrint() {
           <option value={3}>3</option>
         </select>
       </label>
+      {isDesktop && (
+        <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
+          <label className="block text-xs font-semibold text-white/70">
+            {t("pos.counter.printerIp")}
+            <span className="mt-1 flex gap-2">
+              <input value={printerIp} onChange={(e) => setPrinterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
+                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder={DEFAULT_NETWORK_PRINTER_IP} />
+              <button type="button" disabled={printerBusy || testBusy} onClick={() => void savePrinterOnly()}
+                className="shrink-0 rounded-lg bg-amber-300 px-3 py-1.5 text-xs font-bold text-black disabled:opacity-50">
+                {t("pos.counter.printerSave")}
+              </button>
+            </span>
+          </label>
+          <p className="mt-1.5 text-[11px] text-white/45">
+            {printerSavedIp
+              ? t("pos.counter.printerReady", { address: networkPrinterLabel(printerSavedIp) })
+              : t("pos.counter.printerHint", { address: networkPrinterLabel(printerIp) })}
+          </p>
+        </div>
+      )}
       {warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
       {isDesktop && diag && (
         <p className={`mt-2 rounded-xl border px-3 py-2 text-xs ${diag.kind === "error" ? "border-red-400/40 bg-red-500/10 text-red-100" : "border-white/10 bg-black/30 text-white/60"}`}>

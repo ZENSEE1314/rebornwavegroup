@@ -17,9 +17,22 @@ const DRAWER_TIMEOUT_MS = 3000;
 const PRINT_WINDOW_MS = 20000;
 
 const configFile = () => path.join(app.getPath("userData"), "config.json");
-const DEFAULTS = { url: DEFAULT_URL, printerName: "", drawerIp: "", fullScreen: true, directPrint: false, printWidthMm: 48, printLeftMm: 0 };
+const DEFAULTS = { url: DEFAULT_URL, printerName: "", drawerIp: "192.168.1.79", fullScreen: true, directPrint: true, printWidthMm: 72, printLeftMm: 0 }; // Reborn HF-LPT230 Wi-Fi printer, 80 mm paper
 const readConfig = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), "utf8")) }; } catch { return { ...DEFAULTS }; } };
 const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...next }, null, 2)); };
+// One-time move to the venue Wi-Fi printer: old installs saved an empty address / direct print off /
+// 58 mm width, which would otherwise override the new defaults forever. A later deliberate change sticks.
+function migrateNetworkPrinter() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
+  if (saved.networkPrinterV1) return;
+  writeConfig({
+    networkPrinterV1: true,
+    drawerIp: saved.drawerIp || DEFAULTS.drawerIp,
+    directPrint: saved.directPrint === true ? true : DEFAULTS.directPrint,
+    printWidthMm: Number(saved.printWidthMm) > 48 ? Number(saved.printWidthMm) : DEFAULTS.printWidthMm,
+  });
+}
 
 let main = null;
 let settings = null;
@@ -115,13 +128,22 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   const clean = {};
   if (typeof next.url === "string" && /^https?:\/\//.test(next.url.trim())) clean.url = next.url.trim();
   if (typeof next.printerName === "string") clean.printerName = next.printerName;
-  if (typeof next.drawerIp === "string") clean.drawerIp = next.drawerIp.trim();
+  if (typeof next.drawerIp === "string") {
+    const ip = next.drawerIp.trim();
+    const parts = ip.split(".");
+    const valid = parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+      && (Number(parts[0]) === 10 || (Number(parts[0]) === 172 && Number(parts[1]) >= 16 && Number(parts[1]) <= 31) || (Number(parts[0]) === 192 && Number(parts[1]) === 168));
+    if (valid || ip === "") clean.drawerIp = valid ? parts.map((part) => String(Number(part))).join(".") : "";
+  }
   if (typeof next.fullScreen === "boolean") clean.fullScreen = next.fullScreen;
   if (typeof next.directPrint === "boolean") clean.directPrint = next.directPrint;
   if (Number(next.printWidthMm) >= 20 && Number(next.printWidthMm) <= 80) clean.printWidthMm = Number(next.printWidthMm);
   if (Number(next.printLeftMm) >= 0 && Number(next.printLeftMm) <= 40) clean.printLeftMm = Number(next.printLeftMm);
+  const before = readConfig();
   writeConfig(clean);
-  if (main) { main.setFullScreen(readConfig().fullScreen); main.loadURL(readConfig().url); }
+  const after = readConfig();
+  // Saving the printer address from the POS card must not reload the till mid-service.
+  if (main && (before.url !== after.url || before.fullScreen !== after.fullScreen)) { main.setFullScreen(after.fullScreen); main.loadURL(after.url); }
   return publicConfig();
 });
 ipcMain.handle("reborn:printers", async () => (main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []));
@@ -147,10 +169,11 @@ else {
         { label: "Quit", accelerator: "CommandOrControl+Q", click: () => app.quit() },
       ] },
     ]));
+    migrateNetworkPrinter();
     songBridge = createSongBridge({ folder: path.join(app.getPath("userData"), "song") });
     openMain();
     runSongSystem();
-    if (!readConfig().printerName) setTimeout(openSettings, 1500); // first start: choose the printer
+    if (!readConfig().drawerIp && !readConfig().printerName) setTimeout(openSettings, 1500); // first start with no printer at all: choose one
   });
   app.on("window-all-closed", () => app.quit());
   app.on("will-quit", () => songBridge && songBridge.stop());
