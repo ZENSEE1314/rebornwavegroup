@@ -20,9 +20,9 @@
   <label for="printer">Receipt printer (receipts print here with no window)</label>
   <select id="printer"></select>
 
-  <label for="drawer">Address of the receipt printer for the cash drawer, e.g. 192.168.1.87</label>
-  <input id="drawer" type="text" placeholder="192.168.1.87" />
-  <div class="note">The drawer plugs into the printer; the app sends the open signal to this address over your network. Leave empty if the drawer opens by the printer driver.</div>
+  <label for="drawer">Wi-Fi receipt printer address (ESC/POS port 9100), e.g. 192.168.1.79</label>
+  <input id="drawer" type="text" placeholder="192.168.1.79" />
+  <div class="note">Direct printing and the cash-drawer signal go to this address over your network. Keep the printer on a fixed/reserved address so it does not change.</div>
 
   <label><input id="direct" type="checkbox" /> Print directly to the printer address above (recommended: no Windows printer driver, nothing gets cut)</label>
   <label for="width">Width that prints, in mm (48 for 55-58 mm paper, 72 for 80 mm paper)</label>
