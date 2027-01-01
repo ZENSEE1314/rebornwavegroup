@@ -234,8 +234,10 @@ async function printDoc(inner: string, fileName?: string, fullWidth = false): Pr
   }
   const nativeBridge = (window as any).ReactNativeWebView;
   if (nativeBridge?.postMessage) {
-    nativeBridge.postMessage(JSON.stringify({ type: "PRINT_HTML", html: fullHtml, title }));
-    return true;
+    // Phone app: Android system print only, fire-and-forget with no printer acknowledgement.
+    // Never report this as printed to the Wi-Fi ESC/POS printer (false success, no paper).
+    lastPrintErrorText = "phone cannot print to the Wi-Fi printer — use the Windows POS app on the counter PC";
+    return false;
   }
   if (/Android|iPhone|iPad|iPod|; wv\)/i.test(navigator.userAgent)) return false;
   const frame = document.createElement("iframe");
@@ -319,13 +321,15 @@ export function printKitchen(order: Order, title?: string, opts: { reprint?: boo
 }
 
 /**
- * True only where printing needs no press: the Windows POS app (silent) or the native app bridge.
- * A plain browser would pop a print window and wait for a tap, so it must never CLAIM an auto-print
- * docket — claiming is what took dockets away from the counter and left staff pressing Print.
+ * True ONLY in the Windows POS app: it alone sends ESC/POS straight to the Wi-Fi printer
+ * (TCP :9100) and answers ok/error. The phone app bridge (ReactNativeWebView) is Android
+ * system print, fire-and-forget — counting it here let a phone CLAIM auto-print dockets,
+ * report "printed", and produce no paper while starving the counter PC. A plain browser
+ * likewise must never claim a docket.
  */
 export function canPrintSilently(): boolean {
   if (typeof window === "undefined") return false;
-  return !!(window as any).rebornDesktop?.printHtml || !!(window as any).ReactNativeWebView?.postMessage;
+  return !!(window as any).rebornDesktop?.printHtml;
 }
 
 // End-of-day stock slip: FOOD then DRINK (then OTHER), per item ONLY in today, out today, left, subtotal per section. No prices, no revenue.
