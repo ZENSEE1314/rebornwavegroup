@@ -219,6 +219,8 @@ function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies
 // A silent false left staff with "ON but nothing prints" and no clue which step broke.
 let lastPrintErrorText = "";
 export function lastPrintError(): string { return lastPrintErrorText; }
+let lastPrintDestinationText = "";
+export function lastPrintDestination(): string { return lastPrintDestinationText; }
 
 export type PrintTarget = "counter" | "wifi";
 async function printDoc(inner: string, fileName?: string, fullWidth = false, target: PrintTarget = "counter"): Promise<boolean> {
@@ -227,8 +229,14 @@ async function printDoc(inner: string, fileName?: string, fullWidth = false, tar
   // The Windows POS app (pos-desktop/) prints with no dialog on the printer chosen in its settings.
   const desktop = (window as any).rebornDesktop;
   if (desktop?.printHtml) {
+    // Old desktop apps ignore target and send bills to Wi-Fi: block counter prints until v1.3.0 (routing 3).
+    if (target === "counter" && desktop.printerRouting !== 3) {
+      lastPrintErrorText = "Old POS app sends bills to Wi-Fi printer — install POS app v1.3.0 from rebornwave.group/pos-app, close old app, reopen";
+      return false;
+    }
     try {
       const result = await desktop.printHtml(fullHtml, target);
+      lastPrintDestinationText = String(result?.printer || (target === "wifi" ? "Wi-Fi printer" : "counter printer")) + (result?.version ? ` (POS app v${result.version})` : "");
       lastPrintErrorText = result?.ok === false ? String(result?.error || "printer refused the job") : "";
       return result?.ok !== false;
     } catch (e: any) { lastPrintErrorText = String(e?.message || e || "desktop print failed"); return false; }

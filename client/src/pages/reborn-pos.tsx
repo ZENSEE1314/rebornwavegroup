@@ -19,7 +19,7 @@ import { LineCommissionPick } from "@/components/LineCommissionPick";
 import { MemberSearchBox } from "@/components/MemberSearchBox";
 import { StaffPriceCaps } from "@/components/StaffPriceCaps";
 import { MenuImageMaker } from "@/components/MenuImageMaker";
-import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError } from "@/lib/receipt";
+import { printBottleSlip, printClosingReport, printReceipt, printBill, printOnAccountBill, printKitchen, printPaperTest, printStockDay, getReceiptPaper, saveReceiptPaper, getReceiptCopies, saveReceiptCopies, syncReceiptSettings, canPrintSilently, lastPrintError, lastPrintDestination } from "@/lib/receipt";
 import { ACCEPT_PRINT_EVENT, cleanPrintCopies, createCoalescedRunner, printClaimedOrders, printOrderCopies, printRetryDelayMs, shortPrintError, shouldPrintOnItemStatus, type ClaimedOrder } from "@shared/orderTicket";
 import { filterMenuItems, menuCategories, menuFilterActive } from "@shared/menuFilter";
 import { cleanNetworkPrinterIp, DEFAULT_NETWORK_PRINTER_IP, DEFAULT_NETWORK_PRINTER_WIDTH_MM, networkPrinterLabel } from "@shared/networkPrinter";
@@ -716,6 +716,7 @@ function CounterAutoPrint() {
   const [counterPrinterName, setCounterPrinterName] = useState("");
   const [windowsPrinters, setWindowsPrinters] = useState<Array<{name:string;isDefault?:boolean}>>([]);
   const [routingOld, setRoutingOld] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
   const [printerSavedIp, setPrinterSavedIp] = useState("");
   const [printerBusy, setPrinterBusy] = useState(false);
   // The Windows POS app owns the Wi-Fi printer address (ESC/POS :9100); show it here so staff
@@ -723,13 +724,15 @@ function CounterAutoPrint() {
   useEffect(() => {
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.getConfig) return;
-    setRoutingOld(desktop.printerRouting !== 2);
+    setRoutingOld(desktop.printerRouting !== 3);
+    setAppVersion(String(desktop.appVersion || "old"));
     desktop.getConfig().then((config: any) => {
       const ip = cleanNetworkPrinterIp(config?.wifiPrinterIp || config?.drawerIp) || DEFAULT_NETWORK_PRINTER_IP;
       setPrinterIp(ip);
       const c = cleanNetworkPrinterIp(config?.counterPrinterIp);
       setCounterIp(c === ip ? "" : c);
       setCounterPrinterName(String(config?.printerName || ""));
+      if (config?.appVersion) setAppVersion(String(config.appVersion));
       setPrinterSavedIp(ip);
     }).catch(() => {});
     desktop.printers?.().then((list: any) => setWindowsPrinters(Array.isArray(list) ? list : [])).catch(() => {});
@@ -838,7 +841,7 @@ function CounterAutoPrint() {
     try {
       if ((window as any).rebornDesktop?.setConfig) await saveNetworkPrinter();
       const ok = await printKitchen({ orderNo: "TEST", tableNumber: target === "counter" ? "COUNTER" : "WI-FI", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"), { target });
-      setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? t("pos.counter.testOk") : (lastPrintError() || "printer refused the job") });
+      setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? `${t("pos.counter.testOk")} → ${lastPrintDestination()}` : (lastPrintError() || "printer refused the job") });
       if (!ok) setWarning(true);
     } catch (e: any) {
       setWarning(true);
@@ -871,10 +874,11 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app: bills go to Wi-Fi printer. Install latest POS app from rebornwave.group/pos-app, then reopen.</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Install POS app v1.3.0 from rebornwave.group/pos-app, close old app fully, reopen. Card must show v1.3.0.</p>}
+          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.0"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
           <label className="mb-2 block text-xs font-semibold text-white/70">
             Counter printer for bills (choose USB counter printer, not new Wi-Fi)
-            <select value={counterPrinterName} onChange={(e) => setCounterPrinterName(e.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-sm text-white">
+            <select value={counterPrinterName} onChange={(e) => { const v = e.target.value; setCounterPrinterName(v); (window as any).rebornDesktop?.setConfig?.({ printerName: v }).catch(() => {}); }} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-sm text-white">
               <option value="">Windows default printer</option>
               {windowsPrinters.map((pr) => <option key={pr.name} value={pr.name}>{pr.name}{pr.isDefault ? " (default)" : ""}</option>)}
             </select>
