@@ -17,12 +17,14 @@
 <body>
   <h2>Reborn POS settings</h2>
 
-  <label for="printer">Receipt printer (receipts print here with no window)</label>
+  <h3>1 · Main printer — counter (bills + order copy 1)</h3>
+  <label for="printer">Main USB printer (bills print here only)</label>
   <select id="printer"></select>
 
-  <label for="counterIp">Counter printer IP (blank = USB / Windows default printer above)</label>
-  <input id="counterIp" type="text" placeholder="Blank for USB/default" />
-  <label for="drawer">New Wi-Fi printer address (ESC/POS port 9100), e.g. 192.168.1.108</label>
+  <label for="counterIp">Main printer IP (leave blank for USB above)</label>
+  <input id="counterIp" type="text" placeholder="Leave blank for USB" />
+  <h3>2 · Kitchen printer — Wi-Fi (order copy 2 only, never bills)</h3>
+  <label for="drawer">Kitchen Wi-Fi printer IP (ESC/POS port 9100), e.g. 192.168.1.108</label>
   <input id="drawer" type="text" placeholder="192.168.1.108" />
   <div class="note">Direct printing and the cash-drawer signal go to this address over your network. Keep the printer on a fixed/reserved address so it does not change.</div>
 
@@ -40,7 +42,7 @@
   <div>
     <button id="save">Save</button>
     <button id="test" class="alt">Test the drawer</button>
-    <button id="slipCounter" class="alt">Test counter printer</button><button id="slip" class="alt">Test Wi-Fi printer</button>
+    <button id="slipCounter" class="alt">Test main printer</button><button id="slip" class="alt">Test kitchen printer</button>
   </div>
   <div id="msg"></div>
 
@@ -53,7 +55,7 @@
     $("printer").innerHTML = '<option value="">(the Windows default printer)</option>' + printers.map((p) => `<option value="${p.name.replace(/"/g, "&quot;")}">${p.name}${p.isDefault ? " (default)" : ""}</option>`).join("");
     $("printer").value = config.printerName || "";
     $("drawer").value = config.wifiPrinterIp || config.drawerIp || "";
-    $("counterIp").value = config.counterPrinterIp || "";
+    $("counterIp").value = /^\d+\.\d+\.\d+\.\d+$/.test(config.counterPrinterIp || "") ? config.counterPrinterIp : "";
     $("url").value = config.url;
     $("full").checked = !!config.fullScreen;
     $("direct").checked = !!config.directPrint;

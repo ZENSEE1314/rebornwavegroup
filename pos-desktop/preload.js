@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("rebornDesktop", {
   isDesktop: true,
-  printerRouting: 4, appVersion: "1.3.1", // bills forced counter USB/default, Wi-Fi fallback blocked; old apps send bills to Wi-Fi
+  printerRouting: 5, appVersion: "1.3.2", // bills forced counter USB/default, Wi-Fi fallback blocked; old apps send bills to Wi-Fi
   printHtml: (html, target) => ipcRenderer.invoke("reborn:print", html, target),
   openDrawer: () => ipcRenderer.invoke("reborn:drawer"),
   getConfig: () => ipcRenderer.invoke("reborn:config:get"),
