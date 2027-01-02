@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect, renderEscPosBytes, sendRawToWindowsPrinter } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem } = require("./printerRouting");
-const APP_VERSION = "1.3.9"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.10"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
