@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.2"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.3"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -72,6 +72,9 @@ function openMain() {
   main.loadURL(config.url || DEFAULT_URL);
   // Links to other sites (a map, WhatsApp) open in the normal browser, not inside the cash register.
   main.webContents.setWindowOpenHandler(({ url }) => {
+    // The Install / Update POS app button: download the installer in the normal browser, never inside the register.
+    // ("/pos-app" also starts with the POS url ".../pos", so this check must come first.)
+    try { if (new URL(url).pathname === "/pos-app") { shell.openExternal(url); return { action: "deny" }; } } catch { /* fall through */ }
     if (!url.startsWith(config.url || DEFAULT_URL)) { shell.openExternal(url); return { action: "deny" }; }
     // The customer screen goes full screen on the second monitor (the one facing the customer); with one monitor it is a normal window.
     if (new URL(url).pathname === "/customer") {
