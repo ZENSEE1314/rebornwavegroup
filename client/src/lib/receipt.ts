@@ -39,6 +39,7 @@ const receiptNumber = (o: Order) => (o.receiptSeq ? String(o.receiptSeq).padStar
 // What "Save as PDF" proposes as the file name: Receipt_2026-10-17_001 (the venue day and the customer's number of that day).
 const receiptFileName = (o: Order) => (o.receiptSeq && o.receiptDay ? `Receipt_${o.receiptDay}_${receiptNumber(o)}` : undefined);
 const logoSrc = (_u?: string) => (rwgLogo.startsWith("data:") || rwgLogo.startsWith("http") ? rwgLogo : `https://rebornwave.group${rwgLogo.startsWith("/") ? "" : "/"}${rwgLogo}`); // RWG logo only (Zen): never the gold house logo, saved or fallback
+const shortDate = (v:any) => { const d=new Date(v||Date.now()); return Number.isNaN(d.getTime())?"":new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(d).replace(",",""); }; // 02/01/2027 19:37 one line, narrow front paper
 const esc = (s: any) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
 
 // The roll in this printer: its width and how far the print is moved to the right. A 58 mm roll in an 80 mm printer often sits against one side, so the left of every line would print in the air.
@@ -103,7 +104,7 @@ const buildCss = (fullWidth = false) => {
   img.logo { max-width:30mm; max-height:18mm; object-fit:contain; margin:0 auto 4px; display:block; }
   .name { font-size:15px; font-weight:bold; }
   .row { display:flex; justify-content:space-between; font-size:11px; line-height:1.5; }
-  .row.date { font-size:10px; white-space:nowrap; } .row.date > span:first-child { overflow-wrap:normal; }
+  .row.date { font-size:10px; letter-spacing:-0.2px; white-space:nowrap; } .row.date > span:first-child { overflow-wrap:normal; }
   /* The amount stays on one line ("RP 300,000" never splits); a long name wraps instead. */
   .row > span:last-child { white-space:nowrap; flex-shrink:0; margin-left:2mm; }
   .row > span:first-child { min-width:0; overflow-wrap:anywhere; }
@@ -170,7 +171,7 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
     ${o.tableNumber ? `<div class="row"><span>${tr("pos.rc.table")}</span><span>${esc(o.tableNumber)}</span></div>` : ""}
     ${o.memberName ? `<div class="row"><span>${tr("pos.rc.member")}</span><span>${esc(o.memberName)}</span></div>` : ""}
     ${o.salesStaffName ? `<div class="row"><span>${tr("pos.rc.servedBy")}</span><span>${esc(o.salesStaffName)}</span></div>` : ""}
-    <div class="row date"><span>${tr("pos.rc.date")}</span><span>${esc(when)}</span></div>
+    <div class="row date"><span>${tr("pos.rc.date")}</span><span>${esc(shortDate(o.paidAt || o.createdAt))}</span></div>
     <hr/>
     ${items}${topUpLine(o)}
     <hr/>
