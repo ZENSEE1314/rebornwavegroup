@@ -401,7 +401,7 @@ export default function RebornPos() {
       <CounterAutoPrint />
       <UploadReceiptCard />
       {(role === "admin" || companyRole === "manager") && <EggTestCard />}
-      {(role === "admin" || companyRole === "manager") && <a href="/pos-app" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.appDownload")}</a>}
+      {(role === "admin" || companyRole === "manager") && <a href="https://github.com/ZENSEE1314/rebornwavegroup/releases/download/pos-desktop-latest/RebornPOS-Setup.exe" target="_blank" rel="noreferrer" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.appDownload")}</a>}
       {(role === "admin" || companyRole === "manager") && <a href="/venue-pc" className="mb-3 mr-2 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/70">⬇ {t("pos.offlineDownload")}</a>}
       {role === "admin" && <PosSongSystemCard />}
       {role === "admin" && <CommissionTypesSetting />}
@@ -866,7 +866,7 @@ function CounterAutoPrint() {
         {t("pos.counter.autoPrint")}
       </label>
       <p className="mt-1 text-[11px] text-white/45">{isDesktop ? t("pos.counter.autoPrintHint") : t("pos.counter.desktopOnly")}</p>
-      <a href="https://rebornwave.group/pos-app" target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-extrabold text-black">
+      <a href="https://github.com/ZENSEE1314/rebornwavegroup/releases/download/pos-desktop-latest/RebornPOS-Setup.exe" target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-3 text-sm font-extrabold text-black">
         <Download className="h-4 w-4" /> Install / Update POS app
       </a>
       <p className="mt-1 text-center text-[11px] text-white/45">Counter PC: click above to install/update, then close the old POS app fully and reopen it. Printer settings stay.</p>
@@ -878,8 +878,8 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.4), close old app fully, reopen. Card must show v1.3.4.</p>}
-          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.4"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.5), close old app fully, reopen. Card must show v1.3.5.</p>}
+          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.5"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
           <div className="mb-2 rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-2.5">
           <p className="mb-1 text-sm font-bold text-emerald-100">1 · Main printer — counter</p>
           <p className="mb-2 text-[11px] text-white/55">Bills print here only + order copy 1. Choose the USB main printer.</p>

@@ -22,7 +22,7 @@ export function PosSongSystemCard() {
   const desktop = typeof window !== "undefined" ? (window as any).rebornDesktop : undefined;
   const { t } = useTranslation();
   if (!desktop) return <a href="/api/reborn/admin/karaoke/setup-file" download className={LINK}>⬇ {t("pos.song.setupFile")}</a>;
-  if (!desktop.setSongLink) return <p className={CARD + " text-xs text-white/70"}><a href="/pos-app" className="underline">{t("pos.song.update")}</a></p>;
+  if (!desktop.setSongLink) return <p className={CARD + " text-xs text-white/70"}><a href="https://github.com/ZENSEE1314/rebornwavegroup/releases/download/pos-desktop-latest/RebornPOS-Setup.exe" target="_blank" rel="noreferrer" className="underline">{t("pos.song.update")}</a></p>;
   return <SongSwitch desktop={desktop} />;
 }
 

@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.4"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.5"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -74,7 +74,7 @@ function openMain() {
   main.webContents.setWindowOpenHandler(({ url }) => {
     // The Install / Update POS app button: download the installer in the normal browser, never inside the register.
     // ("/pos-app" also starts with the POS url ".../pos", so this check must come first.)
-    try { if (new URL(url).pathname === "/pos-app") { shell.openExternal(url); return { action: "deny" }; } } catch { /* fall through */ }
+    try { const u = new URL(url); if (u.pathname === "/pos-app" || (u.hostname === "github.com" && u.pathname.endsWith("/RebornPOS-Setup.exe"))) { shell.openExternal(url); return { action: "deny" }; } } catch { /* fall through */ }
     if (!url.startsWith(config.url || DEFAULT_URL)) { shell.openExternal(url); return { action: "deny" }; }
     // The customer screen goes full screen on the second monitor (the one facing the customer); with one monitor it is a normal window.
     if (new URL(url).pathname === "/customer") {
@@ -86,6 +86,8 @@ function openMain() {
     }
     return { action: "allow" };
   });
+  // Belt-and-braces: an installer download started inside the register is handed to the normal browser instead of being swallowed.
+  main.webContents.session.on("will-download", (event, item) => { const u = item.getURL(); if (u.includes("RebornPOS-Setup.exe")) { event.preventDefault(); shell.openExternal(u); } });
   main.webContents.on("did-fail-load", (_event, _code, _text, _url, isMainFrame) => { if (isMainFrame) setTimeout(() => main && main.loadURL(readConfig().url || DEFAULT_URL), 5000); });
   main.on("closed", () => { main = null; });
 }
