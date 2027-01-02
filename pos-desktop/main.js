@@ -5,8 +5,8 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
-const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.5"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem } = require("./printerRouting");
+const APP_VERSION = "1.3.6"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -120,6 +120,8 @@ async function printHtml(html, target = "counter") {
   try { printers = main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault, status: p.status })) : []; } catch { /* chooseCounterPrinter errors loudly */ }
   const choice = chooseCounterPrinter(printers, config.printerName, wifiIp);
   if (choice.error) return { ok: false, error: choice.error, target, version: APP_VERSION, printers: printers.map((p) => p.name) };
+  const statusProblem = printerStatusProblem(choice.status);
+  if (statusProblem) return { ok: false, error: `front printer "${choice.name}" is ${statusProblem} in Windows — open Windows Printers, resume/clear queue, check USB/paper, then Test main printer`, target, printer: choice.name, printerStatus: choice.status, version: APP_VERSION };
   if (choice.name !== config.printerName) writeConfig({ printerName: choice.name }); // persist auto-pick so picker shows it
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
@@ -127,8 +129,12 @@ async function printHtml(html, target = "counter") {
     win.webContents.on("did-fail-load", (_e, code, desc) => { clearTimeout(timer); win.destroy(); resolve({ ok: false, error: `print page failed to load (${desc || code})`, target, printer: choice.name, version: APP_VERSION }); });
     win.webContents.on("did-finish-load", async () => {
       try { await win.webContents.executeJavaScript("Promise.race([Promise.all([...document.images].map(i=>i.complete?1:new Promise(r=>{i.onload=i.onerror=r}))),new Promise(r=>setTimeout(r,4000))])"); } catch {}
+      const done = (ok, reason, retried) => { clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : `${reason || "printer refused"} on "${choice.name}"${retried ? " (also retried with driver paper size)" : ""} — check Windows Printers queue (paused/offline/stuck jobs), USB cable, paper`, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning, retried && ok ? "driver rejected 80x297mm page, printed with driver paper size" : ""].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION }); };
       win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" }, pageSize: { width: 80000, height: 297000 }, scaleFactor: 100, landscape: false }, (ok, reason) => {
-        clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION });
+        if (ok) return done(true, "", false);
+        // Some Receipt Printer drivers reject a custom 80x297mm page and spool nothing:
+        // retry once with the driver's own paper size (the pre-v1.3.4 path that printed).
+        win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" } }, (ok2, reason2) => done(ok2, reason2 || reason, true));
       });
     });
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
