@@ -8,6 +8,7 @@ import { itemsOfKind, kindTotals } from "@shared/closingKind";
 import { readSplit } from "@shared/payments";
 import { formatReceiptDateTime, groupByKind, receiptKind, stockDaySections, type MenuKind } from "@shared/orderTicket";
 import { percentOf } from "@shared/taxFees";
+import rwgLogo from "@assets/rwg-logo.png";
 
 interface Item { name: string; qty: number; price: string | number; lineTotal: string | number; status?: string; isFree?: boolean; commissionStaffName?: string | null; commissionPercent?: string | number | null; station?: string | null; kind?: MenuKind; productId?: number | null; category?: string | null; }
 // Lines that left the bill (rejected, lost) are not on the receipt: they are not in its total either.
@@ -37,7 +38,7 @@ const RECEIPT_NUMBER_DIGITS = 3;
 const receiptNumber = (o: Order) => (o.receiptSeq ? String(o.receiptSeq).padStart(RECEIPT_NUMBER_DIGITS, "0") : "");
 // What "Save as PDF" proposes as the file name: Receipt_2026-10-17_001 (the venue day and the customer's number of that day).
 const receiptFileName = (o: Order) => (o.receiptSeq && o.receiptDay ? `Receipt_${o.receiptDay}_${receiptNumber(o)}` : undefined);
-const logoSrc = (u?: string) => (u ? u : "https://rebornwave.group/receipt-logo.svg"); // saved logo exactly as before (RWG); fallback only if none saved
+const logoSrc = (_u?: string) => (rwgLogo.startsWith("data:") || rwgLogo.startsWith("http") ? rwgLogo : `https://rebornwave.group${rwgLogo.startsWith("/") ? "" : "/"}${rwgLogo}`); // RWG logo only (Zen): never the gold house logo, saved or fallback
 const esc = (s: any) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
 
 // The roll in this printer: its width and how far the print is moved to the right. A 58 mm roll in an 80 mm printer often sits against one side, so the left of every line would print in the air.
@@ -89,7 +90,7 @@ export async function syncReceiptSettings(): Promise<boolean> {
   return false;
 }
 const NARROW_PAPER_MM = 60;
-const NARROW_SIDE_PADDING_MM = 1.5;
+const NARROW_SIDE_PADDING_MM = 3; // front narrow paper: keep prices off the right edge (clipped in Zen photo)
 const buildCss = (fullWidth = false) => {
   // fullWidth = the paper test ruler: the whole 80 mm head, no shift, so it shows where the paper really is.
   const { widthMm, shiftMm } = fullWidth ? { widthMm: 80, shiftMm: 0 } : getReceiptPaper();
@@ -99,9 +100,10 @@ const buildCss = (fullWidth = false) => {
   /* A thermal printer turns grey into faint dots, so everything is solid black, bold and slightly thickened. */
   body { width:${widthMm}mm; margin-left:${shiftMm}mm; padding:6mm ${sidePaddingMm}mm; color:#000; font-weight:700; -webkit-text-stroke:0.35px #000; }
   .c { text-align:center; } .b { font-weight:bold; }
-  img.logo { max-width:40mm; max-height:22mm; object-fit:contain; margin:0 auto 4px; display:block; }
+  img.logo { max-width:30mm; max-height:18mm; object-fit:contain; margin:0 auto 4px; display:block; }
   .name { font-size:15px; font-weight:bold; }
-  .row { display:flex; justify-content:space-between; font-size:12px; line-height:1.5; }
+  .row { display:flex; justify-content:space-between; font-size:11px; line-height:1.5; }
+  .row.date { font-size:10px; white-space:nowrap; } .row.date > span:first-child { overflow-wrap:normal; }
   /* The amount stays on one line ("RP 300,000" never splits); a long name wraps instead. */
   .row > span:last-child { white-space:nowrap; flex-shrink:0; margin-left:2mm; }
   .row > span:first-child { min-width:0; overflow-wrap:anywhere; }
@@ -168,7 +170,7 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
     ${o.tableNumber ? `<div class="row"><span>${tr("pos.rc.table")}</span><span>${esc(o.tableNumber)}</span></div>` : ""}
     ${o.memberName ? `<div class="row"><span>${tr("pos.rc.member")}</span><span>${esc(o.memberName)}</span></div>` : ""}
     ${o.salesStaffName ? `<div class="row"><span>${tr("pos.rc.servedBy")}</span><span>${esc(o.salesStaffName)}</span></div>` : ""}
-    <div class="row"><span>${tr("pos.rc.date")}</span><span>${esc(when)}</span></div>
+    <div class="row date"><span>${tr("pos.rc.date")}</span><span>${esc(when)}</span></div>
     <hr/>
     ${items}${topUpLine(o)}
     <hr/>
@@ -280,7 +282,7 @@ export function printReceipt(order: Order, meta: ReceiptMeta, opts: { duplicate?
 }
 // The bill handed to the customer before they pay: what they ordered and the total due. Not a receipt (no payment, no commission, no QR).
 export function printBill(order: Order, meta: ReceiptMeta) {
-  return printDoc(`<div class="c b" style="font-size:14px;margin-bottom:4px;">${tr("pos.rc.billTitle")}</div>` + receiptHtml(order, meta, tr("pos.rc.billNote")), `Bill_${order.orderNo}`, false, "counter");
+  return printDoc(receiptHtml(order, meta, tr("pos.rc.billNote")), `Bill_${order.orderNo}`, false, "counter"); // Zen: no "BILL — please pay" line
 }
 // A bill the customer has not paid (kept on account): says who owes it, so the slip can be kept or handed over.
 export function printOnAccountBill(order: Order, meta: ReceiptMeta, who: { customer: string; phone?: string; day?: string }) {

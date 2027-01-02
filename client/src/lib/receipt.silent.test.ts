@@ -18,7 +18,7 @@ test("canPrintSilently: phone bridge false, desktop true", async () => {
   await printReceipt({ orderNo: "B1", items: [], total: 1 } as any, {} as any);
   await printBill({ orderNo: "B1", tableNumber: "Ko aming", salesStaffName: "Felix", subtotal: 300000, serviceFee: 15000, serviceFeePercent: 5, total: 315000, items: [{ name: "HEINEKEN Beer PINT 330ml", qty: 16, price: 18750, lineTotal: 300000 }] } as any, {} as any);
   const bill = htmls[htmls.length - 1];
-  assert.match(bill, /receipt-logo\.svg/); // logo on top even with no saved logo
+  assert.match(bill, /rwg-logo/); // logo on top even with no saved logo
   assert.match(bill, /@media print \{ @page \{ margin:0; \} \}/); // prior design exact: no forced page size
   assert.equal(bill.split("HEINEKEN").length - 1, 1); // item once, not duplicated side-by-side
   assert.match(bill, /RP 300,000/); assert.match(bill, /RP 315,000/);

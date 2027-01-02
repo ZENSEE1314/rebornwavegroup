@@ -52,7 +52,7 @@ function buildEscPos({ bits, rowBytes, height }, leftDots, widthDots) {
 async function renderReceipt(html, widthDots) {
   const widthMm = widthDots / DOTS_PER_MM;
   const zoom = DOTS_PER_MM / CSS_PX_PER_MM; // CSS pixels -> printer dots, so 12px text stays 3 mm tall on paper
-  const override = `<style>html,body{background:#fff !important}body{width:${widthMm}mm !important;margin:0 !important;padding-left:1.5mm !important;padding-right:1.5mm !important}</style>`;
+  const override = `<style>html,body{background:#fff !important}body{width:${widthMm}mm !important;margin:0 !important;padding-left:2mm !important;padding-right:3.5mm !important}</style>`;
   const page = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, override + "</head>") : override + html;
   const win = new BrowserWindow({ show: false, width: widthDots, height: 600, useContentSize: true, webPreferences: { offscreen: true, sandbox: true } });
   try {
