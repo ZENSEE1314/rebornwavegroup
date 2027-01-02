@@ -20,6 +20,6 @@ test("canPrintSilently: phone bridge false, desktop true", async () => {
   assert.deepEqual(targets, ["wifi", "counter", "counter"]); // bill/receipt counter only
   (globalThis as any).window.rebornDesktop = { printerRouting: 2, printHtml: async (_h: string, target: string) => { targets.push(target); return { ok: true }; } };
   assert.equal(await printBill({ orderNo: "B2", items: [], total: 1 } as any, {} as any), false); // old app: bill blocked, never Wi-Fi
-  assert.match(lastPrintError(), /v1\.3\.0/);
+  assert.match(lastPrintError(), /v1\.3\.1/);
   assert.deepEqual(targets, ["wifi", "counter", "counter"]);
 });

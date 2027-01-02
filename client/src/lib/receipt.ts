@@ -230,13 +230,13 @@ async function printDoc(inner: string, fileName?: string, fullWidth = false, tar
   const desktop = (window as any).rebornDesktop;
   if (desktop?.printHtml) {
     // Old desktop apps ignore target and send bills to Wi-Fi: block counter prints until v1.3.0 (routing 3).
-    if (target === "counter" && desktop.printerRouting !== 3) {
-      lastPrintErrorText = "Old POS app sends bills to Wi-Fi printer — install POS app v1.3.0 from rebornwave.group/pos-app, close old app, reopen";
+    if (target === "counter" && !(desktop.printerRouting >= 3)) {
+      lastPrintErrorText = "Old POS app sends bills to Wi-Fi printer — install POS app v1.3.1 from rebornwave.group/pos-app, close old app, reopen";
       return false;
     }
     try {
       const result = await desktop.printHtml(fullHtml, target);
-      lastPrintDestinationText = String(result?.printer || (target === "wifi" ? "Wi-Fi printer" : "counter printer")) + (result?.version ? ` (POS app v${result.version})` : "");
+      lastPrintDestinationText = String(result?.printer || (target === "wifi" ? "Wi-Fi printer" : "counter printer")) + (result?.version ? ` (POS app v${result.version})` : "") + (result?.warning ? ` — ${result.warning}` : "");
       lastPrintErrorText = result?.ok === false ? String(result?.error || "printer refused the job") : "";
       return result?.ok !== false;
     } catch (e: any) { lastPrintErrorText = String(e?.message || e || "desktop print failed"); return false; }

@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.0"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.1"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -103,21 +103,24 @@ async function printHtml(html, target = "counter") {
     return { ...r, target, printer: `Wi-Fi ${wifiIp}:9100`, version: APP_VERSION };
   }
   // COUNTER / BILL: never Wi-Fi IP, never Wi-Fi-named Windows printer, no silent fallback.
+  let ipWarning = "";
   if (counterIp && config.directPrint) {
     const r = await printDirect(html, { host: counterIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-    return { ...r, target, printer: `Counter IP ${counterIp}:9100`, version: APP_VERSION };
+    if (r.ok) return { ...r, target, printer: `Counter IP ${counterIp}:9100`, version: APP_VERSION };
+    ipWarning = `counter IP ${counterIp}:9100 failed (${r.error || "no answer"}) — fell back to USB counter printer; clear Counter IP in POS card if main printer is USB`;
   }
   let printers = [];
-  try { printers = main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []; } catch { /* chooseCounterPrinter errors loudly */ }
+  try { printers = main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault, status: p.status })) : []; } catch { /* chooseCounterPrinter errors loudly */ }
   const choice = chooseCounterPrinter(printers, config.printerName, wifiIp);
   if (choice.error) return { ok: false, error: choice.error, target, version: APP_VERSION, printers: printers.map((p) => p.name) };
   if (choice.name !== config.printerName) writeConfig({ printerName: choice.name }); // persist auto-pick so picker shows it
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
     const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout", target, printer: choice.name, version: APP_VERSION }); }, PRINT_WINDOW_MS);
+    win.webContents.on("did-fail-load", (_e, code, desc) => { clearTimeout(timer); win.destroy(); resolve({ ok: false, error: `print page failed to load (${desc || code})`, target, printer: choice.name, version: APP_VERSION }); });
     win.webContents.on("did-finish-load", () => {
       win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" } }, (ok, reason) => {
-        clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason, target, printer: choice.name, source: choice.source, version: APP_VERSION });
+        clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION });
       });
     });
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
@@ -138,7 +141,7 @@ function openDrawer() {
 ipcMain.handle("reborn:print", (_event, html, target) => printHtml(String(html || ""), target === "wifi" ? "wifi" : "counter"));
 ipcMain.handle("reborn:drawer", () => openDrawer());
 // The song system key stays inside the app: pages get the settings without it.
-const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 3 }; };
+const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 4 }; };
 ipcMain.handle("reborn:config:get", () => publicConfig());
 ipcMain.handle("reborn:song:status", (event) => (isFromPos(event) ? songBridge.status() : null));
 ipcMain.handle("reborn:song:set", (event, link) => {
@@ -174,7 +177,7 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   if (main && (before.url !== after.url || before.fullScreen !== after.fullScreen)) { main.setFullScreen(after.fullScreen); main.loadURL(after.url); }
   return publicConfig();
 });
-ipcMain.handle("reborn:printers", async () => (main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault })) : []));
+ipcMain.handle("reborn:printers", async () => (main ? (await main.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault, status: p.status, description: p.description || "" })) : []));
 ipcMain.handle("reborn:testDrawer", () => openDrawer());
 // A test slip with a frame, a ruler and the widest lines a receipt has, to see at once whether anything is cut.
 ipcMain.handle("reborn:testPrint", (_event, target) => {
