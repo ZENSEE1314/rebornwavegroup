@@ -1,8 +1,12 @@
 // Driver-free receipt printing: the receipt (HTML) is drawn into a picture exactly as wide as the printer's print area, turned into black and white dots and sent
 // straight to the printer's port 9100 as ESC/POS raster data. No Windows printer driver, no paper size, no browser print scaling: what is drawn is what is printed
 // (Chinese names and logos too, because they are only pixels to the printer).
-const { BrowserWindow } = require("electron");
+let BrowserWindow; try { ({ BrowserWindow } = require("electron")); } catch { /* unit tests */ }
 const net = require("net");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
 
 const DOTS_PER_MM = 8; // a 203 dpi receipt head
 const CSS_PX_PER_MM = 96 / 25.4;
@@ -78,13 +82,66 @@ function send(host, port, data) {
   });
 }
 
-// widthMm = the part of the paper that prints; leftMm = the gap from the head's left edge (a narrow roll in a wide printer).
-async function printDirect(html, { host, port = 9100, widthMm, leftMm = 0 }) {
+// Same clean raster bytes kitchen gets over network, reusable for front USB.
+async function renderEscPosBytes(html, { widthMm, leftMm = 0 }) {
   const widthDots = mmToDots(widthMm);
   const leftDots = Math.max(0, Math.round(leftMm * DOTS_PER_MM));
   const { bitmap, width, height } = await renderReceipt(html, widthDots);
   const { bits, rowBytes } = toBits(bitmap, width, height);
-  return send(host, port, buildEscPos({ bits, rowBytes, height }, leftDots, widthDots));
+  return buildEscPos({ bits, rowBytes, height }, leftDots, widthDots);
+}
+// widthMm = the part of the paper that prints; leftMm = the gap from the head's left edge (a narrow roll in a wide printer).
+async function printDirect(html, { host, port = 9100, widthMm, leftMm = 0 }) {
+  return send(host, port, await renderEscPosBytes(html, { widthMm, leftMm }));
+}
+// Windows spooler RAW datatype: bytes go to USB printer untouched, driver paper/N-up cannot shrink or duplicate.
+// Printer name + file pass via environment, never interpolated into script.
+const RAW_PS = `
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public class RawPrint {
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Ansi)] public class DOCINFOA { [MarshalAs(UnmanagedType.LPStr)] public string pDocName; [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile; [MarshalAs(UnmanagedType.LPStr)] public string pDataType; }
+ [DllImport("winspool.Drv", EntryPoint="OpenPrinterA", SetLastError=true, CharSet=CharSet.Ansi)] public static extern bool OpenPrinter(string src, out IntPtr h, IntPtr p);
+ [DllImport("winspool.Drv", EntryPoint="ClosePrinter", SetLastError=true)] public static extern bool ClosePrinter(IntPtr h);
+ [DllImport("winspool.Drv", EntryPoint="StartDocPrinterA", SetLastError=true, CharSet=CharSet.Ansi)] public static extern bool StartDocPrinter(IntPtr h, int level, [In] DOCINFOA di);
+ [DllImport("winspool.Drv", EntryPoint="EndDocPrinter", SetLastError=true)] public static extern bool EndDocPrinter(IntPtr h);
+ [DllImport("winspool.Drv", EntryPoint="StartPagePrinter", SetLastError=true)] public static extern bool StartPagePrinter(IntPtr h);
+ [DllImport("winspool.Drv", EntryPoint="EndPagePrinter", SetLastError=true)] public static extern bool EndPagePrinter(IntPtr h);
+ [DllImport("winspool.Drv", EntryPoint="WritePrinter", SetLastError=true)] public static extern bool WritePrinter(IntPtr h, byte[] buf, int count, out int written);
+ public static string Send(string printer, byte[] bytes) {
+  IntPtr h; if (!OpenPrinter(printer, out h, IntPtr.Zero)) return "OpenPrinter failed " + Marshal.GetLastWin32Error();
+  try {
+   var di = new DOCINFOA { pDocName = "Reborn receipt", pDataType = "RAW" };
+   if (!StartDocPrinter(h, 1, di)) return "StartDocPrinter failed " + Marshal.GetLastWin32Error();
+   try {
+    if (!StartPagePrinter(h)) return "StartPagePrinter failed " + Marshal.GetLastWin32Error();
+    int written; bool ok = WritePrinter(h, bytes, bytes.Length, out written);
+    EndPagePrinter(h);
+    if (!ok || written != bytes.Length) return "WritePrinter wrote " + written + "/" + bytes.Length;
+    return "OK";
+   } finally { EndDocPrinter(h); }
+  } finally { ClosePrinter(h); }
+ }
+}
+"@
+$bytes=[IO.File]::ReadAllBytes($env:REBORN_RAW_FILE)
+$result=[RawPrint]::Send($env:REBORN_PRINTER,$bytes)
+if ($result -ne 'OK') { throw $result }
+Write-Output 'OK'
+`;
+function sendRawToWindowsPrinter(printerName, bytes) {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") { resolve({ ok:false, error:"raw USB print is Windows only" }); return; }
+    const file = path.join(os.tmpdir(), `reborn-raw-${process.pid}-${Date.now()}.bin`);
+    try { fs.writeFileSync(file, bytes); } catch (e) { resolve({ ok:false, error:String(e.message||e) }); return; }
+    const child = spawn("powershell.exe", ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",RAW_PS], { env:{...process.env, REBORN_PRINTER:printerName, REBORN_RAW_FILE:file}, windowsHide:true });
+    let out="", err="";
+    const timer=setTimeout(()=>{ child.kill(); resolve({ok:false,error:"raw USB print timeout"}); },20000);
+    child.stdout.on("data",d=>out+=d); child.stderr.on("data",d=>err+=d);
+    child.on("error",e=>{clearTimeout(timer); try{fs.unlinkSync(file)}catch{} resolve({ok:false,error:String(e.message||e)});});
+    child.on("close",code=>{clearTimeout(timer); try{fs.unlinkSync(file)}catch{} resolve(code===0 && out.includes("OK") ? {ok:true} : {ok:false,error:(err||out||`powershell exit ${code}`).trim().slice(0,300)});});
+  });
 }
 
-module.exports = { printDirect, renderReceipt, toBits, buildEscPos, mmToDots, DOTS_PER_MM };
+module.exports = { printDirect, renderEscPosBytes, sendRawToWindowsPrinter, RAW_PS, renderReceipt, toBits, buildEscPos, mmToDots, DOTS_PER_MM };
