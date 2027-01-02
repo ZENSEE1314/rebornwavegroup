@@ -5757,7 +5757,7 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
   // ── Kitchen / bar screen (pages/reborn-kitchen.tsx): what still has to be served, and the dockets still to print ──
   const stationOf = (value: unknown): string => (STATIONS as string[]).includes(String(value)) ? String(value) : "all";
   const KITCHEN_ITEMS = (cid: number, station: string, onlyUnprinted: boolean) => sql`FROM pos_ticket_items i JOIN pos_tickets t ON t.id = i.order_id LEFT JOIN pos_products p ON p.id = i.product_id
-    WHERE t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND (${station} = 'all' OR i.station = ${station}) ${onlyUnprinted ? sql`AND i.printed_at IS NULL` : sql``}`;
+    WHERE t.company_id = ${cid} AND t.status = 'open' AND i.status = 'accepted' AND i.product_id IS NOT NULL AND COALESCE(p.is_service,false)=false AND p.package_kind IS NULL AND (${station} = 'all' OR i.station = ${station}) ${onlyUnprinted ? sql`AND i.printed_at IS NULL` : sql``}`;
   const groupByOrder = (rows: any[]) => {
     const orders = new Map<number, any>();
     for (const r of rows) {
@@ -5781,8 +5781,8 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     // Postgres (join/RETURNING referencing the update target), so nothing ever claimed.
     const stationClause = station === "all" ? sql`` : sql`AND i.station = ${station}::text`;
     const result = await db.execute(sql`WITH claimed AS (
-        UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t
-        WHERE t.id = i.order_id AND t.company_id = ${cid}::int AND t.status = 'open'
+        UPDATE pos_ticket_items i SET printed_at = now() FROM pos_tickets t LEFT JOIN pos_products p ON p.id = i.product_id
+        WHERE t.id = i.order_id AND t.company_id = ${cid}::int AND t.status = 'open' AND i.product_id IS NOT NULL AND COALESCE(p.is_service,false)=false AND p.package_kind IS NULL
           AND i.status IN ('accepted', 'ready', 'served') AND COALESCE(i.added_at, t.created_at) >= now() - interval '18 hours'
           AND i.printed_at IS NULL ${stationClause}
         RETURNING i.id
@@ -6125,7 +6125,11 @@ function receiptQrOf(settings: any): { text: string; caption: string } | null {
     const rows = await db.select().from(posTickets).where(and(eq(posTickets.companyId, cid), eq(posTickets.status, status), range)).orderBy(desc(sql`COALESCE(${posTickets.paidAt}, ${posTickets.createdAt})`)).limit(range ? 3000 : 100);
     const numbers = status === "open" ? new Map<number, { seq: number; day: string }>() : await receiptNumbers(cid, rows.map((o) => o.id));
     const ids = rows.map((o) => o.id);
-    const allItems = ids.length ? await db.select().from(posTicketItems).where(inArray(posTicketItems.orderId, ids)) : [];
+    const allItemsRaw = ids.length ? await db.select().from(posTicketItems).where(inArray(posTicketItems.orderId, ids)) : [];
+    const prodIds = Array.from(new Set(allItemsRaw.map((i:any)=>i.productId).filter(Boolean)));
+    const prods = prodIds.length ? await db.select({id:posProducts.id,category:posProducts.category,station:posProducts.station,isService:posProducts.isService,packageKind:posProducts.packageKind}).from(posProducts).where(inArray(posProducts.id, prodIds)) : [];
+    const prodById = new Map(prods.map((p:any)=>[p.id,p]));
+    const allItems = allItemsRaw.map((i:any)=>{ const p=prodById.get(i.productId); return {...i, kind: receiptKind({productId:i.productId??null, category:p?.category, station:i.station||p?.station, isService:!!p?.isService, isPackage:!!p?.packageKind})}; });
     const itemsOf = new Map<number, typeof allItems>();
     for (const item of allItems) itemsOf.set(item.orderId, [...(itemsOf.get(item.orderId) || []), item]);
     res.json(rows.map((o) => ({ ...o, receiptSeq: numbers.get(o.id)?.seq, receiptDay: numbers.get(o.id)?.day, items: itemsOf.get(o.id) || [] })));
