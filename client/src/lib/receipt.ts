@@ -200,7 +200,7 @@ function receiptHtml(o: Order, m: ReceiptMeta, copyLabel: string, withQr = false
 const kindLabel = (kind: MenuKind) => tr(kind === "food" ? "pos.rc.food" : kind === "drink" ? "pos.rc.drink" : "pos.rc.otherKind");
 function kitchenHtml(o: Order, title?: string, reprint = false, copy = 1, copies = 1) {
   const when = formatReceiptDateTime(o.addedAt || o.createdAt || Date.now(), localeTag());
-  const items = groupByKind(o.items || [], (it) => receiptKind(it))
+  const items = groupByKind((o.items || []).filter((it) => receiptKind(it) !== "other"), (it) => receiptKind(it)) // Zen: service/other items never print; food+drink kitchen only
     .map((section) => `<div class="ksec">${esc(kindLabel(section.kind))}</div>` + section.items.map((it) => `<div class="kitem">${it.qty} × ${esc(it.name)}${it.isFree ? ` — ${esc(tr("pos.rc.free"))}` : ""}</div>`).join(""))
     .join("");
   return `
@@ -330,7 +330,8 @@ export function printPaperTest() {
   return printDoc(`<div style="position:relative;width:${RULER_MM}mm;height:16mm;margin-left:-4mm">${marks.join("")}</div><div class="c b" style="font-size:11px;margin-top:2mm;">${esc(tr("pos.rc.paperTestTitle"))}</div><div class="muted" style="margin-top:2mm;">${esc(tr("pos.rc.paperTestHelp"))}</div>`, undefined, true);
 }
 export function printKitchen(order: Order, title?: string, opts: { reprint?: boolean; copy?: number; copies?: number; target?: PrintTarget } = {}) {
-  return printDoc(kitchenHtml(order, title, !!opts.reprint, opts.copy || 1, opts.copies || 1), undefined, false, opts.target || "counter");
+  if (!(order.items || []).some((it) => receiptKind(it) !== "other")) return Promise.resolve(true); // service-only: no paper anywhere
+  return printDoc(kitchenHtml(order, title, !!opts.reprint, opts.copy || 1, opts.copies || 1), undefined, false, opts.target || "wifi");
 }
 
 /**

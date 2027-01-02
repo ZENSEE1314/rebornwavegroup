@@ -54,7 +54,7 @@ export default function RebornKitchen() {
 
   const titleFor = (value: string) => (value === "bar" ? t("pos.kitchen.docketBar") : value === "dessert" ? t("pos.kitchen.docketDessert") : undefined);
   // Same copies setting as the counter (default 2): whichever silent screen claims, 2 pcs come out.
-  const printOrder = (order: KitchenOrder, reprint = false) => printOrderCopies(order, 2, (_o, copy, total) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderedByName: (order as any).orderedByName || undefined, orderMode: order.orderMode || undefined, createdAt: (order as any).addedAt || order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station), { reprint, copy, copies: total, target: copy === 1 ? "counter" : "wifi" }));
+  const printOrder = (order: KitchenOrder, reprint = false) => printOrderCopies(order, 1, (_o, copy, total) => printKitchen({ orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined, orderedByName: (order as any).orderedByName || undefined, orderMode: order.orderMode || undefined, createdAt: (order as any).addedAt || order.createdAt, items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })) } as any, titleFor(order.items[0]?.station || station), { reprint, copy, copies: total, target: "wifi" }));
   // Only a screen that prints with no press may claim dockets. A browser/tablet claiming one popped
   // a print window and waited for a tap — and took the docket away from the counter POS app.
   const [silent, setSilent] = useState(canPrintSilently);

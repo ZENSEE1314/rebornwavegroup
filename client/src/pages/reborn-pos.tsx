@@ -746,12 +746,12 @@ function CounterAutoPrint() {
   // A confirmed order prints its copies by itself (COPY 1 / COPY 2), no press. If any copy fails,
   // the whole docket is handed back and both copies retry together.
   // Zen split: copy 1 counter printer, copy 2 new Wi-Fi printer. Total 2, never 2+2.
-  const printOrder = (order: ClaimedOrder, reprint = false) => printOrderCopies(order, 2, (_o, copy, total) => printKitchen({
+  const printOrder = (order: ClaimedOrder, reprint = false) => printOrderCopies(order, 1, (_o, copy, total) => printKitchen({
     orderNo: order.orderNo, tableNumber: order.tableNumber || undefined, memberName: order.memberName || undefined,
     orderedByName: order.orderedByName || undefined, orderMode: order.orderMode || undefined,
     createdAt: order.addedAt || order.createdAt,
     items: order.items.map((item) => ({ ...item, price: 0, lineTotal: 0 })),
-  } as any, t("pos.rc.newOrder"), { reprint, copy, copies: total, target: copy === 1 ? "counter" : "wifi" }));
+  } as any, t("pos.rc.newOrder"), { reprint, copy, copies: total, target: "wifi" }));
 
   useEffect(() => {
     if (!isDesktop || !isOn) return;
@@ -840,7 +840,7 @@ function CounterAutoPrint() {
     setTestBusy(true);
     try {
       if ((window as any).rebornDesktop?.setConfig) await saveNetworkPrinter();
-      const ok = await printKitchen({ orderNo: "TEST", tableNumber: target === "counter" ? "COUNTER" : "WI-FI", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0 }] } as any, t("pos.counter.testTitle"), { target });
+      const ok = await printKitchen({ orderNo: "TEST", tableNumber: target === "counter" ? "COUNTER" : "WI-FI", createdAt: new Date().toISOString(), items: [{ id: 0, name: t("pos.counter.testItem"), qty: 1, price: 0, lineTotal: 0, kind: "drink" }] } as any, t("pos.counter.testTitle"), { target });
       setDiag({ at: Date.now(), kind: ok ? "printed" : "error", detail: ok ? `${t("pos.counter.testOk")} → ${lastPrintDestination()}` : (lastPrintError() || "printer refused the job") });
       if (!ok) setWarning(true);
     } catch (e: any) {
@@ -875,14 +875,14 @@ function CounterAutoPrint() {
           {isOn ? t("pos.counter.onStatus", { n: copies }) : t("pos.counter.offStatus")}
         </p>
       )}
-      <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
+      <p className="mt-2 text-xs font-semibold text-white/70">Food + drinks: kitchen printer 1 set only · service items no print · bills front only</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.10), close old app fully, reopen. Card must show v1.3.10.</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.11), close old app fully, reopen. Card must show v1.3.11.</p>}
           {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.8"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
           <div className="mb-2 rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-2.5">
           <p className="mb-1 text-sm font-bold text-emerald-100">1 · Main printer — counter</p>
-          <p className="mb-2 text-[11px] text-white/55">Bills print here only + order copy 1. Narrow front paper (58mm, 48mm print width), clean raw print like kitchen. Choose USB main printer.</p>
+          <p className="mb-2 text-[11px] text-white/55">Bills print here only. Orders do not print here. Narrow front paper (58mm, 48mm print width), clean raw print like kitchen. Choose USB main printer.</p>
           <label className="mb-2 block text-xs font-semibold text-white/70">
             Main printer for bills (USB, not kitchen Wi-Fi)
             <select value={counterPrinterName} onChange={(e) => { const v = e.target.value; setCounterPrinterName(v); (window as any).rebornDesktop?.setConfig?.({ printerName: v }).catch(() => {}); }} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-sm text-white">
@@ -901,7 +901,7 @@ function CounterAutoPrint() {
           </div>
           <div className="rounded-xl border border-amber-400/30 bg-amber-500/5 p-2.5">
           <p className="mb-1 text-sm font-bold text-amber-100">2 · Kitchen printer — Wi-Fi</p>
-          <p className="mb-2 text-[11px] text-white/55">Order copy 2 only. Kitchen 80mm paper (72mm print width). Bills never print here.</p>
+          <p className="mb-2 text-[11px] text-white/55">Food + drink orders 1 set only. Kitchen 80mm paper (72mm print width). Bills never print here.</p>
           <label className="block text-xs font-semibold text-white/70">
             Kitchen Wi-Fi printer IP (ESC/POS port 9100)
             <span className="mt-1 flex gap-2">
@@ -1244,12 +1244,12 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
     setPrintingItemId(it.id);
     try {
       const d = await post(`/api/reborn/pos/items/${it.id}/print`);
-      const ok = await printOrderCopies(d.order, 2, (_o, copy, total) => printKitchen({
+      const ok = await printOrderCopies(d.order, 1, (_o, copy, total) => printKitchen({
         orderNo: d.order.orderNo, tableNumber: d.order.tableNumber || undefined, memberName: d.order.memberName || undefined,
         orderedByName: d.order.orderedByName || undefined, orderMode: d.order.orderMode || undefined,
         createdAt: d.order.addedAt || d.order.createdAt,
         items: d.order.items.map((item: any) => ({ ...item, price: 0, lineTotal: 0 })),
-      } as any, t("pos.rc.newOrder"), { reprint: !!d.reprint, copy, copies: total, target: copy === 1 ? "counter" : "wifi" }));
+      } as any, t("pos.rc.newOrder"), { reprint: !!d.reprint, copy, copies: total, target: "wifi" }));
       if (ok) toast({ title: t("pos.item.printed") });
       else {
         if (!d.reprint) await post("/api/reborn/kitchen/unclaim", { itemIds: d.itemIds }).catch(() => {});
@@ -1409,7 +1409,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
               <button onClick={() => { const el = document.getElementById(`merge-${order.id}`) as HTMLSelectElement; const into = Number(el?.value); if (into && confirm(t("pos.mergeConfirm"))) mergeInto.mutate(into); }} className="px-4 rounded-xl bg-white/10 text-sm font-semibold">{t("pos.merge")}</button>
             </div>
           )}
-          <button onClick={() => void (async () => { const front = await printKitchen({ ...order }, undefined, { copy: 1, copies: 2, target: "counter" }); const frontErr = lastPrintError(); const kitchen = await printKitchen({ ...order }, undefined, { copy: 2, copies: 2, target: "wifi" }); const kitchenErr = lastPrintError(); toast(front && kitchen ? { title: "Kitchen ticket sent: front 1 + kitchen 1 — check paper" } : { title: `Kitchen ticket: front ${front ? "sent" : "FAILED"} · kitchen ${kitchen ? "sent" : "FAILED"}`, description: [front ? "" : `Front: ${frontErr || "no answer"}`, kitchen ? "" : `Kitchen: ${kitchenErr || "no answer"}`].filter(Boolean).join(" · "), variant: "destructive" }); })()} className="w-full py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm font-semibold mb-3 flex items-center justify-center gap-2"><Printer className="w-4 h-4" /> {t("pos.printKitchen")} (front 1 + kitchen 1)</button>
+          <button onClick={() => void (async () => { const kitchen = await printKitchen({ ...order }, undefined, { copy: 1, copies: 1, target: "wifi" }); toast(kitchen ? { title: "Kitchen ticket sent: kitchen 1 set — check paper" } : { title: "Kitchen ticket FAILED", description: lastPrintError() || "no answer", variant: "destructive" }); })()} className="w-full py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm font-semibold mb-3 flex items-center justify-center gap-2"><Printer className="w-4 h-4" /> {t("pos.printKitchen")} (kitchen 1 set)</button>
           <div className="rounded-2xl border border-white/10 bg-[#160f2a] p-3">
             <p className="font-bold text-sm mb-2">{t("pos.takePayment", { amount: rp(total) })}</p>
             <div className="grid grid-cols-2 gap-2 mb-2">
