@@ -4,9 +4,9 @@ const { app, BrowserWindow, Menu, ipcMain, powerSaveBlocker, screen, shell } = r
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
-const { printDirect } = require("./escpos");
+const { printDirect, renderEscPosBytes, sendRawToWindowsPrinter } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem } = require("./printerRouting");
-const APP_VERSION = "1.3.7"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.8"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -19,7 +19,7 @@ const DRAWER_TIMEOUT_MS = 3000;
 const PRINT_WINDOW_MS = 20000;
 
 const configFile = () => path.join(app.getPath("userData"), "config.json");
-const DEFAULTS = { url: DEFAULT_URL, printerName: "", counterPrinterIp: "", wifiPrinterIp: "192.168.1.108", drawerIp: "192.168.1.108", fullScreen: true, directPrint: true, printWidthMm: 72, printLeftMm: 0 }; // counter = USB/default Windows (or counterPrinterIp); new HF-LPT230 Wi-Fi = wifiPrinterIp
+const DEFAULTS = { url: DEFAULT_URL, printerName: "", counterPrinterIp: "", wifiPrinterIp: "192.168.1.108", drawerIp: "192.168.1.108", fullScreen: true, directPrint: true, printWidthMm: 72, mainPrintWidthMm: 48, printLeftMm: 0 }; // counter = USB/default Windows (or counterPrinterIp); new HF-LPT230 Wi-Fi = wifiPrinterIp
 const cleanPrivateIp = (value) => { const ip = String(value ?? "").trim(); const parts = ip.split("."); const valid = parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255) && (Number(parts[0]) === 10 || (Number(parts[0]) === 172 && Number(parts[1]) >= 16 && Number(parts[1]) <= 31) || (Number(parts[0]) === 192 && Number(parts[1]) === 168)); return valid ? parts.map((part) => String(Number(part))).join(".") : ""; };
 const readConfig = () => { try { const c = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), "utf8")) }; c.wifiPrinterIp = cleanPrivateIp(c.wifiPrinterIp) || cleanPrivateIp(c.drawerIp) || DEFAULTS.wifiPrinterIp; c.drawerIp = c.wifiPrinterIp; c.counterPrinterIp = cleanPrivateIp(c.counterPrinterIp); if (c.counterPrinterIp === c.wifiPrinterIp) c.counterPrinterIp = ""; return c; } catch { return { ...DEFAULTS }; } };
 const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...next }, null, 2)); };
@@ -28,13 +28,15 @@ const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recur
 function migrateNetworkPrinter() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
-  if (saved.networkPrinterV5) return;
+  if (saved.networkPrinterV6) return;
   writeConfig({
     networkPrinterV1: true,
     networkPrinterV2: true,
     networkPrinterV3: true,
     networkPrinterV4: true,
     networkPrinterV5: true,
+    networkPrinterV6: true,
+    mainPrintWidthMm: Number(saved.mainPrintWidthMm) >= 20 && Number(saved.mainPrintWidthMm) <= 72 ? Number(saved.mainPrintWidthMm) : 48,
     printerName: isWifiPrinterName(saved.printerName, saved.wifiPrinterIp || DEFAULTS.wifiPrinterIp) ? "" : (saved.printerName || ""),
     counterPrinterIp: cleanPrivateIp(saved.counterPrinterIp) !== (cleanPrivateIp(saved.wifiPrinterIp) || DEFAULTS.wifiPrinterIp) ? cleanPrivateIp(saved.counterPrinterIp) : "",
     // .79 was the first DHCP address; the printer now lives at .108 on Reborn wave house.
@@ -112,7 +114,7 @@ async function printHtml(html, target = "counter") {
   // COUNTER / BILL: never Wi-Fi IP, never Wi-Fi-named Windows printer, no silent fallback.
   let ipWarning = "";
   if (counterIp && config.directPrint) {
-    const r = await printDirect(html, { host: counterIp, widthMm: Number(config.printWidthMm) || 48, leftMm: Number(config.printLeftMm) || 0 }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    const r = await printDirect(html, { host: counterIp, widthMm: Number(config.mainPrintWidthMm) || 48, leftMm: 0 }).catch((e) => ({ ok: false, error: String(e.message || e) }));
     if (r.ok) return { ...r, target, printer: `Counter IP ${counterIp}:9100`, version: APP_VERSION };
     ipWarning = `counter IP ${counterIp}:9100 failed (${r.error || "no answer"}) — fell back to USB counter printer; clear Counter IP in POS card if main printer is USB`;
   }
@@ -123,6 +125,14 @@ async function printHtml(html, target = "counter") {
   const statusProblem = printerStatusProblem(choice.status);
   if (statusProblem) return { ok: false, error: `front printer "${choice.name}" is ${statusProblem} in Windows — open Windows Printers, resume/clear queue, check USB/paper, then Test main printer`, target, printer: choice.name, printerStatus: choice.status, version: APP_VERSION };
   if (choice.name !== config.printerName) writeConfig({ printerName: choice.name }); // persist auto-pick so picker shows it
+  // Front paper is narrower than kitchen 80mm: same clean ESC/POS raster as kitchen,
+  // at front width (48mm print area for 58mm paper), raw through spooler bypassing driver N-up.
+  try {
+    const bytes = await renderEscPosBytes(html, { widthMm: Number(config.mainPrintWidthMm) || 48, leftMm: 0 });
+    const raw = await sendRawToWindowsPrinter(choice.name, bytes);
+    if (raw.ok) return { ok: true, target, printer: `${choice.name} (raw ESC/POS ${Number(config.mainPrintWidthMm) || 48}mm)`, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION };
+    ipWarning = [ipWarning, `raw front print failed (${raw.error}) — fell back to driver print`].filter(Boolean).join("; ");
+  } catch (e) { ipWarning = [ipWarning, `raw front render failed (${e.message || e}) — fell back to driver print`].filter(Boolean).join("; "); }
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
     const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout", target, printer: choice.name, version: APP_VERSION }); }, PRINT_WINDOW_MS);
@@ -153,7 +163,7 @@ function openDrawer() {
 ipcMain.handle("reborn:print", (_event, html, target) => printHtml(String(html || ""), target === "wifi" ? "wifi" : "counter"));
 ipcMain.handle("reborn:drawer", () => openDrawer());
 // The song system key stays inside the app: pages get the settings without it.
-const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 5 }; };
+const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 6 }; };
 ipcMain.handle("reborn:config:get", () => publicConfig());
 ipcMain.handle("reborn:song:status", (event) => (isFromPos(event) ? songBridge.status() : null));
 ipcMain.handle("reborn:song:set", (event, link) => {
@@ -179,6 +189,7 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   if (typeof next.fullScreen === "boolean") clean.fullScreen = next.fullScreen;
   if (typeof next.directPrint === "boolean") clean.directPrint = next.directPrint;
   if (Number(next.printWidthMm) >= 20 && Number(next.printWidthMm) <= 80) clean.printWidthMm = Number(next.printWidthMm);
+  if (Number(next.mainPrintWidthMm) >= 20 && Number(next.mainPrintWidthMm) <= 72) clean.mainPrintWidthMm = Number(next.mainPrintWidthMm);
   if (Number(next.printLeftMm) >= 0 && Number(next.printLeftMm) <= 40) clean.printLeftMm = Number(next.printLeftMm);
   const before = readConfig();
   writeConfig(clean);
