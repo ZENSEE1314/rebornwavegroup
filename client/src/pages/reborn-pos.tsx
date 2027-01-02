@@ -878,8 +878,8 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.3), close old app fully, reopen. Card must show v1.3.3.</p>}
-          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.3"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.4), close old app fully, reopen. Card must show v1.3.4.</p>}
+          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.4"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
           <div className="mb-2 rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-2.5">
           <p className="mb-1 text-sm font-bold text-emerald-100">1 · Main printer — counter</p>
           <p className="mb-2 text-[11px] text-white/55">Bills print here only + order copy 1. Choose the USB main printer.</p>

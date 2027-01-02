@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.3"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.4"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -123,8 +123,9 @@ async function printHtml(html, target = "counter") {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
     const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout", target, printer: choice.name, version: APP_VERSION }); }, PRINT_WINDOW_MS);
     win.webContents.on("did-fail-load", (_e, code, desc) => { clearTimeout(timer); win.destroy(); resolve({ ok: false, error: `print page failed to load (${desc || code})`, target, printer: choice.name, version: APP_VERSION }); });
-    win.webContents.on("did-finish-load", () => {
-      win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" } }, (ok, reason) => {
+    win.webContents.on("did-finish-load", async () => {
+      try { await win.webContents.executeJavaScript("Promise.race([Promise.all([...document.images].map(i=>i.complete?1:new Promise(r=>{i.onload=i.onerror=r}))),new Promise(r=>setTimeout(r,4000))])"); } catch {}
+      win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" }, pageSize: { width: 80000, height: 297000 }, scaleFactor: 100, landscape: false }, (ok, reason) => {
         clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : reason, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION });
       });
     });
