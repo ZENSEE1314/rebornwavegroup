@@ -37,7 +37,7 @@ const RECEIPT_NUMBER_DIGITS = 3;
 const receiptNumber = (o: Order) => (o.receiptSeq ? String(o.receiptSeq).padStart(RECEIPT_NUMBER_DIGITS, "0") : "");
 // What "Save as PDF" proposes as the file name: Receipt_2026-10-17_001 (the venue day and the customer's number of that day).
 const receiptFileName = (o: Order) => (o.receiptSeq && o.receiptDay ? `Receipt_${o.receiptDay}_${receiptNumber(o)}` : undefined);
-const logoSrc = (u?: string) => esc(u && !u.startsWith("/") ? u : `https://rebornwave.group${u || "/receipt-logo.svg"}`);
+const logoSrc = (u?: string) => (u ? u : "https://rebornwave.group/receipt-logo.svg"); // saved logo exactly as before (RWG); fallback only if none saved
 const esc = (s: any) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
 
 // The roll in this printer: its width and how far the print is moved to the right. A 58 mm roll in an 80 mm printer often sits against one side, so the left of every line would print in the air.
@@ -113,7 +113,7 @@ const buildCss = (fullWidth = false) => {
   h1.k { font-size:20px; text-align:center; margin:4px 0; }
   .kitem { font-size:16px; font-weight:bold; line-height:1.7; border-bottom:2px dotted #000; }
   .ksec { font-size:15px; font-weight:bold; letter-spacing:2px; margin-top:8px; border-bottom:3px solid #000; }
-  @media print { @page { size:${widthMm + shiftMm}mm auto; margin:0; } html,body{width:${widthMm + shiftMm}mm;} }
+  @media print { @page { margin:0; } }
 `;
 };
 

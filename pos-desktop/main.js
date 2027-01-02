@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem } = require("./printerRouting");
-const APP_VERSION = "1.3.6"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.7"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -130,12 +130,10 @@ async function printHtml(html, target = "counter") {
     win.webContents.on("did-finish-load", async () => {
       try { await win.webContents.executeJavaScript("Promise.race([Promise.all([...document.images].map(i=>i.complete?1:new Promise(r=>{i.onload=i.onerror=r}))),new Promise(r=>setTimeout(r,4000))])"); } catch {}
       const done = (ok, reason, retried) => { clearTimeout(timer); win.destroy(); resolve({ ok, error: ok ? "" : `${reason || "printer refused"} on "${choice.name}"${retried ? " (also retried with driver paper size)" : ""} — check Windows Printers queue (paused/offline/stuck jobs), USB cable, paper`, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning, retried && ok ? "driver rejected 80x297mm page, printed with driver paper size" : ""].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION }); };
-      win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" }, pageSize: { width: 80000, height: 297000 }, scaleFactor: 100, landscape: false }, (ok, reason) => {
-        if (ok) return done(true, "", false);
-        // Some Receipt Printer drivers reject a custom 80x297mm page and spool nothing:
-        // retry once with the driver's own paper size (the pre-v1.3.4 path that printed).
-        win.webContents.print({ silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" } }, (ok2, reason2) => done(ok2, reason2 || reason, true));
-      });
+      // Force ONE page per sheet, one copy, simplex: a driver preference saved as
+      // 2 pages/sheet (N-up) shrank the whole bill into two duplicated columns side by side.
+      const oneUp = { silent: true, printBackground: true, deviceName: choice.name, margins: { marginType: "none" }, landscape: false, pagesPerSheet: 1, copies: 1, collate: false, duplexMode: "simplex" };
+      win.webContents.print(oneUp, (ok, reason) => done(ok, reason, false));
     });
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
   });
