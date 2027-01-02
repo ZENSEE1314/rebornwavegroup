@@ -714,7 +714,7 @@ function CounterAutoPrint() {
   const [printerIp, setPrinterIp] = useState(DEFAULT_NETWORK_PRINTER_IP);
   const [counterIp, setCounterIp] = useState("");
   const [counterPrinterName, setCounterPrinterName] = useState("");
-  const [windowsPrinters, setWindowsPrinters] = useState<Array<{name:string;isDefault?:boolean}>>([]);
+  const [windowsPrinters, setWindowsPrinters] = useState<Array<{name:string;isDefault?:boolean;status?:number}>>([]);
   const [routingOld, setRoutingOld] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [printerSavedIp, setPrinterSavedIp] = useState("");
@@ -878,8 +878,8 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.5), close old app fully, reopen. Card must show v1.3.5.</p>}
-          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.5"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Click Install / Update POS app above (v1.3.6), close old app fully, reopen. Card must show v1.3.6.</p>}
+          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.6"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
           <div className="mb-2 rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-2.5">
           <p className="mb-1 text-sm font-bold text-emerald-100">1 · Main printer — counter</p>
           <p className="mb-2 text-[11px] text-white/55">Bills print here only + order copy 1. Choose the USB main printer.</p>
@@ -891,7 +891,7 @@ function CounterAutoPrint() {
               {windowsPrinters.map((pr) => { const bad = /pdf|xps|onenote|fax|hf-?lpt230|lpt230|192\.168\.1\.(108|79)/i.test(pr.name); return <option key={pr.name} value={pr.name} disabled={bad}>{pr.name}{pr.isDefault ? " (Windows default)" : ""}{bad ? " — Wi-Fi/virtual, not for bills" : ""}</option>; })}
             </select>
           </label>
-          <p className="mb-2 text-[11px] text-white/50">Windows printers: {windowsPrinters.length ? windowsPrinters.map((pr) => `${pr.name}${pr.isDefault ? " (default)" : ""}`).join(" · ") : "none seen — main printer self-test OK means check USB cable + Windows Printers queue (not paused/offline)"}</p>
+          <p className="mb-2 text-[11px] text-white/50">Windows printers: {windowsPrinters.length ? windowsPrinters.map((pr) => `${pr.name}${pr.isDefault ? " (default)" : ""}${pr.status ? ` [status ${pr.status}${(pr.status & 1) ? " PAUSED" : ""}${(pr.status & 128) ? " OFFLINE" : ""}${(pr.status & 16) ? " PAPER OUT" : ""}${(pr.status & 8) ? " PAPER JAM" : ""}]` : ""}`).join(" · ") : "none seen — main printer self-test OK means check USB cable + Windows Printers queue (not paused/offline)"}</p>
           <label className="mb-2 block text-xs font-semibold text-white/70">
             Main printer IP (leave blank for USB above)
             <input value={counterIp} onChange={(e) => setCounterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
@@ -1409,7 +1409,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
               <button onClick={() => { const el = document.getElementById(`merge-${order.id}`) as HTMLSelectElement; const into = Number(el?.value); if (into && confirm(t("pos.mergeConfirm"))) mergeInto.mutate(into); }} className="px-4 rounded-xl bg-white/10 text-sm font-semibold">{t("pos.merge")}</button>
             </div>
           )}
-          <button onClick={() => printKitchen({ ...order })} className="w-full py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm font-semibold mb-3 flex items-center justify-center gap-2"><Printer className="w-4 h-4" /> {t("pos.printKitchen")}</button>
+          <button onClick={() => void (async () => { const front = await printKitchen({ ...order }, undefined, { copy: 1, copies: 2, target: "counter" }); const frontErr = lastPrintError(); const kitchen = await printKitchen({ ...order }, undefined, { copy: 2, copies: 2, target: "wifi" }); const kitchenErr = lastPrintError(); toast(front && kitchen ? { title: "Kitchen ticket sent: front 1 + kitchen 1 — check paper" } : { title: `Kitchen ticket: front ${front ? "sent" : "FAILED"} · kitchen ${kitchen ? "sent" : "FAILED"}`, description: [front ? "" : `Front: ${frontErr || "no answer"}`, kitchen ? "" : `Kitchen: ${kitchenErr || "no answer"}`].filter(Boolean).join(" · "), variant: "destructive" }); })()} className="w-full py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm font-semibold mb-3 flex items-center justify-center gap-2"><Printer className="w-4 h-4" /> {t("pos.printKitchen")} (front 1 + kitchen 1)</button>
           <div className="rounded-2xl border border-white/10 bg-[#160f2a] p-3">
             <p className="font-bold text-sm mb-2">{t("pos.takePayment", { amount: rp(total) })}</p>
             <div className="grid grid-cols-2 gap-2 mb-2">
@@ -1487,7 +1487,7 @@ function TicketDetail({ order, onBack }: { order: Order; onBack: () => void }) {
             ) : (
               <OnAccountBox order={order} onDone={onBack} printable={{ ...order, subtotal, discount: Math.max(0, subtotal - due.taxable), serviceFee: due.serviceFee, tax: due.tax, total: due.total, items: (order.items || []).filter((item: any) => !OFF_BILL.includes(item.status)) } as any} />
             )}
-            <button onClick={() => printBill({ ...order, subtotal, discount: Math.max(0, subtotal - due.taxable), serviceFee: due.serviceFee, tax: due.tax, total: due.total, packageCreditUsed: due.creditUse, extraMoney, items: (order.items || []).filter((item: any) => !OFF_BILL.includes(item.status)) } as any, savedReceiptMeta())} className="w-full py-2.5 rounded-xl mb-2 text-sm font-semibold bg-white/10 border border-white/10">🧾 {t("pos.bill.print")}</button>
+            <button onClick={() => void (async () => { const ok = await printBill({ ...order, subtotal, discount: Math.max(0, subtotal - due.taxable), serviceFee: due.serviceFee, tax: due.tax, total: due.total, packageCreditUsed: due.creditUse, extraMoney, items: (order.items || []).filter((item: any) => !OFF_BILL.includes(item.status)) } as any, savedReceiptMeta()); toast(ok ? { title: `Bill sent to front printer (${lastPrintDestination()}) — check paper` } : { title: "Bill FAILED at front printer", description: lastPrintError() || "printer refused the job", variant: "destructive" }); })()} className="w-full py-2.5 rounded-xl mb-2 text-sm font-semibold bg-white/10 border border-white/10">🧾 {t("pos.bill.print")}</button>
             <KeepBottleCheckout value={keepBottle} onChange={setKeepBottle} hasMember={!!order.memberName} drinkOptions={orderDrinks} onAddCorkage={(service, quantity) => addItems.mutate([{ productId: service.id, name: service.name, price: Number(service.salePrice ?? service.price), qty: quantity }])}/>
             <button onClick={() => payNow.mutate()} disabled={payNow.isPending || (total <= 0 && extraMoney <= 0 && topCashN <= 0) || (quote?.hasPackages && !order.memberCode) || (payable > 0 && ((pay === "cash" && Number(cashReceived) < payable) || (pay === "credits" && (creditBal === null || creditBal < payable)) || (pay === "split" && !isSplitReady(split, payable, creditBal)))) || (keepBottle.enabled && (!keepBottle.name || ((keepBottle.type === "wine" || keepBottle.type === "whisky") && !keepBottle.photoUrl)))} className="w-full py-3 rounded-xl font-bold text-black disabled:opacity-50" style={{ background: "linear-gradient(90deg,#c9a84c,#f0d787)" }}>{payable > 0 ? t("pos.chargeAmount", { amount: rp(payable), method: t(`pos.pay.${pay}`) }) : t("pos.pkg.payAllCredit", { amount: rp(total) })}</button>
             <button onClick={() => { if (confirm(t("pos.cancelConfirm"))) cancel.mutate(); }} disabled={cancel.isPending} className="w-full py-2.5 rounded-xl text-red-300 text-sm mt-2 border border-red-400/30 bg-red-500/10">{t("pos.cancelTicket")}</button>

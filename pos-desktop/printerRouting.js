@@ -46,4 +46,11 @@ function chooseCounterPrinter(printers, savedName, wifiIp) {
   if (list.length) return { error: `only Wi-Fi/virtual printer found (${list.map((p) => p.name).join(", ")}) — bill blocked, not sent to Wi-Fi. Connect USB counter printer (main printer self-test OK = check USB cable/Windows queue)` };
   return { error: "no Windows printer found — bill blocked, not sent to Wi-Fi printer. Main printer self-test OK = check USB cable + Windows Printers list" };
 }
-module.exports = { chooseCounterPrinter, isWifiPrinterName };
+// Windows printer status bitmask (PRINTER_STATUS_*): only states that cannot print paper.
+function printerStatusProblem(status) {
+  const n = Number(status) || 0;
+  const bad = [[1, "PAUSED"], [128, "OFFLINE"], [16, "PAPER OUT"], [8, "PAPER JAM"], [64, "PAPER PROBLEM"], [4096, "NOT AVAILABLE"], [4194304, "DOOR OPEN"], [2, "ERROR"]];
+  const hit = bad.filter(([bit]) => n & bit).map(([, label]) => label);
+  return hit.length ? hit.join(" + ") : "";
+}
+module.exports = { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem };
