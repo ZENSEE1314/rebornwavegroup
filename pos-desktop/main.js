@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName } = require("./printerRouting");
-const APP_VERSION = "1.3.1"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.2"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -20,21 +20,23 @@ const PRINT_WINDOW_MS = 20000;
 
 const configFile = () => path.join(app.getPath("userData"), "config.json");
 const DEFAULTS = { url: DEFAULT_URL, printerName: "", counterPrinterIp: "", wifiPrinterIp: "192.168.1.108", drawerIp: "192.168.1.108", fullScreen: true, directPrint: true, printWidthMm: 72, printLeftMm: 0 }; // counter = USB/default Windows (or counterPrinterIp); new HF-LPT230 Wi-Fi = wifiPrinterIp
-const readConfig = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), "utf8")) }; } catch { return { ...DEFAULTS }; } };
+const cleanPrivateIp = (value) => { const ip = String(value ?? "").trim(); const parts = ip.split("."); const valid = parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255) && (Number(parts[0]) === 10 || (Number(parts[0]) === 172 && Number(parts[1]) >= 16 && Number(parts[1]) <= 31) || (Number(parts[0]) === 192 && Number(parts[1]) === 168)); return valid ? parts.map((part) => String(Number(part))).join(".") : ""; };
+const readConfig = () => { try { const c = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), "utf8")) }; c.wifiPrinterIp = cleanPrivateIp(c.wifiPrinterIp) || cleanPrivateIp(c.drawerIp) || DEFAULTS.wifiPrinterIp; c.drawerIp = c.wifiPrinterIp; c.counterPrinterIp = cleanPrivateIp(c.counterPrinterIp); if (c.counterPrinterIp === c.wifiPrinterIp) c.counterPrinterIp = ""; return c; } catch { return { ...DEFAULTS }; } };
 const writeConfig = (next) => { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...next }, null, 2)); };
 // One-time move to the venue Wi-Fi printer: old installs saved an empty address / direct print off /
 // 58 mm width, which would otherwise override the new defaults forever. A later deliberate change sticks.
 function migrateNetworkPrinter() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(configFile(), "utf8")); } catch { /* first start */ }
-  if (saved.networkPrinterV4) return;
+  if (saved.networkPrinterV5) return;
   writeConfig({
     networkPrinterV1: true,
     networkPrinterV2: true,
     networkPrinterV3: true,
     networkPrinterV4: true,
+    networkPrinterV5: true,
     printerName: isWifiPrinterName(saved.printerName, saved.wifiPrinterIp || DEFAULTS.wifiPrinterIp) ? "" : (saved.printerName || ""),
-    counterPrinterIp: saved.counterPrinterIp && saved.counterPrinterIp !== saved.wifiPrinterIp && saved.counterPrinterIp !== saved.drawerIp && saved.counterPrinterIp !== DEFAULTS.wifiPrinterIp ? saved.counterPrinterIp : "",
+    counterPrinterIp: cleanPrivateIp(saved.counterPrinterIp) !== (cleanPrivateIp(saved.wifiPrinterIp) || DEFAULTS.wifiPrinterIp) ? cleanPrivateIp(saved.counterPrinterIp) : "",
     // .79 was the first DHCP address; the printer now lives at .108 on Reborn wave house.
     wifiPrinterIp: !saved.wifiPrinterIp || saved.wifiPrinterIp === "192.168.1.79" || saved.drawerIp === "192.168.1.79" ? DEFAULTS.wifiPrinterIp : saved.wifiPrinterIp,
     drawerIp: !saved.drawerIp || saved.drawerIp === "192.168.1.79" ? DEFAULTS.drawerIp : saved.drawerIp,
@@ -141,7 +143,7 @@ function openDrawer() {
 ipcMain.handle("reborn:print", (_event, html, target) => printHtml(String(html || ""), target === "wifi" ? "wifi" : "counter"));
 ipcMain.handle("reborn:drawer", () => openDrawer());
 // The song system key stays inside the app: pages get the settings without it.
-const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 4 }; };
+const publicConfig = () => { const { song, ...config } = readConfig(); return { ...config, appVersion: APP_VERSION, printerRouting: 5 }; };
 ipcMain.handle("reborn:config:get", () => publicConfig());
 ipcMain.handle("reborn:song:status", (event) => (isFromPos(event) ? songBridge.status() : null));
 ipcMain.handle("reborn:song:set", (event, link) => {
@@ -156,11 +158,9 @@ ipcMain.handle("reborn:config:set", (_event, next) => {
   if (typeof next.url === "string" && /^https?:\/\//.test(next.url.trim())) clean.url = next.url.trim();
   if (typeof next.printerName === "string") clean.printerName = next.printerName;
   for (const key of ["drawerIp", "wifiPrinterIp", "counterPrinterIp"]) if (typeof next[key] === "string") {
-    const ip = next[key].trim();
-    const parts = ip.split(".");
-    const valid = parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
-      && (Number(parts[0]) === 10 || (Number(parts[0]) === 172 && Number(parts[1]) >= 16 && Number(parts[1]) <= 31) || (Number(parts[0]) === 192 && Number(parts[1]) === 168));
-    if (valid || ip === "") clean[key] = valid ? parts.map((part) => String(Number(part))).join(".") : "";
+    const ip = cleanPrivateIp(next[key]);
+    if (key === "counterPrinterIp") clean[key] = ip; // non-IP text = USB main printer, blank
+    else if (ip) clean[key] = ip;
   }
   if (clean.wifiPrinterIp) clean.drawerIp = clean.wifiPrinterIp;
   const nextWifi = clean.wifiPrinterIp || clean.drawerIp || readConfig().wifiPrinterIp || readConfig().drawerIp;

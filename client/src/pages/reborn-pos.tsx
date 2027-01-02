@@ -812,8 +812,8 @@ function CounterAutoPrint() {
   const saveNetworkPrinter = async (): Promise<string> => {
     const ip = cleanNetworkPrinterIp(printerIp);
     if (!ip) throw new Error(t("pos.counter.printerIpBad"));
-    const counter = counterIp.trim() ? cleanNetworkPrinterIp(counterIp) : "";
-    if (counterIp.trim() && !counter) throw new Error(t("pos.counter.printerIpBad"));
+    // Non-IP text (e.g. the placeholder typed/saved as a value) means USB main printer: blank.
+    const counter = cleanNetworkPrinterIp(counterIp);
     if (counter && counter === ip) throw new Error("Counter and Wi-Fi printer IP must be different");
     const desktop = (window as any).rebornDesktop;
     if (!desktop?.setConfig) throw new Error(t("pos.counter.desktopOnly"));
@@ -874,10 +874,13 @@ function CounterAutoPrint() {
       <p className="mt-2 text-xs font-semibold text-white/70">Counter printer 1 copy + new Wi-Fi printer 1 copy</p>
       {isDesktop && (
         <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
-          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Install POS app v1.3.1 from rebornwave.group/pos-app, close old app fully, reopen. Card must show v1.3.1.</p>}
-          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.1"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
+          {routingOld && <p className="mb-2 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1.5 text-xs font-bold text-red-100">Old POS app v{appVersion}: bills blocked (would go to Wi-Fi). Install POS app v1.3.2 from rebornwave.group/pos-app, close old app fully, reopen. Card must show v1.3.2.</p>}
+          {!routingOld && <p className="mb-2 text-[11px] font-semibold text-emerald-200/80">POS app v{appVersion || "1.3.2"} · bills = counter only · Wi-Fi fallback blocked{lastPrintDestination() ? ` · last print: ${lastPrintDestination()}` : ""}</p>}
+          <div className="mb-2 rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-2.5">
+          <p className="mb-1 text-sm font-bold text-emerald-100">1 · Main printer — counter</p>
+          <p className="mb-2 text-[11px] text-white/55">Bills print here only + order copy 1. Choose the USB main printer.</p>
           <label className="mb-2 block text-xs font-semibold text-white/70">
-            Counter printer for bills (choose USB counter printer, not new Wi-Fi)
+            Main printer for bills (USB, not kitchen Wi-Fi)
             <select value={counterPrinterName} onChange={(e) => { const v = e.target.value; setCounterPrinterName(v); (window as any).rebornDesktop?.setConfig?.({ printerName: v }).catch(() => {}); }} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-sm text-white">
               <option value="">Auto (best USB counter printer, never Wi-Fi)</option>
               {counterPrinterName && !windowsPrinters.some((pr) => pr.name === counterPrinterName) && <option value={counterPrinterName}>{counterPrinterName} (saved, NOT in Windows — will auto-pick)</option>}
@@ -886,12 +889,17 @@ function CounterAutoPrint() {
           </label>
           <p className="mb-2 text-[11px] text-white/50">Windows printers: {windowsPrinters.length ? windowsPrinters.map((pr) => `${pr.name}${pr.isDefault ? " (default)" : ""}`).join(" · ") : "none seen — main printer self-test OK means check USB cable + Windows Printers queue (not paused/offline)"}</p>
           <label className="mb-2 block text-xs font-semibold text-white/70">
-            Counter printer IP (blank = USB printer chosen above)
+            Main printer IP (leave blank for USB above)
             <input value={counterIp} onChange={(e) => setCounterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder="Blank for USB/default" />
+              className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder="Leave blank for USB" />
           </label>
+          <button type="button" disabled={testBusy} onClick={() => void testPrint("counter")} className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400/20 px-3 py-2 text-xs font-bold text-emerald-100 disabled:opacity-50"><Printer className="h-3.5 w-3.5" /> Test main printer</button>
+          </div>
+          <div className="rounded-xl border border-amber-400/30 bg-amber-500/5 p-2.5">
+          <p className="mb-1 text-sm font-bold text-amber-100">2 · Kitchen printer — Wi-Fi</p>
+          <p className="mb-2 text-[11px] text-white/55">Order copy 2 only. Bills never print here.</p>
           <label className="block text-xs font-semibold text-white/70">
-            New Wi-Fi printer IP (ESC/POS port 9100)
+            Kitchen Wi-Fi printer IP (ESC/POS port 9100)
             <span className="mt-1 flex gap-2">
               <input value={printerIp} onChange={(e) => setPrinterIp(e.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false}
                 className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-white" placeholder={DEFAULT_NETWORK_PRINTER_IP} />
@@ -906,6 +914,8 @@ function CounterAutoPrint() {
               ? t("pos.counter.printerReady", { address: networkPrinterLabel(printerSavedIp) })
               : t("pos.counter.printerHint", { address: networkPrinterLabel(printerIp) })}
           </p>
+          <button type="button" disabled={testBusy} onClick={() => void testPrint("wifi")} className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-400/20 px-3 py-2 text-xs font-bold text-amber-100 disabled:opacity-50"><Printer className="h-3.5 w-3.5" /> Test kitchen printer</button>
+          </div>
         </div>
       )}
       {isDesktop && warning && <p className="mt-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100">{t("pos.counter.printFailed")}</p>}
@@ -922,14 +932,6 @@ function CounterAutoPrint() {
             <Printer className="h-3.5 w-3.5" /> {t("pos.counter.reprintLast")}
           </button>
         )}
-        {isDesktop && (<>
-          <button type="button" disabled={testBusy} onClick={() => void testPrint("counter")} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
-            <Printer className="h-3.5 w-3.5" /> Test counter printer
-          </button>
-          <button type="button" disabled={testBusy} onClick={() => void testPrint("wifi")} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
-            <Printer className="h-3.5 w-3.5" /> Test Wi-Fi printer
-          </button>
-        </>)}
         <button type="button" disabled={stockBusy} onClick={() => void printStock()} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white/80 disabled:opacity-50">
           <Printer className="h-3.5 w-3.5" /> {t("pos.counter.stockDay")}
         </button>

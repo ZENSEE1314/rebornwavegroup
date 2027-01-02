@@ -13,3 +13,8 @@ test("public or malformed printer addresses are refused", () => {
   assert.equal(cleanNetworkPrinterIp("printer.local"), "");
   assert.equal(networkPrinterLabel("8.8.8.8"), "192.168.1.108:9100");
 });
+
+test("placeholder text saved as counter IP sanitizes to blank (USB main)", () => {
+  assert.equal(cleanNetworkPrinterIp("Blank for USB/default"), "");
+  assert.equal(cleanNetworkPrinterIp("Leave blank for USB"), "");
+});
