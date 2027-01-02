@@ -6,7 +6,7 @@ const net = require("net");
 const path = require("path");
 const { printDirect, renderEscPosBytes, sendRawToWindowsPrinter } = require("./escpos");
 const { chooseCounterPrinter, isWifiPrinterName, printerStatusProblem } = require("./printerRouting");
-const APP_VERSION = "1.3.8"; // bills counter-only forced; keep in step with package.json + preload printerRouting
+const APP_VERSION = "1.3.9"; // bills counter-only forced; keep in step with package.json + preload printerRouting
 const { createSongBridge } = require("./songBridge");
 
 const DEFAULT_URL = "https://rebornwave.group/pos";
@@ -131,8 +131,10 @@ async function printHtml(html, target = "counter") {
     const bytes = await renderEscPosBytes(html, { widthMm: Number(config.mainPrintWidthMm) || 48, leftMm: 0 });
     const raw = await sendRawToWindowsPrinter(choice.name, bytes);
     if (raw.ok) return { ok: true, target, printer: `${choice.name} (raw ESC/POS ${Number(config.mainPrintWidthMm) || 48}mm)`, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION };
-    ipWarning = [ipWarning, `raw front print failed (${raw.error}) — fell back to driver print`].filter(Boolean).join("; ");
-  } catch (e) { ipWarning = [ipWarning, `raw front render failed (${e.message || e}) — fell back to driver print`].filter(Boolean).join("; "); }
+    // Raw bytes may already have printed even when spooler reports error/timeout:
+    // NEVER fall back to driver HTML after a raw send attempt (Zen got raw bill + duplicated HTML bill).
+    return { ok: false, error: `raw front print sent but not confirmed (${raw.error}) — check paper before reprinting, no second copy sent`, target, printer: choice.name, source: choice.source, warning: [ipWarning, choice.warning].filter(Boolean).join("; "), printerStatus: choice.status, version: APP_VERSION };
+  } catch (e) { ipWarning = [ipWarning, `raw front render failed before sending (${e.message || e}) — fell back to driver print`].filter(Boolean).join("; "); }
   return new Promise((resolve) => {
     const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false, sandbox: true } });
     const timer = setTimeout(() => { win.destroy(); resolve({ ok: false, error: "timeout", target, printer: choice.name, version: APP_VERSION }); }, PRINT_WINDOW_MS);
